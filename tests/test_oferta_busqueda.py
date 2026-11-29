@@ -432,6 +432,35 @@ def test_cantidad_horas_minimas_consultorio_que_no_llega_al_minimo_no_se_ofrece(
     assert opciones[0].tramos[0].id_consultorio == id_libre_todo_el_dia
 
 
+def test_cantidad_horas_minimas_ofrece_los_dos_bloques_de_un_mismo_consultorio(conn):
+    """Bug real reportado por la clienta, con su base real: pedido de una
+    hora regular viernes de 15 a 18hs. El consultorio 3 de "15 'H'"
+    tenía 15-16 libre, 16-17 ocupado por otro profesional y 17-18 recién
+    liberado (una reserva que terminaba a fin del mes activo) — el
+    sistema solo ofrecía 15-16 (el primer bloque que alcanzaba el
+    mínimo) y nunca el 17-18, justo el que se había liberado y que le
+    importaba ofrecer. Un consultorio con dos ventanas libres separadas
+    por un tramo ocupado en el medio tiene que ofrecer LAS DOS, no solo
+    la primera."""
+    id_edificio = _crear_edificio(conn)
+    id_unidad = _crear_unidad(conn, id_edificio, '15 "H"')
+    id_consultorio = _crear_consultorio(conn, id_unidad, 3)
+    _ocupar_regular(conn, id_consultorio, "Viernes", 16, 17)
+
+    globales = CriteriosGlobales(tipo_busqueda="Regular", ids_edificio=[id_edificio])
+    busqueda = Busqueda(
+        fecha_desde=f"{ANIO}-{MES:02d}-01", fecha_hasta=None, dias=["Viernes"], hora_desde=15, hora_hasta=18,
+        cantidad_horas_minimas=1,
+    )
+    resultado = resolver_busqueda(conn, globales, busqueda)
+
+    assert len(resultado.alternativas) == 1
+    opciones = resultado.alternativas[0].opciones
+    bloques = sorted((op.tramos[0].hora_inicio, op.tramos[0].hora_fin) for op in opciones)
+    assert bloques == [(15, 16), (17, 18)]
+    assert all(op.tramos[0].id_consultorio == id_consultorio for op in opciones)
+
+
 def test_valor_maximo_hora_descarta_consultorios_caros(conn):
     id_edificio = _crear_edificio(conn)
     id_unidad = _crear_unidad(conn, id_edificio, '7mo "L"')

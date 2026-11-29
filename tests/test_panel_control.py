@@ -515,6 +515,27 @@ def test_cumpleanos_proximo_de_profesional_activo_aparece(conn):
     assert eventos[0].dias_restantes == 5
 
 
+def test_cumpleanos_proximo_muestra_la_edad_que_cumple(conn):
+    """Pedido explícito de la clienta: "que me aparezca entre
+    paréntesis la edad que cumple el profesional al final de la
+    linea"."""
+    _fijar_fecha(conn, "2026-08-15")
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Lo Veci", NombrePila="Virginia", FechaNacimiento="1990-08-20",
+    )
+    eventos = cumpleanos_y_dias_profesion_proximos(conn)
+    assert eventos[0].edad == 36
+
+
+def test_dia_de_profesion_no_tiene_edad(conn):
+    _fijar_fecha(conn, "2026-08-15")
+    obtener_repositorio(conn, "Profesion").crear(
+        Nombre="Psicología", NombreMasculino="Psicólogo", DiaProfesion="25-08",
+    )
+    eventos = cumpleanos_y_dias_profesion_proximos(conn)
+    assert eventos[0].edad is None
+
+
 def test_cumpleanos_de_categoria_x_o_c_no_aparece(conn):
     """"Profesionales activos en el espacio": X (Inactivo) y C (Contacto/
     prospecto) quedan afuera."""

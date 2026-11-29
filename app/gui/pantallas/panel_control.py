@@ -860,11 +860,15 @@ class _PanelAvancePeriodo(QWidget):
         eventos = cumpleanos_y_dias_profesion_proximos(self.conn)
         if eventos:
             # Punto 80: "ddd dd-mm" con el día de la semana abreviado,
-            # mismo criterio que el resto del sistema (ver 1.10).
+            # mismo criterio que el resto del sistema (ver 1.10). La
+            # edad entre paréntesis (pedido explícito de la clienta) va
+            # al final de la línea, solo para los eventos que la tienen
+            # (cumpleaños, no días de profesión).
             texto_eventos = "<br>".join(
                 _resaltar_si_es_hoy(
                     f"•  {fecha_a_dia_semana(e.fecha_proxima)[:3].lower()} "
-                    f"{e.fecha_proxima.day:02d}-{e.fecha_proxima.month:02d} — {escape(e.descripcion)}",
+                    f"{e.fecha_proxima.day:02d}-{e.fecha_proxima.month:02d} — {escape(e.descripcion)}"
+                    + (f" ({e.edad})" if e.edad is not None else ""),
                     e.fecha_proxima == hoy_real,
                 )
                 for e in eventos

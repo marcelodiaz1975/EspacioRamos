@@ -461,3 +461,104 @@ hasta ahora (sección propia con la ronda de trabajo); si esa sección queda
 a la vista, se puede migrar después al archivo que corresponda — no hace
 falta hacerlo en el momento.
 
+## Panel de control: edad entre paréntesis en la línea de cumpleaños
+
+Pedido explícito de la clienta: "Que me aparezca entre paréntesis la
+edad que cumple el profesional al final de la linea" (solapa "Avance
+de período, backup, y vista rápida", cuadrito de cumpleaños/días de
+profesión).
+
+`EventoProximo` (`app/negocio/panel_control.py`) suma el campo `edad:
+int | None = None` — solo se completa para un cumpleaños (`proxima.
+year - nacimiento.year`, la edad que cumple ESE día), nunca para un
+día de profesión (no tiene edad, queda en `None`). `actualizar()`
+(`app/gui/pantallas/panel_control.py`) agrega `" ({edad})"` al final
+de la línea cuando `e.edad is not None`, después del `escape(e.
+descripcion)` y antes de cerrar el posible `<span>` de resaltado de
+"hoy" — el formato de la línea en sí (día de semana abreviado, fecha,
+descripción) no cambió.
+
+Tests: `tests/test_panel_control.py` (+2: `test_cumpleanos_proximo_
+muestra_la_edad_que_cumple`, `test_dia_de_profesion_no_tiene_edad`).
+`tests/test_gui_panel_control.py`: los dos tests existentes que
+comparan el texto exacto de la línea (`test_tarjeta_cumpleanos_
+resalta_el_que_cae_hoy`, `test_tarjeta_cumpleanos_lista_profesionales_
+y_dias_de_profesion`) actualizados con "(36)" al final de la línea de
+Virginia Lo Veci. pyflakes limpio en `app/negocio/panel_control.py`,
+`app/gui/pantallas/panel_control.py` y los dos archivos de test
+tocados. Suite conjunta de `test_panel_control.py`/`test_gui_panel_
+control.py`: 107 passed (el único fallo visto en una corrida suelta,
+`test_actualizar_reloj_no_dispara_actualizar_completo_en_el_mismo_
+dia`, no reprodujo en corridas posteriores — depende del reloj real
+del sandbox contra un `QTimer` de 1 segundo corriendo en vivo, mismo
+tipo de fragilidad ya documentada para otros archivos, ajena a esta
+ronda).
+
+## Oferta de consultorios: bug real — un consultorio con dos ventanas libres separadas por un tramo ocupado solo ofrecía la primera
+
+Bug real reportado por la clienta, con su base real adjunta para
+investigar:
+
+> "Tengo una oferta de consultorios para hacer, por un pedido de una
+> hora regular para los jueves o los viernes entre 15 y 18hs. Cuando
+> la marco, no me ofrece una hora de los viernes de 17 a 18hs que se
+> libera en diciembre sobre el consultorio 3 del 15 'H'."
+
+Investigado contra una copia de la base real: el consultorio 3 de "15
+'H'" (`IdConsultorio=18`) tenía, los viernes, una reserva de 16 a 17hs
+de otro profesional (sin fecha de fin) y una de 17 a 18hs que terminaba
+el 30-11 (`VigenciaFin='2026-11-30'`) — esa última se libera justo al
+entrar diciembre, el mes que busca por defecto una Oferta Regular
+(`fecha_inicio_default`: 1er día del mes siguiente al período en
+curso). Confirmado que `_reserva_relevante`/`_termina_pronto`
+(`app/negocio/grilla.py`, de una ronda anterior) ya excluían bien esa
+reserva de diciembre — el 17-18 SÍ calculaba como libre.
+
+**Causa raíz real:** con "Cantidad de horas dentro del rango" tildada
+(pedido de "una hora", no el bloque de 15 a 18hs entero),
+`_mejor_bloque_individual` (`app/negocio/oferta_busqueda.py`)
+encontraba, para el consultorio 18 un viernes de diciembre, DOS
+ventanas libres separadas por la reserva de 16-17 (15-16 libre, 16-17
+ocupado, 17-18 libre) — pero la función devolvía un solo bloque por
+consultorio (el primero que alcanzaba el mínimo probando de más largo
+a más corto), así que siempre ganaba 15-16 y el 17-18 (el que se
+acababa de liberar, el que de verdad le importaba ofrecer) nunca se
+mostraba. El mecanismo de "cada consultorio ofrece su propio bloque"
+(de una ronda anterior) ya resolvía el caso de consultorios DISTINTOS
+tapándose entre sí, pero no contemplaba que un mismo consultorio
+pudiera tener más de una ventana libre separada por un hueco ocupado
+en el medio.
+
+**Fix:** `_mejor_bloque_individual` se reemplaza por `_bloques_libres_
+individual`, que devuelve TODOS los sub-rangos maximales libres de
+ese consultorio dentro de lo pedido (no solo el primero) — cada uno,
+si alcanza el mínimo, se ofrece como una alternativa "verde" propia.
+`_opciones_individuales_por_consultorio` itera ahora sobre la lista
+completa en vez de un único bloque. Confirmado contra la base real:
+el consultorio 18 ahora aparece dos veces en la búsqueda (15-16 y
+17-18), y buscando "Jueves o Viernes" juntos con el mínimo de 1 hora
+ambos días pasan a tener alternativas (antes la combinación entera
+quedaba sin ninguna, al no encontrar el 17-18 que hacía falta para que
+Viernes calificara con la cobertura mínima que correspondía — ver
+`resolver_busqueda`: "Regular: todos los días pedidos tienen que
+coincidir").
+
+Test nuevo en `tests/test_oferta_busqueda.py`:
+`test_cantidad_horas_minimas_ofrece_los_dos_bloques_de_un_mismo_
+consultorio` (mismo escenario exacto: un consultorio con 16-17
+ocupado dentro de una búsqueda de 15 a 18hs con 1 hora mínima,
+confirma que se ofrecen 15-16 Y 17-18 del mismo consultorio). Los
+tests preexistentes de "cantidad de horas mínimas" (un solo bloque por
+consultorio, el más largo posible, nunca fuera del rango pedido)
+siguen pasando sin tocarlos — ninguno tenía un consultorio con dos
+ventanas libres separadas, así que el caso nuevo no les pisa nada.
+pyflakes limpio en `app/negocio/oferta_busqueda.py` y el archivo de
+test. Suite conjunta de `test_oferta_busqueda.py`/`test_oferta_
+busqueda_whatsapp.py`/`test_pdf_oferta_busqueda.py`/`test_gui_oferta.
+py`/`test_grilla.py`/`test_grilla_pdf.py`/`test_lista_espera.py`/
+`test_pdf_propuesta.py`/`test_pdf_disponibilidad.py`: 336 passed, 1
+failed — el fallo es el ya documentado de calibración de fuentes del
+sandbox (`test_grilla_reserva_alto_para_que_el_scroll_horizontal_no_
+tape_la_ultima_fila`, ver "Fallos conocidos del sandbox/contenedor"
+más arriba), ajeno a esta ronda.
+

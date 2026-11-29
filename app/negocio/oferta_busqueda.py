@@ -63,6 +63,21 @@ más corto (pedido explícito de la clienta: un consultorio libre 8-18hs y
 otro libre 8-14hs, búsqueda 9-18hs con mínimo de 4 horas, tienen que
 ofrecerse LAS DOS alternativas — "9 a 18hs" y "9 a 14hs" — no solo la
 más larga). Ver `_opciones_individuales_por_consultorio`.
+
+Un mismo consultorio puede además tener MÁS DE UN bloque libre dentro
+del rango pedido, separados por un tramo ocupado en el medio — bug real
+reportado por la clienta: buscando una hora regular (mínimo 1hs) los
+viernes de 15 a 18hs, el consultorio 3 de "15 'H'" tenía 15-16 libre,
+16-17 ocupado por otro profesional y 17-18 recién liberado (una
+`ReservaRegular` vigente solo hasta fin del mes activo) — el sistema
+solo ofrecía 15-16 (el primer bloque que alcanzaba el mínimo) y nunca
+llegaba a mostrar el 17-18, el que de verdad le importaba ofrecer
+porque era el que se acababa de liberar. `_bloques_libres_individual`
+(antes `_mejor_bloque_individual`, devolvía uno solo) encuentra TODOS
+los tramos libres maximales de ese consultorio que alcancen el mínimo
+pedido, no solo el primero/más largo — cada uno se ofrece como una
+alternativa "verde" propia, mismo criterio que ya regía entre
+consultorios DISTINTOS, ahora también dentro de uno mismo.
 """
 from __future__ import annotations
 
@@ -383,21 +398,29 @@ def _opciones_en_horas(
     return opciones if opciones else None
 
 
-def _mejor_bloque_individual(
+def _bloques_libres_individual(
     id_consultorio: int, hd: int, hh: int, dur: int, ocupado_lookup,
-) -> tuple[int, int] | None:
-    """El sub-rango más largo posible dentro de [hd, hh) en el que
-    `id_consultorio`, por sí solo, está libre — con al menos `dur` horas
-    — probando primero el rango pedido completo y achicándolo recién si
-    no cierra, nunca agrandándolo más allá de lo pedido. A igual
-    longitud, se prefiere el inicio más temprano. `None` si ni el bloque
+) -> list[tuple[int, int]]:
+    """TODOS los sub-rangos maximales dentro de [hd, hh) en los que
+    `id_consultorio`, por sí solo, está libre — cada uno con al menos
+    `dur` horas. "Maximal" es la extensión real libre completa de cada
+    tramo (nunca solo `dur` horas de él, ver `test_cantidad_horas_
+    minimas_ofrece_el_bloque_mas_grande_no_solo_el_minimo`), y puede
+    haber más de uno si el consultorio tiene un tramo ocupado en el
+    medio separando dos ventanas libres (bug real: ver docstring del
+    módulo, caso consultorio 3 de "15 'H'"). Lista vacía si ni el bloque
     mínimo entra en ningún lado de [hd, hh)."""
     libre = [not ocupado_lookup(id_consultorio, h) for h in range(hd, hh)]
-    for longitud in range(hh - hd, dur - 1, -1):
-        for inicio in range(0, hh - hd - longitud + 1):
-            if all(libre[inicio:inicio + longitud]):
-                return (hd + inicio, hd + inicio + longitud)
-    return None
+    bloques = []
+    inicio = None
+    for i, esta_libre in enumerate(libre + [False]):  # centinela final para cerrar el último tramo
+        if esta_libre and inicio is None:
+            inicio = i
+        elif not esta_libre and inicio is not None:
+            if i - inicio >= dur:
+                bloques.append((hd + inicio, hd + i))
+            inicio = None
+    return bloques
 
 
 def _opciones_individuales_por_consultorio(
@@ -405,22 +428,22 @@ def _opciones_individuales_por_consultorio(
 ) -> list[Opcion]:
     """Pedido explícito de la clienta: con "cantidad de horas dentro del
     rango" tildado, cada consultorio candidato (de cualquier edificio del
-    alcance) ofrece SU PROPIO bloque más largo posible (ver
-    `_mejor_bloque_individual`) — nunca comparten una única ventana
+    alcance) ofrece SU(S) PROPIO(S) bloque(s) libre(s) (ver
+    `_bloques_libres_individual`) — nunca comparten una única ventana
     horaria entre todos. Ejemplo real: un consultorio libre de 8 a 18hs y
     otro libre de 8 a 14hs, búsqueda de 9 a 18hs con 4 horas de mínimo —
     antes solo se ofrecía "9 a 18hs" (el primero que cerraba con la
     ventana más larga posible) y la alternativa más corta "9 a 14hs" del
     segundo consultorio quedaba afuera, aunque también cumplía el
     mínimo. Acá cada uno entra con su propia duración, sin que uno tape
-    al otro."""
+    al otro — y lo mismo dentro de UN SOLO consultorio con dos ventanas
+    libres separadas por un tramo ocupado: las dos se ofrecen, no solo
+    la primera."""
     opciones = []
     for candidatos_por_id in candidatos_por_edificio.values():
         for id_consultorio in candidatos_por_id:
-            bloque = _mejor_bloque_individual(id_consultorio, hd, hh, dur, ocupado_lookup)
-            if bloque is not None:
-                tramo = TramoCobertura(id_consultorio, bloque[0], bloque[1])
-                opciones.append(Opcion(color=VERDE, tramos=[tramo]))
+            for inicio, fin in _bloques_libres_individual(id_consultorio, hd, hh, dur, ocupado_lookup):
+                opciones.append(Opcion(color=VERDE, tramos=[TramoCobertura(id_consultorio, inicio, fin)]))
     return opciones
 
 

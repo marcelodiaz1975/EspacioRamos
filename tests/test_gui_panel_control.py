@@ -558,7 +558,8 @@ def test_tarjeta_cumpleanos_resalta_el_que_cae_hoy(qtbot, conn):
     assert etiqueta.textFormat() == Qt.TextFormat.RichText
     texto = etiqueta.text()
     assert (
-        f'<span style="color: {COLOR_ROJO}; font-weight: bold;">•  jue 20-08 — Cumpleaños de Virginia Lo Veci</span>'
+        f'<span style="color: {COLOR_ROJO}; font-weight: bold;">'
+        "•  jue 20-08 — Cumpleaños de Virginia Lo Veci (36)</span>"
         in texto
     )
     assert "•  mar 25-08 — Día del Psicólogo" in texto
@@ -779,7 +780,7 @@ def test_tarjeta_cumpleanos_lista_profesionales_y_dias_de_profesion(qtbot, conn)
     texto = pantalla.panel_avance.etiqueta_cumpleanos.text()
     # Punto 80: día de la semana abreviado ("ddd dd-mm") — jue 20-08-2026,
     # mar 25-08-2026.
-    assert "jue 20-08 — Cumpleaños de Virginia Lo Veci" in texto
+    assert "jue 20-08 — Cumpleaños de Virginia Lo Veci (36)" in texto
     assert "mar 25-08 — Día del Psicólogo" in texto
 
 

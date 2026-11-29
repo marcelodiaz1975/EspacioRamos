@@ -410,6 +410,7 @@ class EventoProximo:
     dias_restantes: int
     fecha_proxima: date  # la próxima ocurrencia futura, con el año que corresponda
     descripcion: str
+    edad: int | None = None  # la edad que cumple ese día — solo para cumpleaños, no para días de profesión
 
 
 def _proxima_ocurrencia(hoy: date, mes: int, dia: int) -> date | None:
@@ -446,6 +447,12 @@ def cumpleanos_y_dias_profesion_proximos(conn: sqlite3.Connection, meses_ventana
       `NombreMasculino` cargado, cae al genérico "Día de la profesión:
       {Nombre}" en vez de romper.
 
+    `EventoProximo.edad` (pedido explícito de la clienta: "que me
+    aparezca entre paréntesis la edad que cumple el profesional al
+    final de la linea") solo se completa para un cumpleaños (la edad
+    que cumple ESE día, `proxima.year - nacimiento.year`) — un día de
+    profesión no tiene edad, queda en `None`.
+
     Mismo criterio de ventana que `fechas_especiales_proximas_dos_meses`
     (lo que queda del mes en curso más los próximos `meses_ventana`
     meses) — ambos tipos de evento se mezclan en una sola lista, ordenada
@@ -472,7 +479,8 @@ def cumpleanos_y_dias_profesion_proximos(conn: sqlite3.Connection, meses_ventana
             continue
         partes = [x for x in (p["Tratamiento"], p["NombrePila"], p["Apellido"]) if x]
         nombre = " ".join(partes) if partes else p["Apellido"]
-        eventos.append(EventoProximo((proxima - hoy).days, proxima, f"Cumpleaños de {nombre}"))
+        edad = proxima.year - nacimiento.year
+        eventos.append(EventoProximo((proxima - hoy).days, proxima, f"Cumpleaños de {nombre}", edad=edad))
 
     profesiones = conn.execute(
         "SELECT Nombre, NombreMasculino, DiaProfesion FROM Profesion "
