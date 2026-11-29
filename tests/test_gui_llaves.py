@@ -981,6 +981,27 @@ def test_dialogo_asignar_elegir_bonificado_deshabilita_el_monto(qtbot, conn):
     assert valores["monto_cobrado"] is None
 
 
+@pytest.mark.parametrize("categoria", ["R", "A", "E", "X"])
+def test_dialogo_asignar_permite_bonificado_para_cualquier_categoria_no_b(qtbot, conn, categoria):
+    """Pedido explícito de la clienta: "que se pueda setear como
+    depósito bonificado al resto de las categorías de profesionales" —
+    solo B lo fuerza/bloquea en "Bonificado"; el resto arranca en
+    "Abonado" pero el combo queda habilitado para elegir "Bonificado"
+    manualmente, y la elección se respeta en `valores()`."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional=categoria, Apellido="Test")
+    id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    tipo = obtener_repositorio(conn, "Llave").obtener(id_llave)
+    dialogo = _DialogoAsignar(conn, tipo, 1)
+    qtbot.addWidget(dialogo)
+    dialogo.combo_profesional.setCurrentIndex(dialogo.combo_profesional.findData(id_profesional))
+    assert dialogo.combo_deposito.currentData() == "abonado"  # default para todos salvo B
+    assert dialogo.combo_deposito.isEnabled()
+
+    dialogo.combo_deposito.setCurrentIndex(dialogo.combo_deposito.findData("bonificado"))
+    assert dialogo.combo_deposito.currentData() == "bonificado"
+    assert dialogo.valores()["cobrar_deposito"] is False
+
+
 def test_dialogo_devolucion_muestra_abonado_y_pretilda_reintegrar(qtbot, conn):
     id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
     id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
@@ -1101,6 +1122,42 @@ def test_movimientos_se_filtra_por_el_buscador_de_profesional(qtbot, conn):
     assert pantalla.tabla_movimientos.rowCount() == 1
     assert "Dos" in pantalla.tabla_movimientos.item(0, 2).text()
     assert pantalla.tabla_stock.rowCount() == 2  # combo_filtro_stock, sin tocar, sigue mostrando los dos
+
+
+def test_movimiento_seleccionado_respeta_el_filtro_de_profesional(qtbot, conn):
+    """Bug real reportado por la clienta: "Cuando filtro en la tabla de
+    abajo por profesional, selecciono la llave por la cual quiero hacer
+    una devolución, pero al pinchar en el botón 'Devolución copia del
+    profesional' me ofrece devolver otra llave, la que tenía marcada
+    con la tabla sin filtrar." La fila seleccionada en `tabla_
+    movimientos` es un índice sobre lo que se ve FILTRADO — indexar
+    contra `self._movimientos_actuales` (la lista completa, que sigue
+    necesitando `_actualizar_stock` sin filtrar) devolvía el movimiento
+    equivocado en cuanto el filtro escondía alguna fila anterior."""
+    id_llave_uno = _crear_tipo_con_copia(conn, valor_deposito_actual=1000)
+    id_llave_dos = _crear_tipo_con_copia(conn, valor_deposito_actual=2000)
+    id_uno = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Uno")
+    id_dos = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Dos")
+    conn.commit()
+    asignar_llave(conn, id_llave=id_llave_uno, id_profesional=id_uno, cobrar_deposito=False)
+    asignar_llave(conn, id_llave=id_llave_dos, id_profesional=id_dos, cobrar_deposito=False)
+    conn.commit()
+
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    assert pantalla.tabla_movimientos.rowCount() == 4  # 2 Ingresos + 2 Asignaciones, sin filtrar
+
+    # Filtra por "Uno", que en la lista completa NO queda primero
+    # ("Asignación" ordena por apellido, "Dos" antes que "Uno") — así la
+    # fila 0 filtrada y la fila 0 sin filtrar son dos movimientos
+    # distintos, el escenario real que expone el bug.
+    pantalla.combo_filtro_movimientos.setCurrentIndex(pantalla.combo_filtro_movimientos.findData(id_uno))
+    assert pantalla.tabla_movimientos.rowCount() == 1
+    pantalla.tabla_movimientos.selectRow(0)
+
+    movimiento = pantalla._movimiento_seleccionado()
+    assert movimiento["IdProfesional"] == id_uno
+    assert movimiento["IdLlave"] == id_llave_uno
 
 
 def test_reiniciar_vuelve_los_filtros_de_profesional_a_todos(qtbot, conn):

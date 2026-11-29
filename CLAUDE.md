@@ -562,3 +562,71 @@ sandbox (`test_grilla_reserva_alto_para_que_el_scroll_horizontal_no_
 tape_la_ultima_fila`, ver "Fallos conocidos del sandbox/contenedor"
 más arriba), ajeno a esta ronda.
 
+## Llaves (Movimientos y tenencias): default de depósito ya resuelto + bug real en "Devolución" con la tabla filtrada
+
+Tres pedidos de la clienta sobre `_DialogoAsignar`/`_PanelLlaves`
+(`app/gui/pantallas/llaves.py`):
+
+> "Que al asignar una llave el valor dentro del cuadro de diálogo por
+> defecto en el campo 'Depósito' sea 'Depósito abonado (se cobra el
+> monto)' para todos los profesionales, salvo para los de categoría B,
+> así que por defecto sea 'Depósito bonificado (no se cobra nada)'.
+> Igualmente que se pueda setear como depósito bonificado al resto de
+> las categorías de profesionales. Cuando filtro en la tabla de abajo
+> por profesional, selecciono la llave por la cual quiero hacer una
+> devolución, pero al pinchar en el botón 'Devolución copia del
+> profesional' me ofrece devolver otra llave, la que tenía marcada con
+> la tabla sin filtrar."
+
+### Los dos primeros puntos: ya estaban resueltos
+
+Investigado antes de tocar nada: `combo_deposito` ya arranca en
+"Abonado" (índice 0) para cualquier profesional, y `_al_cambiar_
+profesional` solo fuerza "Bonificado" y DESHABILITA el combo cuando la
+categoría elegida es B (de una ronda anterior, "un profesional B nunca
+paga depósito") — para cualquier otra categoría el combo queda
+habilitado, así que ya se puede elegir "Bonificado" a mano, y `valores()`
+ya respetaba esa elección (`cobrar_deposito = combo_deposito.
+currentData() == "abonado"`, sin ningún caso especial por categoría). No
+hacía falta ningún cambio de código — se cierra solo con la
+verificación: test nuevo parametrizado en `tests/test_gui_llaves.py`,
+`test_dialogo_asignar_permite_bonificado_para_cualquier_categoria_no_
+b` (R/A/E/X, confirma default "Abonado" + combo habilitado + se puede
+pasar a "Bonificado" y queda en `valores()`).
+
+### El tercer punto: bug real — "Devolución" ofrecía la llave de otra fila cuando la tabla estaba filtrada
+
+Investigado en `_actualizar_movimientos`: la lista completa
+(`self._movimientos_actuales`, ordenada) se queda SIN filtrar a
+propósito porque `_actualizar_stock` la necesita completa — lo que
+`combo_filtro_movimientos` filtra es solo una lista aparte
+(`filas_movimientos`) con la que se llena `tabla_movimientos`. Pero
+`_movimiento_seleccionado()` (el helper que usan TODOS los botones de
+esta sección — Devolución, Pérdida, el campo Observación) indexaba
+`filas[0].row()` (la posición de la fila seleccionada EN LA TABLA, que
+refleja lo filtrado) contra `self._movimientos_actuales` (la lista SIN
+filtrar) — con un filtro activo que ocultaba alguna fila anterior, la
+posición ya no coincidía entre las dos listas y devolvía el movimiento
+de otra fila.
+
+Fix: `self._movimientos_mostrados` (nueva), guarda exactamente la
+lista `filas_movimientos` con la que se armó la tabla en el último
+refresco — `_movimiento_seleccionado()` indexa contra ESA lista en vez
+de `self._movimientos_actuales`. `self._movimientos_actuales` sigue
+sin tocarse (`_actualizar_stock` sigue leyendo la lista completa, sin
+filtrar).
+
+Test nuevo en `tests/test_gui_llaves.py`:
+`test_movimiento_seleccionado_respeta_el_filtro_de_profesional` — dos
+profesionales con una asignación cada uno, filtra por el que NO queda
+primero en la lista sin filtrar (el orden por defecto agrupa
+"Asignación" por apellido, así que hay que elegir el apellido que
+ordena después para que la fila 0 filtrada y la fila 0 sin filtrar
+sean movimientos distintos) y confirma que `_movimiento_seleccionado()`
+devuelve el de la fila realmente marcada. Confirmado que el test
+reproduce el bug exacto revirtiendo el fix a mano (falla, trae el
+movimiento del otro profesional) y pasa con el fix aplicado.
+
+pyflakes limpio en `app/gui/pantallas/llaves.py` y el archivo de test.
+Suite conjunta de `test_llaves.py`/`test_gui_llaves.py`: 129 passed.
+

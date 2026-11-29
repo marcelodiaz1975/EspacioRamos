@@ -187,6 +187,7 @@ class _PanelLlaves(QWidget):
         self._tipos_actuales: list[sqlite3.Row] = []
         self._accesos_actuales: list[sqlite3.Row] = []
         self._movimientos_actuales: list[sqlite3.Row] = []
+        self._movimientos_mostrados: list[dict] = []
         self._armar_ui()
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -808,10 +809,18 @@ class _PanelLlaves(QWidget):
     # ------------------------------------------------------- movimientos
 
     def _movimiento_seleccionado(self) -> sqlite3.Row | None:
+        """Bug real reportado por la clienta: con `combo_filtro_
+        movimientos` activo, la fila seleccionada en `tabla_movimientos`
+        es un índice dentro de lo FILTRADO (`self._movimientos_
+        mostrados`), no dentro de `self._movimientos_actuales` (la lista
+        completa, que `_actualizar_stock` sigue necesitando sin
+        filtrar) — indexar contra la lista completa devolvía un
+        movimiento distinto al que se veía marcado en la tabla en
+        cuanto el filtro ocultaba alguna fila anterior."""
         filas = self.tabla_movimientos.selectionModel().selectedRows()
         if not filas:
             return None
-        return self._movimientos_actuales[filas[0].row()]
+        return self._movimientos_mostrados[filas[0].row()]
 
     @staticmethod
     def _clave_orden_movimientos(columna: int):
@@ -870,6 +879,7 @@ class _PanelLlaves(QWidget):
         filas_movimientos = [
             m for m in enriquecidos if id_filtro_movimientos is None or m["IdProfesional"] == id_filtro_movimientos
         ]
+        self._movimientos_mostrados = filas_movimientos
         self.tabla_movimientos.setRowCount(len(filas_movimientos))
         for fila_idx, m in enumerate(filas_movimientos):
             self.tabla_movimientos.setItem(fila_idx, 0, QTableWidgetItem(_fecha_larga(m["Fecha"])))
