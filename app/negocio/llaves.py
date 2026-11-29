@@ -248,11 +248,18 @@ def asignar_llave(
     if cobrar_deposito and monto_cobrado is None:
         monto_cobrado = llave["ValorDepositoActual"]
 
+    # "Período imputado" (pedido explícito de la clienta: columna nueva
+    # en "Movimientos de llaves") solo tiene sentido cuando efectivamente
+    # se generó un cargo por depósito — queda en blanco para una
+    # asignación bonificada, igual que ya queda en blanco "Dep. cobrado".
+    periodo_resuelto = (periodo_imputado or periodo_actual(conn)) if cobrar_deposito and monto_cobrado else None
+
     repo = obtener_repositorio(conn, "LlaveMovimiento")
     id_movimiento = repo.crear(
         IdLlave=id_llave, Tipo="Asignación", Fecha=fecha or fecha_actual(conn).isoformat(),
         IdProfesional=id_profesional, Cantidad=1,
         DepositoCobrado=int(cobrar_deposito), MontoCobrado=monto_cobrado, Observacion=observacion,
+        PeriodoImputado=periodo_resuelto,
     )
 
     if cobrar_deposito and monto_cobrado:
@@ -260,7 +267,7 @@ def asignar_llave(
         crear_cargo_especial(
             conn, id_profesional=id_profesional, tipo="Débito",
             concepto=concepto, monto=monto_cobrado,
-            periodo_imputado=periodo_imputado or periodo_actual(conn), id_llave=id_llave,
+            periodo_imputado=periodo_resuelto, id_llave=id_llave,
         )
     return id_movimiento
 
@@ -285,10 +292,18 @@ def devolver_llave(
     if reintegrar_deposito and monto_reintegrado is None:
         monto_reintegrado = asignacion["MontoCobrado"] or 0.0
 
+    # Mismo criterio que `asignar_llave`: "Período imputado" solo tiene
+    # sentido cuando efectivamente se generó un cargo, queda en blanco
+    # para una devolución sin reintegro.
+    periodo_resuelto = (
+        (periodo_imputado or periodo_actual(conn)) if reintegrar_deposito and monto_reintegrado else None
+    )
+
     id_movimiento = obtener_repositorio(conn, "LlaveMovimiento").crear(
         IdLlave=asignacion["IdLlave"], Tipo="Devolución", Fecha=fecha or fecha_actual(conn).isoformat(),
         IdProfesional=asignacion["IdProfesional"], Cantidad=1, IdAsignacion=id_asignacion,
         DepositoReintegrado=int(reintegrar_deposito), MontoReintegrado=monto_reintegrado, Observacion=observacion,
+        PeriodoImputado=periodo_resuelto,
     )
 
     if reintegrar_deposito and monto_reintegrado:
@@ -296,7 +311,7 @@ def devolver_llave(
         crear_cargo_especial(
             conn, id_profesional=asignacion["IdProfesional"], tipo="Crédito",
             concepto=concepto, monto=-monto_reintegrado,
-            periodo_imputado=periodo_imputado or periodo_actual(conn), id_llave=llave["IdLlave"],
+            periodo_imputado=periodo_resuelto, id_llave=llave["IdLlave"],
         )
     return id_movimiento
 

@@ -104,21 +104,40 @@ def test_columnas_de_accesos_tienen_el_ancho_justo_con_padding(qtbot, conn, monk
 
 
 def test_columnas_de_deposito_cobrado_y_reintegrado_tienen_el_mismo_ancho(qtbot, conn):
-    """Pedido de la clienta: mismo ancho para las dos, el necesario para
-    ver completo el título más largo ("Dep. reintegrado" — abreviado
-    desde "Depósito reintegrado" en la ronda que achicó columnas de
-    esta tabla para que entre sin escrolear horizontalmente)."""
+    """Pedido de la clienta: "Depósito cobrado"/"Depósito reintegrado" con
+    título en dos líneas (una palabra arriba de la otra) y mismo ancho
+    para las dos — el de la más angosta ("cobrado") igualado al de la más
+    ancha ("reintegrado"), sin apelmazar ninguna de las dos palabras."""
     _crear_tipo_con_copia(conn)
     conn.commit()
     pantalla = _PanelLlaves(conn)
     qtbot.addWidget(pantalla)
     pantalla.tabla_tipos.selectRow(0)
+    assert pantalla.tabla_movimientos.horizontalHeaderItem(5).text() == "Depósito\ncobrado"
+    assert pantalla.tabla_movimientos.horizontalHeaderItem(6).text() == "Depósito\nreintegrado"
     ancho_cobrado = pantalla.tabla_movimientos.columnWidth(5)
     ancho_reintegrado = pantalla.tabla_movimientos.columnWidth(6)
     assert ancho_cobrado == ancho_reintegrado
     header = pantalla.tabla_movimientos.horizontalHeader()
-    ancho_minimo_titulo = header.fontMetrics().horizontalAdvance("Dep. reintegrado")
-    assert ancho_cobrado >= ancho_minimo_titulo
+    ancho_minimo_palabra = max(
+        header.fontMetrics().horizontalAdvance(palabra)
+        for palabra in ("Depósito", "cobrado", "reintegrado")
+    )
+    assert ancho_cobrado >= ancho_minimo_palabra
+
+
+def test_encabezado_de_deposito_cobrado_y_reintegrado_duplica_el_alto(qtbot, conn):
+    """El título en dos líneas tiene que hacer que el encabezado entero
+    (todas las columnas comparten una sola fila de título) quede más alto
+    que si fuera una sola línea — mismo mecanismo ya usado en Pagos."""
+    _crear_tipo_con_copia(conn)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    header = pantalla.tabla_movimientos.horizontalHeader()
+    alto_una_linea = header.fontMetrics().height()
+    assert header.height() > alto_una_linea
 
 
 def test_combo_profesional_asignar_es_buscable_por_codigo_o_nombre(qtbot, conn):
@@ -314,8 +333,33 @@ def test_tabla_movimientos_suma_columna_observacion(qtbot, conn):
     conn.commit()
     pantalla = _PanelLlaves(conn)
     qtbot.addWidget(pantalla)
-    assert pantalla.tabla_movimientos.horizontalHeaderItem(7).text() == "Observación"
-    assert pantalla.tabla_movimientos.item(0, 7).text() == "Nota del ingreso"
+    assert pantalla.tabla_movimientos.horizontalHeaderItem(8).text() == "Observación"
+    assert pantalla.tabla_movimientos.item(0, 8).text() == "Nota del ingreso"
+
+
+def test_tabla_movimientos_suma_columna_periodo_imputado(qtbot, conn, monkeypatch):
+    """Pedido de la clienta: columna nueva "Período imputado" (formato
+    "yyyy-mm", título en dos líneas) después de "Depósito reintegrado" y
+    antes de "Observación", con el período guardado en el movimiento."""
+    _crear_tipo_con_copia(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+
+    def _asignar_con_deposito(self, *a, **k):
+        indice = self.combo_profesional.findData(id_profesional)
+        self.combo_profesional.setCurrentIndex(indice)
+        self.combo_deposito.setCurrentIndex(self.combo_deposito.findData("abonado"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAsignar, "exec", _asignar_con_deposito)
+    pantalla._asignar()
+
+    assert pantalla.tabla_movimientos.horizontalHeaderItem(7).text() == "Período\nimputado"
+    assert pantalla.tabla_movimientos.item(0, 7).text() == periodo_actual(conn)
 
 
 def test_tipos_ordenados_alfabeticamente_por_defecto(qtbot, conn):
@@ -788,9 +832,9 @@ def test_orden_de_foco_sigue_el_orden_visual_de_los_botones(qtbot, conn):
     qtbot.addWidget(pantalla)
     assert pantalla._foco._orden == [
         pantalla.campo_observacion_tipo, pantalla.boton_nuevo_tipo, pantalla.boton_editar_tipo,
-        pantalla.boton_eliminar_tipo, pantalla.campo_observacion_acceso, pantalla.boton_agregar_acceso,
-        pantalla.boton_eliminar_acceso, pantalla.combo_filtro_stock, pantalla.campo_observacion_movimiento,
-        pantalla.combo_filtro_movimientos,
+        pantalla.boton_eliminar_tipo, pantalla.boton_agregar_acceso,
+        pantalla.boton_eliminar_acceso, pantalla.combo_filtro_stock,
+        pantalla.combo_filtro_movimientos, pantalla.campo_observacion_movimiento,
         pantalla.boton_ingresar, pantalla.boton_perdida, pantalla.boton_devolver, pantalla.boton_asignar,
     ]
 
@@ -1030,6 +1074,85 @@ def test_dialogo_devolucion_bonificado_no_pretilda_reintegrar(qtbot, conn):
     etiquetas = [w.text() for w in dialogo.findChildren(QLabel)]
     assert any("Depósito original: Bonificado" in t for t in etiquetas)
     assert not dialogo.casilla_reintegro.isChecked()
+
+
+def test_dialogo_devolucion_monto_arranca_en_el_deposito_actual_de_la_llave(qtbot, conn):
+    """Pedido explícito de la clienta: "que se ofrezca por defecto como
+    monto a reintegrar el importe del depósito actual de la llave en
+    cuestión" — distinto de lo que se cobró en su momento
+    (`MontoCobrado`), que puede haber quedado desactualizado si el
+    depósito del Tipo cambió después de esa asignación."""
+    id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=id_profesional, cobrar_deposito=True)
+    conn.commit()
+    obtener_repositorio(conn, "Llave").actualizar(id_llave, ValorDepositoActual=5000)
+    conn.commit()
+    movimiento = dict(obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion))
+    movimiento.update(_nombre_llave="Tipo de prueba", _texto_profesional="Gómez")
+    dialogo = _DialogoDevolucion(conn, movimiento)
+    qtbot.addWidget(dialogo)
+    assert dialogo.spin_monto.value() == 5000
+
+
+def _movimiento_asignacion_sin_deposito(conn, id_profesional, id_llave):
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=id_profesional, cobrar_deposito=False)
+    conn.commit()
+    movimiento = dict(obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion))
+    movimiento.update(_nombre_llave="Tipo de prueba", _texto_profesional="Test")
+    return movimiento
+
+
+def test_dialogo_devolucion_periodo_arranca_en_siguiente_por_defecto(qtbot, conn):
+    """Pedido explícito de la clienta: "que aparezca por defecto que el
+    período a imputar es el siguiente, no el actual"."""
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-15' WHERE IdConfiguracion = 1"
+    )
+    id_llave = _crear_tipo_con_copia(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Test")
+    conn.commit()
+    movimiento = _movimiento_asignacion_sin_deposito(conn, id_profesional, id_llave)
+    dialogo = _DialogoDevolucion(conn, movimiento)
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_periodo.currentData() == "siguiente"
+
+
+def test_dialogo_devolucion_periodo_arranca_en_actual_si_es_comienzo_de_mes_sin_liquidacion_emitida(qtbot, conn):
+    """Pedido explícito de la clienta: "la única excepción, que marque
+    por defecto período actual si es comienzo de mes y la liquidación
+    aún no se emitió"."""
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-01' WHERE IdConfiguracion = 1"
+    )
+    id_llave = _crear_tipo_con_copia(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Test")
+    conn.commit()
+    movimiento = _movimiento_asignacion_sin_deposito(conn, id_profesional, id_llave)
+    dialogo = _DialogoDevolucion(conn, movimiento)
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_periodo.currentData() == "actual"
+
+
+def test_dialogo_devolucion_periodo_sigue_en_siguiente_si_la_liquidacion_ya_se_emitio(qtbot, conn):
+    """Comienzo de mes, pero la liquidación de este profesional para el
+    período actual ya se emitió — la excepción no aplica, se queda en
+    el default general "Período siguiente"."""
+    from app.negocio.liquidaciones import emitir_liquidacion
+
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-01' WHERE IdConfiguracion = 1"
+    )
+    id_llave = _crear_tipo_con_copia(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Test")
+    conn.commit()
+    emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo_actual(conn))
+    conn.commit()
+    movimiento = _movimiento_asignacion_sin_deposito(conn, id_profesional, id_llave)
+    dialogo = _DialogoDevolucion(conn, movimiento)
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_periodo.currentData() == "siguiente"
 
 
 # -------------------------------------- punto 5: Stock de llaves por profesional

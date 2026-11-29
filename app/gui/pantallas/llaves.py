@@ -66,10 +66,10 @@ from app.gui.widgets.eliminar_tecla import instalar_eliminar_con_tecla
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
 from app.gui.widgets.foco import excluir_tabla_del_tab
 from app.gui.widgets.foco import instalar_enter_avanza_foco
-from app.gui.widgets.items_tabla import item_numero
+from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.orden_tabla import OrdenTabla, clave_orden_codigo
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
-from app.negocio.dias import periodo_actual, sumar_meses
+from app.negocio.dias import fecha_actual, periodo_actual, sumar_meses
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista
 from app.pdf.estilos import clave_orden_unidad
@@ -119,13 +119,19 @@ def _alto_para_filas(tabla: QTableWidget, filas: int) -> int:
     return alto_header + alto_fila * filas + 2 * tabla.frameWidth()
 
 
-def _alto_hasta_primera_fila(titulo: QLabel, tabla: QTableWidget) -> int:
+def _alto_hasta_primera_fila(alto_titulo: int, tabla: QTableWidget) -> int:
     """Alto desde el techo de la sección (donde arranca su título) hasta
     el comienzo de la primera fila de datos de la tabla, es decir
     salteando el encabezado — pedido explícito de la clienta: el primer
     botón de cada grupo tiene que quedar alineado con el primer
-    registro de su tabla, no con el título."""
-    return titulo.sizeHint().height() + tabla.horizontalHeader().sizeHint().height() + tabla.frameWidth()
+    registro de su tabla, no con el título.
+
+    `alto_titulo` es el alto que el título ocupa EN LA PANTALLA, no
+    necesariamente `QLabel.sizeHint().height()` — cuando el título
+    comparte su fila con un combo más alto (ver "Movimientos de
+    llaves", que ahora suma `combo_filtro_movimientos` al lado), el
+    `sizeHint()` del label solo ya no alcanza para este cálculo."""
+    return alto_titulo + tabla.horizontalHeader().sizeHint().height() + tabla.frameWidth()
 
 
 def _alto_hasta_la_tabla(titulo: QLabel) -> int:
@@ -247,42 +253,20 @@ class _PanelLlaves(QWidget):
         return etiqueta
 
     @staticmethod
-    def _grupo_botones(
-        alto_hasta_primera_fila: int, *botones: QPushButton, combo_extra: QComboBox | None = None,
-    ) -> QWidget:
+    def _grupo_botones(alto_hasta_primera_fila: int, *botones: QPushButton) -> QWidget:
         """Envuelve un grupo de botones en su propio widget, con ancho fijo
         y sin estirarse — para poder alinearlo por `QGridLayout.addWidget`
         (`Qt.AlignmentFlag.AlignTop`) contra el primer registro de su
         tabla correspondiente (`alto_hasta_primera_fila`, ver
         `_alto_hasta_primera_fila`: salta el título y el encabezado de la
         tabla), en vez de apilar los diez botones de las tres secciones
-        seguidos en una sola columna.
-
-        `combo_extra` (pedido explícito de la clienta sobre "Movimientos
-        de llaves": un buscador de profesionales arriba del primer
-        botón del grupo): se descuenta su alto del espaciador para que
-        el primer botón ("Ingresar copia al stock") siga quedando
-        exactamente a la misma altura que el primer registro de la
-        tabla — el combo ocupa el hueco que el espaciador deja libre
-        arriba suyo, en vez de empujar los botones más abajo."""
+        seguidos en una sola columna."""
         widget = QWidget()
         columna = QVBoxLayout(widget)
         columna.setContentsMargins(0, 0, 0, 0)
-        alto_espaciador = alto_hasta_primera_fila
-        if combo_extra is not None:
-            # + `spacing()`: el combo agrega un ítem más al layout, y por
-            # lo tanto un hueco de espaciado más entre ítems (el que
-            # separa al combo del espaciador) — sin descontarlo también,
-            # el primer botón terminaba unos pocos píxeles más abajo que
-            # el primer registro de la tabla (confirmado con un script de
-            # geometría).
-            alto_espaciador -= combo_extra.sizeHint().height() + columna.spacing()
         espaciador = QWidget()
-        espaciador.setFixedHeight(max(alto_espaciador, 0))
+        espaciador.setFixedHeight(max(alto_hasta_primera_fila, 0))
         columna.addWidget(espaciador)
-        if combo_extra is not None:
-            combo_extra.setFixedWidth(_ANCHO_BOTON)
-            columna.addWidget(combo_extra)
         for boton in botones:
             boton.setFixedWidth(_ANCHO_BOTON)
             columna.addWidget(boton)
@@ -352,7 +336,7 @@ class _PanelLlaves(QWidget):
         self.tabla_tipos.itemSelectionChanged.connect(self._actualizar_botones_tipo)
         grid.addWidget(
             self._grupo_botones(
-                _alto_hasta_primera_fila(titulo_tipos, self.tabla_tipos),
+                _alto_hasta_primera_fila(titulo_tipos.sizeHint().height(), self.tabla_tipos),
                 self.boton_nuevo_tipo, self.boton_editar_tipo, self.boton_eliminar_tipo,
             ),
             0, 0, Qt.AlignmentFlag.AlignTop,
@@ -404,15 +388,10 @@ class _PanelLlaves(QWidget):
         self.tabla_accesos.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabla_accesos.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tabla_accesos.setFixedHeight(_alto_para_filas(self.tabla_accesos, _FILAS_VISIBLES_ACCESOS))
-        self.tabla_accesos.itemSelectionChanged.connect(self._actualizar_observacion_acceso)
         self.tabla_accesos.itemSelectionChanged.connect(self._actualizar_botones_acceso)
         self._orden_accesos = OrdenTabla(self.tabla_accesos, self._actualizar_accesos)
         instalar_eliminar_con_tecla(self.tabla_accesos, self._eliminar_acceso)
         columna_accesos.addWidget(self.tabla_accesos)
-
-        self.campo_observacion_acceso = QLineEdit()
-        self.campo_observacion_acceso.editingFinished.connect(self._guardar_observacion_acceso)
-        columna_accesos.addWidget(self.campo_observacion_acceso)
         fila_accesos.addWidget(panel_accesos_izq)
 
         panel_stock = QWidget()
@@ -483,20 +462,50 @@ class _PanelLlaves(QWidget):
         panel_movimientos = QWidget()
         columna_movimientos = QVBoxLayout(panel_movimientos)
         columna_movimientos.setContentsMargins(0, 0, 0, 0)
+
+        # Pedido explícito de la clienta: el buscador de profesionales que
+        # filtra esta tabla se muda de "arriba de 'Ingresar copia al
+        # stock'" a al lado del título "Movimientos de llaves" — mismo
+        # formato que "Stock de llaves por profesional" (título + combo
+        # a la derecha, ver `fila_titulo_stock` más arriba).
+        self.combo_filtro_movimientos = QComboBox()
+        self.combo_filtro_movimientos.addItem("Todos los profesionales", None)
+        for id_, etiqueta in _opciones_profesional(self.conn, _CATEGORIAS_TODAS):
+            self.combo_filtro_movimientos.addItem(etiqueta, id_)
+        habilitar_busqueda_profesional(self.combo_filtro_movimientos)
+        self.combo_filtro_movimientos.currentIndexChanged.connect(self._actualizar_movimientos)
+
+        fila_titulo_movimientos = QWidget()
+        layout_titulo_movimientos = QHBoxLayout(fila_titulo_movimientos)
+        layout_titulo_movimientos.setContentsMargins(0, 0, 0, 0)
         titulo_movimientos = self._titulo_seccion("Movimientos de llaves")
-        columna_movimientos.addWidget(titulo_movimientos)
+        layout_titulo_movimientos.addWidget(titulo_movimientos)
+        layout_titulo_movimientos.addWidget(self.combo_filtro_movimientos, stretch=1)
+        columna_movimientos.addWidget(fila_titulo_movimientos)
+        # El combo queda más alto que el título solo — el cálculo de
+        # alineación del grupo de botones (abajo) necesita el alto REAL
+        # de la fila completa, no el `sizeHint()` del label solo (que
+        # subestimaría el alto y desalinearía el primer botón contra la
+        # primera fila de la tabla).
+        _alto_fila_titulo_movimientos = max(
+            titulo_movimientos.sizeHint().height(), self.combo_filtro_movimientos.sizeHint().height(),
+        )
         self.tabla_movimientos = QTableWidget()
         excluir_tabla_del_tab(self.tabla_movimientos)
-        self.tabla_movimientos.setColumnCount(8)
+        self.tabla_movimientos.setColumnCount(9)
         self.tabla_movimientos.setHorizontalHeaderLabels(
             [
-                # "Dep. cobrado"/"Dep. reintegrado" (antes "Depósito
-                # cobrado"/"Depósito reintegrado"): pedido de la clienta
-                # de achicar columnas en esta tabla — mismo significado,
-                # abreviado, para que el título deje de ser lo que fija
-                # el ancho mínimo de estas dos columnas.
+                # "Depósito cobrado"/"Depósito reintegrado"/"Período
+                # imputado" parten su título en dos líneas ("\n", mismo
+                # mecanismo que "Período imputado" de Registrar pagos —
+                # ver `pagos.py`: QHeaderView ya agranda solo el alto
+                # DE TODA LA FILA del encabezado y achica cada columna
+                # al ancho de su propia palabra más larga, sin que haga
+                # falta nada más) — pedido explícito de la clienta de
+                # recuperar el espacio que el título largo de una sola
+                # línea les forzaba a estas columnas.
                 "Fecha", "Movimiento", "Profesional", "Tipo de llave", "Cantidad",
-                "Dep. cobrado", "Dep. reintegrado", "Observación",
+                "Depósito\ncobrado", "Depósito\nreintegrado", "Período\nimputado", "Observación",
             ]
         )
         self.tabla_movimientos.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -512,19 +521,6 @@ class _PanelLlaves(QWidget):
         columna_movimientos.addWidget(self.campo_observacion_movimiento)
         grid.addWidget(panel_movimientos, 2, 1)
 
-        # Pedido explícito de la clienta: buscador de profesionales arriba
-        # de "Ingresar copia al stock", para filtrar la tabla de
-        # Movimientos de llaves (la última de esta pantalla) — mismo
-        # patrón que `combo_filtro_stock` (combo buscable, "Todos los
-        # profesionales" por defecto), pero acá filtra el listado
-        # completo de movimientos, no el de Stock por profesional.
-        self.combo_filtro_movimientos = QComboBox()
-        self.combo_filtro_movimientos.addItem("Todos los profesionales", None)
-        for id_, etiqueta in _opciones_profesional(self.conn, _CATEGORIAS_TODAS):
-            self.combo_filtro_movimientos.addItem(etiqueta, id_)
-        habilitar_busqueda_profesional(self.combo_filtro_movimientos)
-        self.combo_filtro_movimientos.currentIndexChanged.connect(self._actualizar_movimientos)
-
         self.boton_ingresar = QPushButton("Ingresar copia al stock")
         self.boton_ingresar.setObjectName("botonSecundario")
         self.boton_ingresar.clicked.connect(self._ingresar_copia)
@@ -539,9 +535,8 @@ class _PanelLlaves(QWidget):
         self.boton_asignar.clicked.connect(self._asignar)
         grid.addWidget(
             self._grupo_botones(
-                _alto_hasta_primera_fila(titulo_movimientos, self.tabla_movimientos),
+                _alto_hasta_primera_fila(_alto_fila_titulo_movimientos, self.tabla_movimientos),
                 self.boton_ingresar, self.boton_perdida, self.boton_devolver, self.boton_asignar,
-                combo_extra=self.combo_filtro_movimientos,
             ),
             2, 0, Qt.AlignmentFlag.AlignTop,
         )
@@ -551,10 +546,10 @@ class _PanelLlaves(QWidget):
 
         self._foco = instalar_enter_avanza_foco([
             self.campo_observacion_tipo, self.boton_nuevo_tipo, self.boton_editar_tipo, self.boton_eliminar_tipo,
-            self.campo_observacion_acceso, self.boton_agregar_acceso, self.boton_eliminar_acceso,
+            self.boton_agregar_acceso, self.boton_eliminar_acceso,
             self.combo_filtro_stock,
-            self.campo_observacion_movimiento,
             self.combo_filtro_movimientos,
+            self.campo_observacion_movimiento,
             self.boton_ingresar, self.boton_perdida, self.boton_devolver, self.boton_asignar,
         ], parent=self)
 
@@ -755,7 +750,6 @@ class _PanelLlaves(QWidget):
         _ajustar_columnas(self.tabla_accesos, factor=1)
         ancho = sum(self.tabla_accesos.columnWidth(c) for c in range(4)) + 2 * self.tabla_accesos.frameWidth()
         self.tabla_accesos.setFixedWidth(ancho)
-        self._actualizar_observacion_acceso()
         self._actualizar_botones_acceso()
 
     def _actualizar_botones_acceso(self) -> None:
@@ -764,21 +758,6 @@ class _PanelLlaves(QWidget):
         # PARA TODO EL SISTEMA") — antes se habilitaba con solo que
         # hubiera algún acceso cargado, sin importar la selección.
         self.boton_eliminar_acceso.setEnabled(self._acceso_seleccionado() is not None)
-
-    def _actualizar_observacion_acceso(self) -> None:
-        acceso = self._acceso_seleccionado()
-        self.campo_observacion_acceso.setEnabled(acceso is not None)
-        self.campo_observacion_acceso.setText(acceso["Observacion"] or "" if acceso else "")
-
-    def _guardar_observacion_acceso(self) -> None:
-        acceso = self._acceso_seleccionado()
-        if acceso is None:
-            return
-        texto = self.campo_observacion_acceso.text().strip() or None
-        if texto == (acceso["Observacion"] or None):
-            return
-        obtener_repositorio(self.conn, "LlaveAcceso").actualizar(acceso["IdLlaveAcceso"], Observacion=texto)
-        self.conn.commit()
 
     def _agregar_acceso(self) -> None:
         tipo = self._tipo_seleccionado()
@@ -894,7 +873,12 @@ class _PanelLlaves(QWidget):
             else:
                 reintegrado = _moneda(m["MontoReintegrado"]) if m["Tipo"] == "Devolución" and m["DepositoReintegrado"] else ""
                 self.tabla_movimientos.setItem(fila_idx, 6, item_numero(reintegrado))
-            self.tabla_movimientos.setItem(fila_idx, 7, QTableWidgetItem(m["Observacion"] or ""))
+            # "Período imputado" (pedido explícito de la clienta, columna
+            # nueva después de "Depósito reintegrado"): mismo criterio de
+            # alineación que la columna homónima de Registrar pagos
+            # (centrada, no es ni texto libre ni un importe).
+            self.tabla_movimientos.setItem(fila_idx, 7, item_centrado(m["PeriodoImputado"] or ""))
+            self.tabla_movimientos.setItem(fila_idx, 8, QTableWidgetItem(m["Observacion"] or ""))
         self.tabla_movimientos.resizeColumnsToContents()
         if self.tabla_movimientos.columnWidth(2) < 180:
             self.tabla_movimientos.setColumnWidth(2, 180)
@@ -1415,14 +1399,35 @@ class _DialogoDevolucion(QDialog):
         layout.addRow(self.casilla_reintegro)
         self.spin_monto = _SpinMonto()
         self.spin_monto.setMaximum(10_000_000)
-        self.spin_monto.setValue(movimiento["MontoCobrado"] or 0)
+        # Pedido explícito de la clienta: el monto a reintegrar arranca
+        # en el depósito ACTUAL de la llave (`Llave.ValorDepositoActual`,
+        # puede haber cambiado desde que se asignó) — no en lo que se
+        # cobró en su momento (`movimiento["MontoCobrado"]`, que sigue
+        # mostrándose arriba en "Depósito original").
+        llave = obtener_repositorio(self.conn, "Llave").obtener(movimiento["IdLlave"])
+        self.spin_monto.setValue((llave["ValorDepositoActual"] if llave else None) or 0)
         layout.addRow("Monto a reintegrar", self.spin_monto)
 
         # Mismo combo que `_DialogoAsignar` — `devolver_llave` ya
         # soportaba `periodo_imputado` sin ningún control en la GUI.
+        # Pedido explícito de la clienta: arranca en "Período siguiente"
+        # — salvo que sea el comienzo del mes (día 1) Y todavía no se
+        # haya emitido la liquidación de este profesional para el
+        # período actual, caso en el que arranca en "Período actual"
+        # (la liquidación de ese período sigue abierta, así que tiene
+        # sentido imputar ahí).
         self.combo_periodo = QComboBox()
         self.combo_periodo.addItem("Período actual", "actual")
         self.combo_periodo.addItem("Período siguiente", "siguiente")
+        periodo = periodo_actual(conn)
+        liquidacion_emitida = bool(
+            obtener_repositorio(conn, "LiquidacionEmitida").listar(
+                IdProfesional=movimiento["IdProfesional"], Periodo=periodo,
+            )
+        )
+        es_comienzo_de_mes = fecha_actual(conn).day == 1
+        default_actual = es_comienzo_de_mes and not liquidacion_emitida
+        self.combo_periodo.setCurrentIndex(self.combo_periodo.findData("actual" if default_actual else "siguiente"))
         layout.addRow("Período a imputar", self.combo_periodo)
 
         self.campo_observacion = QLineEdit()

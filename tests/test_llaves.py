@@ -2,6 +2,7 @@ import pytest
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.negocio.dias import periodo_actual, sumar_meses
 from app.negocio.llaves import (
     agregar_acceso_llave,
     asignar_llave,
@@ -149,6 +150,7 @@ def test_asignar_llave_sin_deposito(conn, profesional):
     movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion)
     assert movimiento["Fecha"] == "2026-08-01"
     assert movimiento["DepositoCobrado"] == 0
+    assert movimiento["PeriodoImputado"] is None
     assert obtener_repositorio(conn, "CargoEspecial").listar() == []
 
 
@@ -162,6 +164,22 @@ def test_asignar_llave_con_deposito_genera_cargo_especial(conn, profesional):
     assert cargos[0]["Tipo"] == "Débito"
     assert cargos[0]["Monto"] == pytest.approx(5000)
     assert cargos[0]["IdLlave"] == id_llave
+
+
+def test_asignar_llave_con_deposito_guarda_periodo_imputado_en_el_movimiento(conn, profesional):
+    """Pedido explícito de la clienta: columna nueva "Período imputado"
+    en "Movimientos de llaves" — tiene que quedar el mismo período que
+    se le imputó al `CargoEspecial` del depósito."""
+    id_llave = crear_llave(conn, tipo="Edificio", valor_deposito_actual=5000)
+    ingresar_copias(conn, id_llave=id_llave, cantidad=1)
+    periodo_siguiente = sumar_meses(periodo_actual(conn), 1)
+    id_asignacion = asignar_llave(
+        conn, id_llave=id_llave, id_profesional=profesional, cobrar_deposito=True,
+        periodo_imputado=periodo_siguiente,
+    )
+
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion)
+    assert movimiento["PeriodoImputado"] == periodo_siguiente
 
 
 def test_asignar_llave_con_deposito_manual_distinto_al_default(conn, profesional):
@@ -235,13 +253,29 @@ def test_devolver_llave_con_reintegro_genera_cargo_especial_credito(conn, profes
     assert resumen["disponibles"] == 1
 
 
+def test_devolver_llave_con_reintegro_guarda_periodo_imputado_en_el_movimiento(conn, profesional):
+    id_llave = crear_llave(conn, valor_deposito_actual=5000)
+    ingresar_copias(conn, id_llave=id_llave, cantidad=1)
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=profesional, cobrar_deposito=True)
+    periodo_siguiente = sumar_meses(periodo_actual(conn), 1)
+
+    id_devolucion = devolver_llave(
+        conn, id_asignacion, fecha="2026-08-15", reintegrar_deposito=True, periodo_imputado=periodo_siguiente,
+    )
+
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_devolucion)
+    assert movimiento["PeriodoImputado"] == periodo_siguiente
+
+
 def test_devolver_llave_sin_reintegro_no_genera_cargo(conn, profesional):
     id_llave = crear_llave(conn)
     ingresar_copias(conn, id_llave=id_llave, cantidad=1)
     id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=profesional)
-    devolver_llave(conn, id_asignacion, fecha="2026-08-15")
+    id_devolucion = devolver_llave(conn, id_asignacion, fecha="2026-08-15")
 
     assert obtener_repositorio(conn, "CargoEspecial").listar() == []
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_devolucion)
+    assert movimiento["PeriodoImputado"] is None
 
 
 def test_devolver_asignacion_ya_cerrada_falla(conn, profesional):

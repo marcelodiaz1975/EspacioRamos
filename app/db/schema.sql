@@ -287,6 +287,7 @@ CREATE TABLE IF NOT EXISTS LlaveMovimiento (
     MontoCobrado REAL,
     DepositoReintegrado INTEGER NOT NULL DEFAULT 0,
     MontoReintegrado REAL,
+    PeriodoImputado TEXT,
     Observacion TEXT
 );
 

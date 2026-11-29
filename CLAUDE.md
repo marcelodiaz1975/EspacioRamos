@@ -630,3 +630,164 @@ movimiento del otro profesional) y pasa con el fix aplicado.
 pyflakes limpio en `app/gui/pantallas/llaves.py` y el archivo de test.
 Suite conjunta de `test_llaves.py`/`test_gui_llaves.py`: 129 passed.
 
+## Llaves (Movimientos y tenencias): defaults de Devolución + columna "Período imputado" + rediseño de la solapa
+
+Seis pedidos de la clienta sobre la solapa "Movimientos y tenencias de
+llaves" (`app/gui/pantallas/llaves.py`), todos juntos:
+
+> "Quiero que cuando se cargue una devolución, se ofrezca por defecto
+> como monto a reintegrar el importe del depósito actual de la llave en
+> cuestión. Cuando se cargue la devolución, también que aparezca por
+> defecto que el período a imputar es el siguiente, no el actual. La
+> única excepción, que marque por defecto período actual si es comienzo
+> de mes y la liquidación aún no se emitió. Achicame las columnas de la
+> tabla "Movimientos de llaves" para dar lugar a una nueva columna.
+> "Período imputado", con formato "yyyy-mm", una palabra arriba de la
+> otra [...]. La vamos a ubicar luego de "Dep. reintegrado". Para darle
+> lugar a esa columna, sacale un poco de ancho a "Dep. cobrado" y "Dep.
+> cobrado". Que esas columnas se pasen a llamar "Depósito cobrado", y
+> "Depósito reintegrado", duplicá el alto de la celda de título y poné
+> en esas columnas una palabra arriba de la otra en la etiqueta del
+> título, luego reducí al mínimo el ancho de esas dos columnas sin
+> apelmazar el título. Que depósito cobrado tenga el ancho de depósito
+> reintegrado que es mas alta. Abajo de la tabla "Accesos habilitados
+> con la llave" hay un cuadro que no tiene sentido alguno, eliminalo.
+> Subí la tabla "Movimientos de llaves" abajo de las tablas de arriba
+> por ese espacio que se ganó al eliminar ese cuadro obsoleto. El
+> filtro de profesionales que está arriba del botón "Ingresar copia al
+> stock" movelo al costado de la etiqueta "Movimientos de llaves"
+> arriba de la tabla de abajo, para que quede parecido al formato de
+> "Stock de llaves por profesional"."
+
+### 1-2. Defaults de `_DialogoDevolucion`: monto = depósito actual, período = siguiente salvo excepción
+
+`spin_monto` arrancaba en `movimiento["MontoCobrado"] or 0` (lo que se
+había cobrado en su momento) — ahora arranca en `Llave.
+ValorDepositoActual` de la llave de ese movimiento (el depósito vigente
+HOY, que puede haber cambiado desde que se asignó). `combo_periodo`
+arrancaba siempre en "Período actual" — ahora arranca en "Período
+siguiente", salvo la excepción pedida: "Período actual" si HOY
+(`fecha_actual(conn)`, no la fecha real del sistema — mismo criterio de
+"hoy operativo" que el resto de la app) es día 1 del mes Y todavía no
+existe una `LiquidacionEmitida` para ese profesional en el período
+actual (`emitida/no emitida`, sin importar `EstadoEnvio` — cualquier
+fila ya alcanza para considerarla "emitida").
+
+### 3-4. Columna nueva "Período imputado" + encabezado de dos líneas en Depósito cobrado/reintegrado
+
+`LlaveMovimiento` no tenía ninguna columna que ligara un movimiento con
+el `CargoEspecial` que pudo haber generado (solo `CargoEspecial.
+IdLlave` liga al tipo de llave, no al movimiento puntual) — para poder
+mostrar el período en la tabla hizo falta guardarlo directo en el
+movimiento. Columna nueva `LlaveMovimiento.PeriodoImputado` (`TEXT`,
+`app/db/schema.sql` + `_COLUMNAS_NUEVAS` en `app/db/migraciones.py`):
+`asignar_llave`/`devolver_llave` (`app/negocio/llaves.py`) calculan el
+período resuelto (el que ya se le pasaba a `crear_cargo_especial`) UNA
+vez y lo guardan tanto en el `LlaveMovimiento.crear(...)` como en el
+`crear_cargo_especial(...)` — queda en `None` cuando no hubo depósito
+cobrado/reintegrado (Pérdida, o Asignación/Devolución sin depósito).
+
+En la tabla: columna nueva en el índice 7 (antes de "Observación", que
+pasa de 7 a 8 — `setColumnCount(8)`→`9`), encabezado "Período\nimputado"
+(con salto de línea literal, mismo mecanismo ya usado en Registrar
+pagos: Qt duplica el alto de TODA la fila de encabezados y angosta la
+columna al ancho de la palabra más larga, sin código manual extra),
+celda centrada con `item_centrado` (ni texto libre ni importe, mismo
+criterio que la columna homónima de Registrar pagos). Los encabezados
+de las columnas 5/6 pasan de "Dep. cobrado"/"Dep. reintegrado" (una
+sola línea) a "Depósito\ncobrado"/"Depósito\nreintegrado" (dos líneas) —
+mismo mecanismo de salto de línea, que de paso angosta cada columna al
+ancho de su palabra más larga en vez de necesitar que quepa el título
+entero en una sola línea. El `ancho_deposito = max(columnWidth(5),
+columnWidth(6))` que ya igualaba las dos columnas (de una ronda
+anterior, cuando el contenido numérico podía ser más ancho que el
+título) se deja sin tocar — con el título en dos líneas ahora es ese
+`max(...)` el que efectivamente decide el ancho final de ambas
+columnas, y sigue siendo "la que sea más ancha" sin importar si ese
+ancho lo impone el título o el contenido.
+
+### 5. Cuadro sin sentido debajo de "Accesos habilitados con la llave"
+
+Era `campo_observacion_acceso`, un `QLineEdit` editable que mostraba y
+guardaba la Observación del acceso seleccionado en `tabla_accesos` —
+remanente de una ronda anterior, sin ninguna etiqueta ni indicación de
+qué era, que ya no tenía ningún uso real reportado por la clienta.
+Eliminado por completo: el campo, su conexión a `editingFinished`, la
+conexión de `tabla_accesos.itemSelectionChanged` que lo actualizaba, y
+los métodos `_actualizar_observacion_acceso`/`_guardar_observacion_
+acceso`.
+
+### 6. Tabla "Movimientos de llaves" sube + filtro de profesional al costado del título
+
+Al sacar el cuadro del punto 5, la fila de la grilla donde vive
+"Movimientos de llaves" queda más corta y sube automáticamente (mismo
+`QGridLayout` de siempre, sin ningún código adicional para este punto
+puntual). `combo_filtro_movimientos` (antes una fila propia arriba del
+botón "Ingresar copia al stock", en la columna de botones) se mueve a
+una fila título+combo al lado de la etiqueta "Movimientos de llaves"
+(`fila_titulo_movimientos`, mismo patrón ya usado para "Stock de llaves
+por profesional"/`fila_titulo_stock`).
+
+**Bug de alineación encontrado al mover el combo:** la fila
+título+combo queda más alta (23px, la altura del combo) que la
+etiqueta sola (15px) que antes usaba `_alto_hasta_primera_fila` para
+calcular cuánto espaciador ponerle arriba al primer botón del grupo
+("Ingresar copia al stock") — con el espaciador calculado contra la
+altura vieja, el botón quedaba 7px más arriba que la primera fila de
+datos de la tabla. Fix: `_alto_hasta_primera_fila` pasa a recibir un
+`int` (la altura ya resuelta) en vez de un `QLabel` — en el call site de
+Movimientos se le pasa `max(titulo_movimientos.sizeHint().height(),
+combo_filtro_movimientos.sizeHint().height())`. Confirmado con un
+script offscreen (`.mapToGlobal(.rect().topLeft()).y()` sobre el botón
+y sobre la tabla): antes del fix, botón en y=455 vs. primera fila de la
+tabla en y≈462 (7px de diferencia); después, y=463 vs. y≈462 (1px, la
+misma tolerancia que ya tenía esta pantalla en otras filas antes de
+esta ronda).
+
+Cadena de foco (`instalar_enter_avanza_foco`) actualizada para reflejar
+los dos cambios de layout (orden visual real, de arriba hacia abajo):
+sin `campo_observacion_acceso` (eliminado), y con
+`combo_filtro_movimientos` corrido a su nueva posición (antes de
+`campo_observacion_movimiento`, después de `combo_filtro_stock`).
+
+### Tests y verificación
+
+`tests/test_llaves.py` (negocio): `test_asignar_llave_sin_deposito`
+ampliado (`PeriodoImputado is None`); dos tests nuevos,
+`test_asignar_llave_con_deposito_guarda_periodo_imputado_en_el_
+movimiento`/`test_devolver_llave_con_reintegro_guarda_periodo_
+imputado_en_el_movimiento` (período dinámico vía `sumar_meses(periodo_
+actual(conn), 1)`, no un literal — `crear_cargo_especial` solo acepta
+el período actual o el siguiente, un literal fijo rompe según en qué
+período esté corriendo la suite); `test_devolver_llave_sin_reintegro_
+no_genera_cargo` ampliado (`PeriodoImputado is None`).
+
+`tests/test_gui_llaves.py`: `test_orden_de_foco_sigue_el_orden_visual_
+de_los_botones` actualizado a la cadena nueva; `test_columnas_de_
+deposito_cobrado_y_reintegrado_tienen_el_mismo_ancho` reescrito para el
+título en dos líneas (ya no exige que el ancho alcance para el título
+entero en una sola línea, sino para la palabra más larga de las tres:
+"Depósito"/"cobrado"/"reintegrado"); test nuevo `test_encabezado_de_
+deposito_cobrado_y_reintegrado_duplica_el_alto` (mismo criterio que el
+test análogo de Registrar pagos: `header.height() > fontMetrics().
+height()`); `test_tabla_movimientos_suma_columna_observacion` corregido
+al índice nuevo (7→8); test nuevo `test_tabla_movimientos_suma_columna_
+periodo_imputado` (asigna con depósito vía `_DialogoAsignar` monkeypar-
+cheado, confirma encabezado "Período\nimputado" en el índice 7 y el
+valor guardado en la celda).
+
+pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/negocio/llaves.
+py` y los dos archivos de test. Suite conjunta de `test_llaves.py`/
+`test_gui_llaves.py`/`test_migraciones.py`: 181 passed. Captura de
+pantalla offscreen (con `hoja_estilos()` aplicada) confirmó visualmente
+los 6 puntos: ancho igual en Depósito cobrado/reintegrado (73px cada
+una en la corrida sin estilos, 81px con estilos — el mismo valor en
+ambas columnas en los dos casos), encabezado de esas columnas y de
+Período imputado partido en dos líneas con el alto de la fila de
+encabezados duplicado, columna Período imputado ubicada entre Depósito
+reintegrado y Observación, cuadro de Observación de acceso ya no
+aparece debajo de "Accesos habilitados con la llave", tabla de
+Movimientos subida a continuación directa de la fila de arriba, y el
+filtro de profesional al costado de la etiqueta "Movimientos de
+llaves" con el mismo formato que "Stock de llaves por profesional".
+
