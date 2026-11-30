@@ -1926,3 +1926,77 @@ novedades.py` y el archivo de test. Suite de `test_gui_novedades.py`:
 `test_ausencias.py`/`test_pagos.py`/`test_liquidaciones.py`: 176
 passed, sin fallos nuevos.
 
+## Reservas regulares: no avisar por una aislada existente en feriado/día no laborable + Licencias ya resuelto
+
+Pedido de la clienta sobre Reservas regulares:
+
+> "Creé una reserva regular para un profesional por los lunes de 9 a
+> 12hs para diciembre. Al crearla me tiró el aviso de que hay una
+> reserva aislada en ese horario para el lunes 7/12, no hace falta que
+> me avise porque ese día es un día especial, un día no laborable, ahi
+> los horarios en principio se dan como que los profesionales no los
+> trabajan. En el caso de que yo si quisiera aparte de la reserva
+> regular asignarle horas aisladas para ese bloque ahi si me tiene que
+> tirar el aviso y el bloqueo, pero con las horas regulares no hace
+> falta ya que en principio los profesionales no trabajan ese día salvo
+> aviso fehaciente por parte del mismo."
+
+Investigado: `verificar_conflicto_aisladas_futuras` (`app/negocio/
+reservas.py`, llamada desde `crear_reserva_regular`) avisa (sin
+bloquear, DC-08 §3.4) por cualquier aislada YA confirmada que se
+superponga con el horario de la regular nueva, dentro de su vigencia —
+sin mirar si esa ocurrencia puntual cae en un feriado/día no laborable.
+Ya existía el criterio inverso (`verificar_conflictos_aislada`, usada al
+crear una aislada NUEVA): ahí, si el día es feriado, una reserva
+regular existente se considera "libre" todo el día y ni siquiera avisa
+— pero nunca se había aplicado en esta otra dirección.
+
+**Fix:** `verificar_conflicto_aisladas_futuras` descarta (no genera
+`Conflicto`) cualquier aislada cuya `Fecha` sea `es_feriado_relevante`
+(mismo criterio/import ya usado en `verificar_conflictos_aislada`, sin
+duplicar lógica). El segundo pedido de la clienta (crear una aislada
+NUEVA para ese mismo bloque sigue avisando/bloqueando igual que
+siempre) no necesitó ningún cambio: `verificar_conflictos_aislada`
+nunca se tocó, y su chequeo aislada-contra-aislada (distinto del
+aislada-contra-regular que sí se descarta en feriado) sigue corriendo
+siempre, sin excepción por feriado — eso es justo lo que pidió que
+siguiera bloqueando.
+
+Test nuevo en `tests/test_reservas.py`:
+`test_reserva_regular_sobre_aislada_en_feriado_no_avisa` (escenario
+exacto: aislada confirmada un lunes marcado "Día no laborable", crea la
+regular nueva sobre ese mismo horario, confirma `advertencias == []`).
+pyflakes limpio en `app/negocio/reservas.py` y el archivo de test.
+Suite de `test_reservas.py`: 78 passed. Suite conjunta de `test_gui_
+reservas.py`/`test_feriados.py`/`test_lista_espera.py`/`test_oferta_
+busqueda.py`: 277 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox (`test_gui_reservas.py`, ver
+"Fallos conocidos del sandbox/contenedor" más arriba), ajenos a esta
+ronda.
+
+### Licencias: "selector de año en Hasta" — ya estaba resuelto
+
+Pedido de la clienta:
+
+> "El botón modificar reserva elimina la reserva, eso debe pasar en
+> todas las solapas del registro de ausencias, corroborar. El selector
+> de año en hasta que esté por defecto en el año en curso del mes en
+> donde estoy parado virtualmente."
+
+Investigado antes de tocar nada: el campo "Hasta" de Licencias arranca
+en el sentinel `_FECHA_SIN_DATO` (`QDate(2000, 1, 1)`, "(sin fecha)") —
+el hallazgo real de la clienta que esto describe ("el selector de
+fecha hasta... me lleva al año 2000") ya se investigó y arregló en una
+ronda anterior: `_instalar_calendario_arranca_hoy`/
+`_FiltroCalendarioArrancaHoy` (`app/gui/pantallas/reservas.py`, ya
+importado en `novedades.py` para Licencias) re-paginea el popup del
+calendario a `fecha_actual(conn).year`/`.month` — "hoy operativo", el
+mes del período virtual en donde está parado el operador, no el año
+real del sentinel ni siquiera la fecha real del sistema si hay un
+avance de mes adelantado de por medio — mientras el campo siga en
+"(sin fecha)", sin tocar su valor real. Ya hay un test que confirma
+exactamente esta garantía: `test_licencias_hasta_calendario_arranca_
+hoy_mientras_este_en_sin_fecha` (`tests/test_gui_novedades.py`). No
+hacía falta ningún cambio de código — este pedido coincide exactamente
+con ese fix ya cerrado.
+

@@ -309,7 +309,16 @@ def verificar_conflicto_aisladas_futuras(
     período de vigencia de la nueva regular (sección DC-04 §1.3). Es aviso,
     no bloqueo: DC-08 §3.4 aclara que la única validación que bloquea por
     completo es la superposición entre dos reservas regulares, y por orden
-    de prioridad entre documentos complementarios ese criterio prevalece."""
+    de prioridad entre documentos complementarios ese criterio prevalece.
+
+    Pedido explícito de la clienta: una ocurrencia que cae en feriado/día
+    no laborable (`es_feriado_relevante`) no genera aviso — en principio
+    el profesional regular no trabaja ese día, mismo criterio que ya
+    aplica en `verificar_conflictos_aislada` para la regular-contra-
+    aislada (acá es al revés: aislada YA EXISTENTE contra la regular que
+    se está creando). Al crear una aislada NUEVA para ese mismo bloque
+    sigue avisando/bloqueando igual que siempre (`verificar_conflictos_
+    aislada`, sin tocar) — el feriado solo afecta esta dirección."""
     conflictos = []
     fecha_hasta = vigencia_fin or FIN_INDEFINIDO
     filas = conn.execute(
@@ -321,6 +330,8 @@ def verificar_conflicto_aisladas_futuras(
         if fecha_a_dia_semana(date.fromisoformat(fila["Fecha"])) != dia_semana:
             continue
         if not _solapan(hora_inicio, hora_fin, fila["HoraInicio"], fila["HoraFin"]):
+            continue
+        if es_feriado_relevante(conn, fila["Fecha"]):
             continue
         conflictos.append(Conflicto(
             bloqueante=False,

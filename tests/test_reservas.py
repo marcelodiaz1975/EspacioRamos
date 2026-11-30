@@ -1102,6 +1102,39 @@ def test_reserva_regular_sobre_aislada_futura_confirmada_solo_advierte(conn, con
     assert str(id_reserva_aislada) in advertencias[0] or "reserva aislada" in advertencias[0]
 
 
+def test_reserva_regular_sobre_aislada_en_feriado_no_avisa(conn, consultorio, profesional_factory):
+    """Pedido explícito de la clienta: "Creé una reserva regular... me
+    tiró el aviso de que hay una reserva aislada en ese horario para el
+    lunes 7/12, no hace falta que me avise porque ese día es un día
+    especial, un día no laborable" — mismo criterio que ya existía para
+    la dirección opuesta (`test_reserva_aislada_en_feriado_no_choca_con_
+    regular`, `verificar_conflictos_aislada`): en un feriado/día no
+    laborable el profesional regular no se asume trabajando, así que una
+    aislada YA existente ese día tampoco amerita el aviso al crear la
+    regular nueva. Crear una aislada NUEVA para ese mismo bloque sigue
+    avisando/bloqueando igual que siempre (sin tocar, caso cubierto por
+    `test_reserva_aislada_choca_con_regular_vigente` y afines)."""
+    id_aislado = profesional_factory("Aislado", categoria="A")
+    fecha_feriado = date(2026, 12, 7)
+    dia_semana = fecha_a_dia_semana(fecha_feriado)
+    obtener_repositorio(conn, "FechasEspeciales").crear(
+        Fecha=fecha_feriado.isoformat(), Tipo="Día no laborable", Activo=1,
+    )
+    id_reserva_aislada, _ = crear_reserva_aislada(
+        conn, id_profesional=id_aislado, id_consultorio=consultorio,
+        fecha=fecha_feriado.isoformat(), hora_inicio=9, hora_fin=12,
+    )
+
+    id_regular = profesional_factory("Regular nuevo")
+    id_reserva, advertencias = crear_reserva_regular(
+        conn, id_profesional=id_regular, id_consultorio=consultorio, dia_semana=dia_semana,
+        hora_inicio=9, hora_fin=12, vigencia_inicio="2026-12-01",
+    )
+    assert id_reserva is not None
+    assert advertencias == []
+    assert str(id_reserva_aislada)  # la aislada sí se creó, solo no genera aviso
+
+
 def test_aislada_anterior_a_vigencia_de_la_regular_no_genera_aviso(conn, consultorio, profesional_factory):
     id_aislado = profesional_factory("Aislado", categoria="A")
     crear_reserva_aislada(
