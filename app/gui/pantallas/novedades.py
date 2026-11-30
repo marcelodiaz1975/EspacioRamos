@@ -854,6 +854,10 @@ class _PanelVacaciones(QWidget):
         self.campo_hasta.setDate(QDate.fromString(registro["FechaHasta"], "yyyy-MM-dd"))
         self.spin_anio.setValue(int(registro["FechaDesde"][:4]))
         self._sincronizar_grilla()
+        QMessageBox.information(
+            self, "Modificar vacaciones",
+            'Vacación anulada. Corregí los datos en el formulario y volvé a tocar "Crear vacaciones" para confirmar los cambios.',
+        )
 
 
 class _PanelLicencias(QWidget):
@@ -1255,6 +1259,10 @@ class _PanelLicencias(QWidget):
         self.campo_desde.setDate(QDate.fromString(registro["FechaDesde"], "yyyy-MM-dd"))
         self.campo_hasta.setDate(QDate.fromString(registro["FechaHasta"], "yyyy-MM-dd"))
         self._sincronizar_grilla()
+        QMessageBox.information(
+            self, "Modificar licencia",
+            'Licencia anulada. Corregí los datos en el formulario y volvé a tocar "Crear licencia" para confirmar los cambios.',
+        )
 
 
 def _fmt_horario_ausencia(registro: sqlite3.Row) -> str:
@@ -1667,6 +1675,10 @@ class _PanelAusencias(QWidget):
             self.spin_hora_desde.setValue(registro["HoraInicio"])
             self.spin_hora_hasta.setValue(registro["HoraFin"])
         self._sincronizar_grilla()
+        QMessageBox.information(
+            self, "Modificar ausencia",
+            'Ausencia anulada. Corregí los datos en el formulario y volvé a tocar "Crear ausencia" para confirmar los cambios.',
+        )
 
 
 class _PanelCargosEspeciales(QWidget):
@@ -2000,6 +2012,10 @@ class _PanelCargosEspeciales(QWidget):
         self.campo_concepto.setText(registro["Concepto"])
         self.spin_monto.setValue(registro["Monto"])
         self.campo_periodo.setText(registro["PeriodoImputado"] or periodo_actual(self.conn))
+        QMessageBox.information(
+            self, "Modificar cargo especial",
+            'Cargo especial anulado. Corregí los datos en el formulario y volvé a tocar "Crear cargo especial" para confirmar los cambios.',
+        )
 
 
 

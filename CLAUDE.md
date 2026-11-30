@@ -1873,3 +1873,56 @@ documentados de calibración de fuentes del sandbox (`test_gui_oferta.
 py`/`test_gui_reservas.py`, ver "Fallos conocidos del sandbox/
 contenedor" más arriba), ajenos a esta ronda.
 
+## Registro de ausencias/Cargos especiales: cartel al tocar "Modificar" avisando que anuló y precargó el formulario
+
+Pedido de la clienta sobre Cargos especiales:
+
+> "Modificar cargo espacial lo elimina, no abre cuadro de diálogo para
+> modificar algún registro."
+
+Y sobre Licencias:
+
+> "El botón modificar reserva elimina la reserva, eso debe pasar en
+> todas las solapas del registro de ausencias, corroborar."
+
+Investigado antes de tocar nada: el mecanismo de "Modificar" en las
+cuatro solapas (Vacaciones/Licencias/Ausencias/Cargos especiales) es el
+MISMO, intencional, desde varias rondas atrás (documentado más arriba
+en este mismo archivo y en `docs/historial/novedades.md`) — anula el
+registro seleccionado y precarga el formulario de arriba con sus datos
+para dar de alta la versión corregida, nunca abrió un cuadro de diálogo
+aparte en ninguna de las cuatro. El hueco real: no mostraba NINGÚN
+cartel en el momento de tocar "Modificar" (el aviso de éxito real llega
+recién al volver a tocar "Crear...", de una ronda anterior que
+documentaba explícitamente por qué no se avisaba antes: "avisar ahí
+sería prematuro") — sin mirar que el formulario se completó solo, da la
+sensación de que el botón "solo borró" el registro.
+
+Confirmado con la clienta (`AskUserQuestion`, antes de tocar código):
+de las tres opciones (agregar un cartel al anular, cambiar a un diálogo
+modal, dejarlo como está) elige la primera — mantener el mecanismo
+actual, sumando el aviso que faltaba.
+
+**Fix:** cada uno de los cuatro `_modificar_seleccionada` (`app/gui/
+pantallas/novedades.py`) agrega, después de precargar el formulario, un
+`QMessageBox.information` nuevo (mismo título que ya usaba el método,
+"Modificar {vacaciones/licencia/ausencia/cargo especial}") con el texto
+"{Vacación/Licencia/Ausencia/Cargo especial} anulad{a/o}. Corregí los
+datos en el formulario y volvé a tocar '{Crear.../Cargar...}' para
+confirmar los cambios." — ningún cambio en la lógica de datos (anular +
+precargar sigue igual), solo el cartel nuevo al final de cada método.
+
+Tests nuevos en `tests/test_gui_novedades.py`:
+`test_modificar_vacacion_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_licencia_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_ausencia_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_cargo_especial_avisa_que_se_anulo_para_corregir_y_
+reconfirmar` (cada uno monkeypatchea `QMessageBox.information` para
+capturar el texto, en vez de usar el default no-op de la fixture
+`_sin_dialogos_modales`, y confirma que aparece exactamente un cartel
+con "anulad{a/o}" en el texto). pyflakes limpio en `app/gui/pantallas/
+novedades.py` y el archivo de test. Suite de `test_gui_novedades.py`:
+153 passed. Suite conjunta de `test_vacaciones.py`/`test_licencias.py`/
+`test_ausencias.py`/`test_pagos.py`/`test_liquidaciones.py`: 176
+passed, sin fallos nuevos.
+

@@ -1273,6 +1273,30 @@ def test_modificar_vacacion_seleccionada_anula_y_precarga_formulario(qtbot, conn
     assert panel.campo_desde.date() == QDate(anio_actual, 9, 1)
     assert panel.campo_hasta.date() == QDate(anio_actual, 9, 7)
 
+
+def test_modificar_vacacion_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Modificar" solo anula y precarga
+    el formulario (sin abrir ningún cuadro de diálogo aparte, mismo
+    mecanismo de siempre) — para que no dé la sensación de que "solo
+    borró" el registro, agrega un cartel avisando que hay que corregir
+    los datos y volver a confirmar."""
+    id_profesional = _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_vacaciones
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    anio_actual = panel.spin_anio.value()
+    panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
+    panel.campo_hasta.setDate(QDate(anio_actual, 9, 7))
+    panel._crear()
+
+    textos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: textos.append(a)))
+    panel.tabla.selectRow(0)
+    panel._modificar_seleccionada()
+    assert len(textos) == 1
+    assert "anulada" in textos[0][2]
+
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 1
 
@@ -1603,6 +1627,29 @@ def test_modificar_licencia_seleccionada_anula_y_precarga_formulario(qtbot, conn
     assert panel.campo_desde.date() == QDate(anio_actual, 9, 1)
     assert panel.campo_hasta.date() == QDate(anio_actual, 9, 3)
 
+
+def test_modificar_licencia_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot, conn, monkeypatch):
+    id_profesional = _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_licencias
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    from app.negocio.dias import fecha_actual
+
+    indice_duelo = panel.combo_tipo.findText("Licencia por duelo")
+    panel.combo_tipo.setCurrentIndex(indice_duelo)
+    anio_actual = fecha_actual(conn).year
+    panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
+    panel.campo_hasta.setDate(QDate(anio_actual, 9, 3))
+    panel._crear()
+
+    textos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: textos.append(a)))
+    panel.tabla.selectRow(0)
+    panel._modificar_seleccionada()
+    assert len(textos) == 1
+    assert "anulada" in textos[0][2]
+
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM Licencia").fetchone()["c"] == 1
 
@@ -1690,6 +1737,25 @@ def test_modificar_ausencia_seleccionada_anula_y_precarga_formulario(qtbot, conn
     assert panel.campo_hasta.date() == _fecha("2026-09-07")
     assert panel.grupo_horario.isChecked() is True
     assert (panel.spin_hora_desde.value(), panel.spin_hora_hasta.value()) == (9, 10)
+
+
+def test_modificar_ausencia_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot, conn, monkeypatch):
+    id_profesional = _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ausencias
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.campo_desde.setDate(_fecha("2026-09-07"))
+    panel.campo_hasta.setDate(_fecha("2026-09-07"))
+    panel.combo_motivo.setEditText("Congreso")
+    panel._crear()
+
+    textos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: textos.append(a)))
+    panel.tabla.selectRow(0)
+    panel._modificar_seleccionada()
+    assert len(textos) == 1
+    assert "anulada" in textos[0][2]
 
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM Ausencia").fetchone()["c"] == 1
@@ -2241,6 +2307,30 @@ def test_modificar_cargo_especial_sin_llave_lo_precarga_para_recrear(qtbot, conn
 
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM CargoEspecial").fetchone()["c"] == 1
+
+
+def test_modificar_cargo_especial_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta sobre Cargos especiales: "Modificar
+    cargo especial lo elimina, no abre cuadro de diálogo para modificar
+    algún registro" — el mecanismo (anular + precargar formulario, sin
+    diálogo aparte) sigue siendo el mismo de siempre en las cuatro
+    solapas; lo que faltaba era este cartel, para que no dé la sensación
+    de que "solo borró" el registro."""
+    _preparar(conn)
+    panel = _PanelCargosEspeciales(conn)
+    qtbot.addWidget(panel)
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.combo_tipo.setCurrentIndex(panel.combo_tipo.findData("Crédito"))
+    panel.campo_concepto.setText("bonificación")
+    panel.spin_monto.setValue(-300)
+    panel._crear()
+
+    textos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: textos.append(a)))
+    panel.tabla.selectRow(0)
+    panel._modificar_seleccionada()
+    assert len(textos) == 1
+    assert "anulado" in textos[0][2]
 
 
 def test_tabla_cargos_especiales_encabezado_periodo_imputado(qtbot, conn):
