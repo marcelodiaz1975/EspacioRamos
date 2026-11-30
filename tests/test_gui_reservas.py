@@ -20,6 +20,7 @@ from app.negocio.lista_espera import GrupoCobertura, crear_pedido
 from app.negocio.liquidaciones import emitir_liquidacion, marcar_estado_envio
 from app.negocio.llaves import agregar_acceso_llave, asignar_llave, crear_llave, ingresar_copias
 from app.negocio.placas import asignar_placa
+from app.negocio.vacaciones import crear_vacacion
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -2011,6 +2012,46 @@ def test_modificar_seleccionada_sin_fila_avisa(qtbot, conn):
     panel = pantalla.panel_regulares
     panel._modificar_seleccionada()
     assert conn.execute("SELECT COUNT(*) c FROM ReservaRegular WHERE VigenciaFin IS NOT NULL").fetchone()["c"] == 0
+
+
+def test_modificar_reserva_regular_recalcula_las_vacaciones_agendadas_del_profesional(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "si yo tengo a un profesional que
+    me confirmó vacaciones ahora para enero, las registro, si luego ese
+    profesional me modifica la reserva, el sistema debe detectar que
+    hay vacaciones agendadas y debe rehacer el cálculo de las mismas en
+    base a la reserva vigente al período de vacaciones" — modificar
+    "Modificar reserva" en Reservas regulares dispara
+    `recalcular_vacaciones_profesional` (`vacaciones.py`)."""
+    _preparar(conn)
+    conn.execute("UPDATE Consultorio SET ValorHoraRegularActual = 1000")
+    conn.commit()
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_regulares
+    panel.combo_profesional.setCurrentIndex(1)
+    panel._crear()  # Lunes 9-10 (1hs), Vigencia desde el 1ro del mes en curso
+
+    panel.tabla.selectRow(0)
+    reserva = panel._fila_seleccionada()
+    id_profesional = reserva["IdProfesional"]
+    # lunes 01-02-2027, bien dentro de la Vigencia de la reserva recién creada
+    id_vacacion, _ = crear_vacacion(
+        conn, id_profesional=id_profesional, fecha_desde="2027-02-01", fecha_hasta="2027-02-01",
+    )
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    assert vacacion_antes["ValorBonificado"] > 0
+    _mockear_dialogo_modificar_regular(
+        monkeypatch, hora_inicio=reserva["HoraInicio"], hora_fin=12,  # 9-12: 3hs en vez de 1hs
+        vigencia_inicio=reserva["VigenciaInicio"], vigencia_fin=None,
+    )
+    panel._modificar_seleccionada()
+
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    # el profesional solo tiene reservado ese día (Lunes) de toda la
+    # semana, así que lo bonificado tiene que ser la semana entera —
+    # no un valor a mitad de camino entre la reserva vieja y la nueva.
+    assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_despues["ValorSemanalAlMomentoDelRegistro"])
+    assert vacacion_despues["ValorBonificado"] > vacacion_antes["ValorBonificado"]
 
 
 def test_modificar_seleccionada_cancelada_por_el_usuario_no_cambia_nada(qtbot, conn, monkeypatch):

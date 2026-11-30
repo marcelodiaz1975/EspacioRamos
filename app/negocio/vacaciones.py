@@ -73,13 +73,17 @@ def _cupo_maximo_semanas(conn: sqlite3.Connection) -> float:
     return float(fila["SemanasVacacionesMaximasPorAnio"]) if fila else 2.0
 
 
-def _semanas_consumidas_en_anio(conn: sqlite3.Connection, id_profesional: int, anio: int) -> float:
+def _semanas_consumidas_en_anio(
+    conn: sqlite3.Connection, id_profesional: int, anio: int, *, excluir_id_vacacion: int | None = None,
+) -> float:
     filas = conn.execute(
-        "SELECT FraccionSemanaConsumida FROM Vacacion WHERE IdProfesional = ? "
+        "SELECT IdVacacion, FraccionSemanaConsumida FROM Vacacion WHERE IdProfesional = ? "
         "AND substr(FechaDesde, 1, 4) = ?",
         (id_profesional, str(anio)),
     ).fetchall()
-    return sum(f["FraccionSemanaConsumida"] or 0 for f in filas)
+    return sum(
+        f["FraccionSemanaConsumida"] or 0 for f in filas if f["IdVacacion"] != excluir_id_vacacion
+    )
 
 
 def cupo_restante_actual(conn: sqlite3.Connection, id_profesional: int, fecha_referencia: str | None = None) -> float:
@@ -134,18 +138,30 @@ class SimulacionVacacion:
 
 def simular_vacacion(
     conn: sqlite3.Connection, *, id_profesional: int, fecha_desde: str, fecha_hasta: str,
+    fecha_referencia_horas: str | None = None, excluir_id_vacacion: int | None = None,
 ) -> SimulacionVacacion:
-    fecha_hoy = fecha_actual(conn).isoformat()
-    horas_semanales = horas_semanales_vigentes(conn, [id_profesional], fecha_hoy)
+    """`fecha_referencia_horas`/`excluir_id_vacacion` solo los usa
+    `recalcular_vacacion` (ver más abajo): al registrar una vacación
+    nueva, "la reserva vigente" es siempre la de HOY (`fecha_actual`,
+    sin parámetro); al RECALCULAR una ya guardada porque la reserva
+    regular del profesional cambió después, hay que evaluar horas/valor
+    semanal "en base a la reserva vigente al período de vacaciones" (su
+    propio FechaDesde, pedido explícito de la clienta) y excluir la
+    fracción que esta misma vacación ya tenía consumida del cupo (si no,
+    se contaría dos veces al recalcular)."""
+    fecha_referencia_horas = fecha_referencia_horas or fecha_actual(conn).isoformat()
+    horas_semanales = horas_semanales_vigentes(conn, [id_profesional], fecha_referencia_horas)
     descuento_pct = obtener_porcentaje_descuento(conn, horas_semanales)
 
-    valor_semanal = calcular_valor_semanal_regular(conn, id_profesional, fecha_hoy)
+    valor_semanal = calcular_valor_semanal_regular(conn, id_profesional, fecha_referencia_horas)
     valor_bonificado_bruto = _valor_bonificado_bruto(conn, id_profesional, fecha_desde, fecha_hasta, descuento_pct)
     fraccion_bruta = (valor_bonificado_bruto / valor_semanal) if valor_semanal > 0 else 0.0
 
     cupo_maximo = _cupo_maximo_semanas(conn)
     anio = date.fromisoformat(fecha_desde).year
-    ya_consumido = _semanas_consumidas_en_anio(conn, id_profesional, anio)
+    ya_consumido = _semanas_consumidas_en_anio(
+        conn, id_profesional, anio, excluir_id_vacacion=excluir_id_vacacion
+    )
     cupo_restante_antes = max(0.0, cupo_maximo - ya_consumido)
     if cupo_restante_antes < 1e-9:  # residuo de punto flotante: tratarlo como cupo agotado
         cupo_restante_antes = 0.0
@@ -213,6 +229,55 @@ def crear_vacacion(
     )
     advertencias = [sim.advertencia] if sim.advertencia else []
     return id_vacacion, advertencias
+
+
+def recalcular_vacacion(conn: sqlite3.Connection, id_vacacion: int) -> None:
+    """Pedido explícito de la clienta: "si tengo a un profesional que me
+    confirmó vacaciones ahora para enero, las registro, si luego ese
+    profesional me modifica la reserva, el sistema debe detectar que
+    hay vacaciones agendadas y debe rehacer el cálculo de las mismas en
+    base a la reserva vigente al período de vacaciones". `crear_vacacion`
+    congela ValorSemanalAlMomentoDelRegistro/ValorBonificado (y los
+    derivados del cupo) en base a la reserva regular vigente al momento
+    de REGISTRAR la vacación — si esa reserva cambia después para el
+    profesional, esos valores quedan desactualizados sin que nada los
+    vuelva a tocar. Recalcula esta vacación puntual con el mismo cálculo
+    de `simular_vacacion`, pero usando su propio FechaDesde como
+    referencia de "reserva vigente" (no HOY) y excluyendo su propia
+    fracción ya guardada del cupo consumido del año (si no, se
+    duplicaría)."""
+    repo = obtener_repositorio(conn, "Vacacion")
+    vacacion = repo.obtener(id_vacacion)
+    if vacacion is None:
+        return
+    sim = simular_vacacion(
+        conn, id_profesional=vacacion["IdProfesional"], fecha_desde=vacacion["FechaDesde"],
+        fecha_hasta=vacacion["FechaHasta"], fecha_referencia_horas=vacacion["FechaDesde"],
+        excluir_id_vacacion=id_vacacion,
+    )
+    valor_semanal = calcular_valor_semanal_regular(conn, vacacion["IdProfesional"], vacacion["FechaDesde"])
+    repo.actualizar(
+        id_vacacion, ValorSemanalAlMomentoDelRegistro=valor_semanal, ValorBonificado=sim.valor_bonificado,
+        FraccionSemanaConsumida=sim.fraccion_consumida, CupoConsumidoPorcentaje=sim.cupo_consumido_pct,
+        CupoRestantePorcentaje=sim.cupo_restante_pct,
+    )
+
+
+def recalcular_vacaciones_profesional(conn: sqlite3.Connection, id_profesional: int) -> int:
+    """Se llama al modificar una reserva regular (`reservas.py`):
+    recalcula toda vacación "agendada" (todavía no terminó, según la
+    fecha real de hoy) de ese profesional — una ya terminada no se
+    toca, ya se usó para liquidar un período cerrado. Se procesan en
+    orden cronológico (FechaDesde) para que el cupo "ya consumido" que
+    ve cada una al recalcularse ya refleje el recálculo de las
+    anteriores del mismo año, igual que si se estuvieran dando de alta
+    de nuevo en ese mismo orden. Devuelve cuántas se recalcularon."""
+    hoy = fecha_actual(conn).isoformat()
+    vacaciones = obtener_repositorio(conn, "Vacacion").listar(IdProfesional=id_profesional)
+    agendadas = sorted((v for v in vacaciones if v["FechaHasta"] >= hoy), key=lambda v: v["FechaDesde"])
+    for vacacion in agendadas:
+        recalcular_vacacion(conn, vacacion["IdVacacion"])
+    return len(agendadas)
 
 
 def tiene_vacacion(conn: sqlite3.Connection, id_profesional: int, fecha: str) -> bool:

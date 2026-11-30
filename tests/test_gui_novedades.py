@@ -894,6 +894,61 @@ def test_spin_anio_vacaciones_arranca_en_el_anio_actual(qtbot, conn):
     assert panel.boton_crear.isEnabled() is True
 
 
+def test_fecha_default_vacaciones_arranca_en_hoy_cuando_el_anio_es_el_actual(qtbot, conn):
+    from app.negocio.dias import fecha_actual
+
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    qtbot.waitExposed(pantalla)
+    panel = pantalla.panel_vacaciones
+    hoy = fecha_actual(conn)
+    assert panel.campo_desde.date().toPython() == hoy
+    assert panel.campo_hasta.date().toPython() == hoy
+
+
+def test_fecha_default_vacaciones_salta_al_1_de_enero_si_se_elige_un_anio_futuro(qtbot, conn):
+    """Pedido explícito de la clienta: "si yo estoy parado en diciembre,
+    y tengo que cargar vacaciones para 2027, quiero que el selector de
+    fecha arranque seteado en el 1/1/27"."""
+    from app.negocio.dias import fecha_actual
+
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    qtbot.waitExposed(pantalla)
+    panel = pantalla.panel_vacaciones
+    anio_futuro = fecha_actual(conn).year + 1
+
+    panel.spin_anio.setValue(anio_futuro)
+
+    assert panel.campo_desde.date() == QDate(anio_futuro, 1, 1)
+    assert panel.campo_hasta.date() == QDate(anio_futuro, 1, 1)
+
+
+def test_fecha_default_vacaciones_vuelve_a_hoy_si_se_corrige_el_anio_al_actual(qtbot, conn):
+    """"Si ya llegáramos a estar en el 2027, que ese selector arranque
+    en el día de la fecha real" — simetría al corregir el año elegido
+    de vuelta al año en curso."""
+    from app.negocio.dias import fecha_actual
+
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    qtbot.waitExposed(pantalla)
+    panel = pantalla.panel_vacaciones
+    hoy = fecha_actual(conn)
+
+    panel.spin_anio.setValue(hoy.year + 1)
+    panel.spin_anio.setValue(hoy.year)
+
+    assert panel.campo_desde.date().toPython() == hoy
+    assert panel.campo_hasta.date().toPython() == hoy
+
+
 def test_crear_vacacion_anio_ya_terminado_no_persiste(qtbot, conn):
     """"Del año anterior solo consulta": ni siquiera llamando _crear a
     mano (esquivando el botón deshabilitado) se puede imputar al año
@@ -934,9 +989,12 @@ def test_tabla_vacaciones_muestra_todos_los_anios_y_filtra_por_profesional(qtbot
     panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
     panel.campo_hasta.setDate(QDate(anio_actual, 9, 7))
     panel._crear()
+    # el año se elige PRIMERO (dispara el default al 1/1 de ese año, ver
+    # `_actualizar_fecha_default_por_anio`) y las fechas puntuales se
+    # pisan DESPUÉS, como haría el operador en la pantalla real.
+    panel.spin_anio.setValue(anio_actual + 1)
     panel.campo_desde.setDate(QDate(anio_actual + 1, 1, 5))
     panel.campo_hasta.setDate(QDate(anio_actual + 1, 1, 10))
-    panel.spin_anio.setValue(anio_actual + 1)
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 2
 

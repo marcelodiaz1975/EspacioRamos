@@ -359,17 +359,40 @@ class _PanelVacaciones(QWidget):
     def reiniciar(self) -> None:
         """Punto #1.4: vuelve la solapa al estado "recién entrada" —
         Profesional a "Todos los profesionales", Año calendario al
-        actual, Desde/Hasta a hoy, orden de la tabla reiniciado y foco
-        en Profesional."""
+        actual, Desde/Hasta al default que corresponda (ver
+        `_actualizar_fecha_default_por_anio`), orden de la tabla
+        reiniciado y foco en Profesional."""
         self._orden.reiniciar()
         self._cargar_combo_profesional()
         self.combo_profesional.setCurrentIndex(0)
         self.spin_anio.setValue(fecha_actual(self.conn).year)
-        hoy = fecha_actual(self.conn)
-        self.campo_desde.setDate(QDate(hoy.year, hoy.month, hoy.day))
-        self.campo_hasta.setDate(QDate(hoy.year, hoy.month, hoy.day))
+        self._actualizar_fecha_default_por_anio()
         self.actualizar()
         self.combo_profesional.setFocus()
+
+    def _actualizar_fecha_default_por_anio(self) -> None:
+        """Pedido explícito de la clienta: "si yo estoy parado en
+        diciembre, y tengo que cargar vacaciones para 2027, quiero que
+        el selector de fecha arranque seteado en el 1/1/27" — cargar
+        por adelantado el año que viene (`spin_anio` admite cualquier
+        año, "para consultar años anteriores o cargar por adelantado
+        el que viene") no tiene sentido que arranque en el día de hoy,
+        que todavía cae en el año anterior. "Si ya llegáramos a estar
+        en el 2027, que ese selector arranque en el día de la fecha
+        real" — una vez que el año elegido ES el año en curso (el caso
+        de siempre), sigue arrancando en hoy, sin cambios.
+
+        Se llama al entrar a la solapa (`reiniciar`) y cada vez que se
+        cambia "Año calendario a imputar" (`_anio_cambio`) — en
+        `reiniciar` el año elegido siempre es el año en curso (recién
+        seteado arriba), así que ahí este método siempre resuelve a
+        hoy; el caso de un año FUTURO solo se da cuando el operador lo
+        cambia a mano."""
+        hoy = fecha_actual(self.conn)
+        anio_seleccionado = self.spin_anio.value()
+        fecha_default = QDate(anio_seleccionado, 1, 1) if anio_seleccionado > hoy.year else QDate(hoy.year, hoy.month, hoy.day)
+        self.campo_desde.setDate(fecha_default)
+        self.campo_hasta.setDate(fecha_default)
 
     def _cargar_combo_profesional(self) -> None:
         """Bug real reportado por la clienta: un profesional recién
@@ -607,6 +630,7 @@ class _PanelVacaciones(QWidget):
         self.actualizar()
 
     def _anio_cambio(self) -> None:
+        self._actualizar_fecha_default_por_anio()
         self._actualizar_disponibilidad_crear()
         self.actualizar()
 

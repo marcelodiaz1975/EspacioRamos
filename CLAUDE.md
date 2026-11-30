@@ -1495,3 +1495,95 @@ nuevo → detalle del mes); test nuevo
 pyflakes limpio en `app/gui/pantallas/reservas.py`, `app/negocio/
 mensajes.py` y los archivos de test tocados.
 
+## Vacaciones: selector de fecha arranca en 1/1 del año que viene (o hoy) + recalcular si cambia la reserva regular
+
+Tres pedidos de la clienta sobre `_PanelVacaciones` (`app/gui/pantallas/
+novedades.py`) y el modelo de negocio de `vacaciones.py`:
+
+> "Si yo estoy parado en diciembre, y tengo que cargar vacaciones para
+> 2027, quiero que el selector de fecha arranque seteado en el 1/1/27.
+> Si ya llegaramos a estar en el 2027, que ese selector arranque en el
+> día de la fecha real. Si yo tengo a un profesional que me confirmó
+> vacaciones ahora para enero, las registro, si luego ese profesional
+> me modifica la reserva, el sistema debe detectar que hay vacaciones
+> agendadas y debe rehacer el cálculo de las mismas en base a la
+> reserva vigente al período de vacaciones."
+
+### 1-2. Desde/Hasta arrancan en 1/1 del año elegido si es futuro, en hoy si es el actual
+
+`campo_desde`/`campo_hasta` arrancaban siempre en el día de hoy, sin
+importar qué "Año calendario a imputar" (`spin_anio`, admite cualquier
+año, "para consultar años anteriores o cargar por adelantado el que
+viene") estuviera elegido — cargar vacaciones de 2027 parado en
+diciembre de 2026 los dejaba en una fecha de 2026, que ni siquiera
+entra en el año que se está imputando.
+
+`_actualizar_fecha_default_por_anio` (nueva): si el año elegido es
+POSTERIOR al año de `fecha_actual(conn).year`, el default pasa a ser el
+1/1 de ESE año; si es el año en curso (el caso de siempre), sigue
+siendo hoy. Se llama desde `reiniciar()` (entrada a la solapa/F5 —
+siempre resuelve a "hoy", porque ahí el año recién se acaba de resetear
+al actual) y desde `_anio_cambio()` (cuando el operador cambia el año a
+mano — el único momento en que puede resolver a un 1/1 futuro).
+
+Tests nuevos en `tests/test_gui_novedades.py`:
+`test_fecha_default_vacaciones_arranca_en_hoy_cuando_el_anio_es_el_actual`,
+`test_fecha_default_vacaciones_salta_al_1_de_enero_si_se_elige_un_anio_futuro`,
+`test_fecha_default_vacaciones_vuelve_a_hoy_si_se_corrige_el_anio_al_actual`.
+
+### 3. Modificar la reserva regular después de agendar una vacación dejaba sus valores congelados y desactualizados
+
+`crear_vacacion` (`app/negocio/vacaciones.py`) congela
+`ValorSemanalAlMomentoDelRegistro`/`ValorBonificado`/`FraccionSemana
+Consumida`/los dos `Cupo*Porcentaje` en base a la reserva regular
+VIGENTE AL MOMENTO DE REGISTRAR la vacación (`fecha_actual(conn)`, "hoy").
+Si el profesional modifica después esa reserva (otro horario, otro
+día) para un período que incluye o es posterior a una vacación ya
+agendada, esos valores quedan leyendo una reserva que ya no corre más
+— nada los recalculaba.
+
+`simular_vacacion` suma dos parámetros nuevos, ambos con default que
+preserva el comportamiento de siempre (`crear_vacacion` no los pasa):
+`fecha_referencia_horas` (qué fecha usar para "reserva vigente" al
+calcular horas semanales/valor semanal — default "hoy", pero
+`recalcular_vacacion` pasa el FechaDesde de la propia vacación, "la
+reserva vigente al período de vacaciones" tal cual lo pidió la
+clienta) y `excluir_id_vacacion` (para que el cupo "ya consumido" del
+año no cuente la fracción que esta misma vacación ya tenía guardada —
+si no, se duplicaría al recalcular). `_semanas_consumidas_en_anio` 
+suma el mismo parámetro de exclusión.
+
+`recalcular_vacacion(conn, id_vacacion)` (nueva): repite el cálculo de
+`simular_vacacion` para una vacación YA EXISTENTE con esos dos
+parámetros, y graba el resultado sobre la misma fila (sin tocar
+FechaDesde/FechaHasta). `recalcular_vacaciones_profesional(conn,
+id_profesional)` (nueva): recalcula todas las vacaciones "agendadas"
+de ese profesional —`FechaHasta >= fecha_actual(conn)`, una vacación ya
+terminada no se toca, ya se usó para liquidar un período cerrado— en
+orden cronológico (para que el cupo "ya consumido" que ve cada una ya
+refleje el recálculo de las anteriores del mismo año).
+
+Se llama desde `_PanelReservasRegulares._modificar_seleccionada`
+(`app/gui/pantallas/reservas.py`), justo después de que
+`modificar_reserva_regular` se aplica con éxito — "si luego ese
+profesional me modifica la reserva" es específicamente el botón
+"Modificar reserva" de Reservas regulares, no se tocó el camino de
+Crear/Eliminar.
+
+Tests nuevos en `tests/test_vacaciones.py`:
+`test_recalcular_vacacion_refleja_la_reserva_modificada_despues_de_registrarla`,
+`test_recalcular_vacaciones_profesional_solo_toca_las_que_no_terminaron`,
+`test_recalcular_vacacion_no_duplica_su_propia_fraccion_en_el_cupo`. Test
+nuevo en `tests/test_gui_reservas.py`:
+`test_modificar_reserva_regular_recalcula_las_vacaciones_agendadas_del_profesional`
+(crea una reserva Lunes 1hs, agenda una vacación a futuro sobre ese
+Lunes, modifica la reserva a 3hs vía "Modificar reserva", confirma que
+el `ValorBonificado` de la vacación ya agendada pasa a reflejar las
+3hs nuevas).
+
+pyflakes limpio en `app/gui/pantallas/novedades.py`,
+`app/gui/pantallas/reservas.py`, `app/negocio/vacaciones.py` y los tres
+archivos de test tocados. Suite conjunta de `test_vacaciones.py`/
+`test_gui_novedades.py`/`test_gui_reservas.py`/`test_liquidaciones.py`/
+`test_reservas.py`: ver corrida final antes de este commit.
+

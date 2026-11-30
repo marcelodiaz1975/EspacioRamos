@@ -2,8 +2,14 @@ import pytest
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
-from app.negocio.reservas import crear_reserva_aislada
-from app.negocio.vacaciones import cancelar_vacacion, crear_vacacion, cupo_restante_actual
+from app.negocio.reservas import crear_reserva_aislada, modificar_reserva_regular
+from app.negocio.vacaciones import (
+    cancelar_vacacion,
+    crear_vacacion,
+    cupo_restante_actual,
+    recalcular_vacacion,
+    recalcular_vacaciones_profesional,
+)
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
 
@@ -250,3 +256,83 @@ def test_cupo_restante_actual_no_cuenta_vacaciones_de_otro_anio(conn, consultori
     id_prof = _profesional_con_reserva(conn, consultorio, dias=dias, horas_por_dia=2)
     crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2025-08-03", fecha_hasta="2025-08-09")
     assert cupo_restante_actual(conn, id_prof, fecha_referencia="2026-08-15") == pytest.approx(100.0)
+
+
+def test_recalcular_vacacion_refleja_la_reserva_modificada_despues_de_registrarla(conn, consultorio):
+    """Pedido explícito de la clienta: "si yo tengo a un profesional que
+    me confirmó vacaciones ahora para enero, las registro, si luego ese
+    profesional me modifica la reserva, el sistema debe detectar que
+    hay vacaciones agendadas y debe rehacer el cálculo de las mismas en
+    base a la reserva vigente al período de vacaciones" — sin
+    `recalcular_vacacion`, ValorSemanalAlMomentoDelRegistro/
+    ValorBonificado quedan con los valores de ANTES de la modificación
+    (2hs los miércoles), ajenos a la reserva real que va a regir durante
+    la vacación (3hs)."""
+    id_prof = _profesional_con_reserva(conn, consultorio, dias=("Lunes", "Miércoles"), horas_por_dia=2)
+    id_vacacion, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-08-03", fecha_hasta="2026-08-05")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    reserva_miercoles = next(
+        r for r in obtener_repositorio(conn, "ReservaRegular").listar(IdProfesional=id_prof)
+        if r["DiaSemana"] == "Miércoles"
+    )
+    modificar_reserva_regular(
+        conn, reserva_miercoles["IdReservaRegular"], hora_inicio=10, hora_fin=13,
+        vigencia_inicio="2026-01-01", vigencia_fin=None,
+    )
+
+    recalcular_vacacion(conn, id_vacacion)
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    valor_semanal_esperado = _valor_semanal_esperado(conn, horas_semanales=5)  # 2 (lunes) + 3 (miércoles)
+    assert vacacion_despues["ValorSemanalAlMomentoDelRegistro"] == pytest.approx(valor_semanal_esperado)
+    assert vacacion_despues["ValorBonificado"] > vacacion_antes["ValorBonificado"]
+
+
+def test_recalcular_vacaciones_profesional_solo_toca_las_que_no_terminaron(conn, consultorio):
+    """Una vacación ya pasada (respecto a la fecha real de hoy) ya se usó
+    para liquidar un período cerrado — no se toca al recalcular."""
+    id_prof = _profesional_con_reserva(conn, consultorio, dias=("Lunes", "Miércoles"), horas_por_dia=2)
+    # fecha_desde dentro de la Vigencia de la reserva (2026-01-01 en
+    # adelante) pero ya terminada respecto a la fecha real de hoy, para
+    # que tenga un ValorBonificado real que recalcular tocaría si la
+    # exclusión de "ya pasadas" no funcionara.
+    id_pasada, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-01-05", fecha_hasta="2026-01-07")
+    id_futura, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2027-01-04", fecha_hasta="2027-01-06")
+    vacacion_pasada_antes = obtener_repositorio(conn, "Vacacion").obtener(id_pasada)
+
+    reserva_miercoles = next(
+        r for r in obtener_repositorio(conn, "ReservaRegular").listar(IdProfesional=id_prof)
+        if r["DiaSemana"] == "Miércoles"
+    )
+    modificar_reserva_regular(
+        conn, reserva_miercoles["IdReservaRegular"], hora_inicio=10, hora_fin=13,
+        vigencia_inicio="2026-01-01", vigencia_fin=None,
+    )
+
+    cantidad = recalcular_vacaciones_profesional(conn, id_prof)
+    assert cantidad == 1  # solo la futura: la pasada queda sin tocar
+
+    vacacion_pasada_despues = obtener_repositorio(conn, "Vacacion").obtener(id_pasada)
+    assert vacacion_pasada_despues["ValorBonificado"] == pytest.approx(vacacion_pasada_antes["ValorBonificado"])
+
+    valor_semanal_esperado = _valor_semanal_esperado(conn, horas_semanales=5)
+    vacacion_futura = obtener_repositorio(conn, "Vacacion").obtener(id_futura)
+    assert vacacion_futura["ValorSemanalAlMomentoDelRegistro"] == pytest.approx(valor_semanal_esperado)
+
+
+def test_recalcular_vacacion_no_duplica_su_propia_fraccion_en_el_cupo(conn, consultorio):
+    """La fracción ya consumida por esta misma vacación no se tiene que
+    volver a contar como "ya consumido" al recalcularla (si no, el cupo
+    restante bajaría cada vez que se recalcula sin que haya pasado
+    nada nuevo)."""
+    id_prof = _profesional_con_reserva(conn, consultorio, dias=("Lunes", "Miércoles"), horas_por_dia=2)
+    id_vacacion, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-08-03", fecha_hasta="2026-08-05")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    recalcular_vacacion(conn, id_vacacion)
+    recalcular_vacacion(conn, id_vacacion)  # dos veces, sin ningún cambio de reserva en el medio
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    assert vacacion_despues["FraccionSemanaConsumida"] == pytest.approx(vacacion_antes["FraccionSemanaConsumida"])
+    assert vacacion_despues["CupoConsumidoPorcentaje"] == pytest.approx(vacacion_antes["CupoConsumidoPorcentaje"])

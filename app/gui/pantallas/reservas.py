@@ -76,6 +76,7 @@ from app.negocio.reservas import (
     modificar_reserva_aislada,
     modificar_reserva_regular,
 )
+from app.negocio.vacaciones import recalcular_vacaciones_profesional
 from app.repositorio.registro import obtener_repositorio
 
 _DIAS_RESERVA = DIAS_SEMANA[:6]
@@ -2251,6 +2252,12 @@ class _PanelReservasRegulares(QWidget):
             return
         if _afecta_economicamente_el_periodo_actual(self.conn, reserva["IdProfesional"], periodo, total_antes):
             regenerar_si_corresponde(self.conn, id_profesional=reserva["IdProfesional"], periodo=periodo)
+        # Pedido explícito de la clienta: si el profesional ya tiene
+        # vacaciones agendadas (ValorBonificado/etc. congelados contra
+        # la reserva regular vigente al registrarlas), modificar esa
+        # reserva después las deja desactualizadas — se recalculan
+        # contra la reserva vigente a su propio período.
+        recalcular_vacaciones_profesional(self.conn, reserva["IdProfesional"])
         self.conn.commit()
         if advertencias:
             QMessageBox.information(
