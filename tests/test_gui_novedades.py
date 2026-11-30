@@ -1969,6 +1969,20 @@ def test_crear_cargo_especial_sin_concepto_no_persiste(qtbot, conn):
     assert conn.execute("SELECT COUNT(*) c FROM CargoEspecial").fetchone()["c"] == 0
 
 
+def test_spin_monto_de_cargo_especial_acepta_punto_como_decimal(qtbot, conn):
+    """Bug real reportado por la clienta: "cuando pongo en monto el
+    número con el punto con decimales no me lo toma, si con coma, tiene
+    que ser con punto" — `spin_monto` delegaba el parseo al separador
+    decimal del locale del sistema operativo (Qt, `QDoubleSpinBox` sin
+    override), que en una instalación con el decimal en "," lee un "."
+    tipeado como separador de miles y multiplica el monto por 100."""
+    _preparar(conn)
+    panel = _PanelCargosEspeciales(conn)
+    qtbot.addWidget(panel)
+    assert panel.spin_monto.valueFromText("150.50") == 150.5
+    assert panel.spin_monto.valueFromText("150,50") == 150.5
+
+
 def test_crear_cargo_especial_persiste(qtbot, conn):
     _preparar(conn)
     panel = _PanelCargosEspeciales(conn)

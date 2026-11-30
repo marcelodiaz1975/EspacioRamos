@@ -63,7 +63,7 @@ from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_c
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.procesando import Procesando
 from app.negocio.dias import periodo_actual
-from app.negocio.formato import formatear_moneda
+from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.seguridad import cambiar_contrasena_maestra, hay_contrasena_maestra
 from app.repositorio.registro import obtener_repositorio
@@ -271,11 +271,7 @@ class _SpinMoneda(QDoubleSpinBox):
         return formatear_moneda(value)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802
-        texto = text.strip().replace("$", "").replace(".", "").replace(",", ".").strip()
-        try:
-            return float(texto) if texto else 0.0
-        except ValueError:
-            return 0.0
+        return parsear_moneda(text)
 
     def validate(self, text: str, pos: int):  # noqa: N802
         return (QValidator.State.Acceptable, text, pos)

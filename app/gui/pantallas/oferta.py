@@ -83,6 +83,7 @@ from app.gui.widgets.grilla_operativa import (
     _seleccionar_todos,
 )
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
+from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.archivos_generados import SUBCARPETA_OFERTA, carpeta_archivos_varios
 from app.negocio.dias import DIAS_SEMANA
 from app.negocio.oferta_busqueda import (
@@ -499,7 +500,7 @@ class _PanelOferta(QWidget):
         self.combo_tamano.setEnabled(False)
         self.casilla_tamano.toggled.connect(self.combo_tamano.setEnabled)
         self.casilla_valor_maximo = QCheckBox("Valor máximo por hora regular")
-        self.spin_valor_maximo = QDoubleSpinBox()
+        self.spin_valor_maximo = SpinMontoSimple()
         self.spin_valor_maximo.setRange(0, 10_000_000)
         self.spin_valor_maximo.setEnabled(False)
         self.casilla_valor_maximo.toggled.connect(self.spin_valor_maximo.setEnabled)

@@ -59,7 +59,7 @@ from app.pdf.estilos import clave_orden_unidad
 from app.negocio.ausencias import crear_ausencia
 from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual, sumar_meses
 from app.negocio.estadisticas import regenerar_snapshot_si_corresponde
-from app.negocio.formato import formatear_moneda
+from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.lista_espera import GrupoCobertura, marcar_resuelto
 from app.negocio.liquidaciones import calcular_liquidacion, id_profesional_liquidable, regenerar_si_corresponde
 from app.negocio.llaves import llaves_faltantes_para_reserva
@@ -684,17 +684,17 @@ class _SpinMonto(QDoubleSpinBox):
     "Monto a cobrar" de Reserva extraordinaria, extendido a "todos los
     cuadros de texto similares del sistema": separador de miles (en vez
     del decimal con coma que arrastra Qt por defecto) y select-all al
-    enfocar, para poder tipear en limpio sin borrar a mano."""
+    enfocar, para poder tipear en limpio sin borrar a mano.
+
+    `valueFromText` delega en `parsear_moneda` (bug real: tipear el
+    decimal con "." en vez de "," lo leía como separador de miles y
+    multiplicaba el monto por 100 — ver su docstring)."""
 
     def textFromValue(self, value: float) -> str:  # noqa: N802
         return formatear_moneda(value)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802
-        texto = text.strip().replace("$", "").replace(".", "").replace(",", ".").strip()
-        try:
-            return float(texto) if texto else 0.0
-        except ValueError:
-            return 0.0
+        return parsear_moneda(text)
 
     def validate(self, text: str, pos: int):  # noqa: N802
         return (QValidator.State.Acceptable, text, pos)

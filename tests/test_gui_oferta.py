@@ -881,6 +881,16 @@ def test_caracteristicas_pedidas_en_grilla_de_pares_sin_sillones_ni_placard(qtbo
     assert grid.getItemPosition(grid.indexOf(pantalla.spin_valor_maximo))[:2] == (2, 1)
 
 
+def test_spin_valor_maximo_acepta_punto_como_decimal(qtbot, conn):
+    """Mismo bug real de Cargos especiales (ver `test_gui_novedades.py`):
+    `spin_valor_maximo` era un `QDoubleSpinBox` plano que leía un "."
+    tipeado como separador de miles en vez de decimal — pasa a
+    `SpinMontoSimple` (`app.gui.widgets.spin_monto`)."""
+    pantalla = _PanelOferta(conn)
+    qtbot.addWidget(pantalla)
+    assert pantalla.spin_valor_maximo.valueFromText("150.50") == 150.5
+
+
 def test_busqueda_armada_nunca_filtra_por_sillones_ni_placard(qtbot, conn, profesional_y_consultorio):
     """Sin los checks "Con sillones"/"Con placard" en esta pantalla, la
     `Busqueda` armada siempre los manda en `False` — el campo sigue

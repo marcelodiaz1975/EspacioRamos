@@ -80,6 +80,7 @@ from app.gui.widgets.items_tabla import item_numero
 from app.gui.widgets.orden_tabla import OrdenTabla, clave_orden_codigo, clave_orden_profesional
 from app.gui.widgets.resumen_saldo import TEXTO_SIN_PROFESIONAL, partes_resumen
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
+from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.ausencias import cancelar_ausencia, crear_ausencia
 from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual
 from app.negocio.formato import formatear_moneda
@@ -1756,7 +1757,7 @@ class _PanelCargosEspeciales(QWidget):
         form.addWidget(QLabel("Concepto"))
         form.addWidget(self.campo_concepto)
 
-        self.spin_monto = QDoubleSpinBox()
+        self.spin_monto = SpinMontoSimple()
         self.spin_monto.setRange(-100_000_000, 100_000_000)
         self.spin_monto.valueChanged.connect(self._actualizar_color_monto)
         form.addWidget(QLabel("Monto (Débito positivo, Crédito negativo)"))

@@ -29,7 +29,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QInputDialog,
@@ -54,6 +53,7 @@ from app.gui.widgets.foco import (
 from app.gui.widgets.orden_tabla import clave_orden_profesional
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_periodo import SelectorPeriodo
+from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.dias import periodo_actual, sumar_meses
 from app.negocio.reinicio_prueba import (
     ajustar_saldo_anterior,
@@ -92,7 +92,7 @@ class _DialogoAjustarSaldo(QDialog):
         self.setWindowTitle("Ajustar saldo anterior")
         layout = QFormLayout(self)
         layout.addRow(QLabel(nombre_profesional))
-        self.spin_saldo = QDoubleSpinBox()
+        self.spin_saldo = SpinMontoSimple()
         self.spin_saldo.setRange(-999999999, 999999999)
         self.spin_saldo.setDecimals(2)
         self.spin_saldo.setValue(saldo_actual)

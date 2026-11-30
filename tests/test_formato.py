@@ -7,6 +7,7 @@ from app.negocio.formato import (
     decimales_total_liquidacion,
     formatear_moneda,
     formatear_valor,
+    parsear_moneda,
 )
 from app.repositorio.registro import obtener_repositorio
 
@@ -48,3 +49,39 @@ def test_formatear_moneda_respeta_decimales():
 def test_formatear_valor_omite_decimales_cuando_es_redondo():
     assert formatear_valor(1000, decimales=2) == "$ 1.000"
     assert formatear_valor(1050.5, decimales=2) == "$ 1.050,50"
+
+
+def test_parsear_moneda_acepta_punto_como_decimal():
+    """Bug real reportado por la clienta: tipear el monto con "." como
+    decimal (en vez de ",") lo leía como separador de miles y lo
+    multiplicaba por 100 (150.50 -> 15050)."""
+    assert parsear_moneda("150.50") == 150.5
+
+
+def test_parsear_moneda_sigue_aceptando_coma_como_decimal():
+    assert parsear_moneda("150,50") == 150.5
+
+
+def test_parsear_moneda_con_separador_de_miles_y_decimal_coma():
+    assert parsear_moneda("1.234,56") == 1234.56
+
+
+def test_parsear_moneda_con_separador_de_miles_y_decimal_punto():
+    assert parsear_moneda("1,234.56") == 1234.56
+
+
+def test_parsear_moneda_un_solo_separador_con_tres_digitos_es_de_miles():
+    """Un único separador seguido de 3 dígitos se interpreta como de
+    miles (ningún monto real tiene 3 o más decimales) - sin esto,
+    "1.234" quedaría ambiguo con "1,234 enteros con 234 milésimas"."""
+    assert parsear_moneda("1.234") == 1234.0
+    assert parsear_moneda("1,234") == 1234.0
+
+
+def test_parsear_moneda_negativo_con_formato_moneda():
+    assert parsear_moneda("-$ 1.234,56") == -1234.56
+
+
+def test_parsear_moneda_vacio_es_cero():
+    assert parsear_moneda("") == 0.0
+    assert parsear_moneda("   ") == 0.0

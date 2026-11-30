@@ -140,19 +140,13 @@ def _campo_vencimiento_sin_dia(conn: sqlite3.Connection):
 
 
 class _SpinImporteControlPagos(_SpinMonto):
-    """Como `_SpinMonto` (misma presentación "$ 1.234,56"), pero al
-    tipear admite el "." como separador decimal — pedido explícito de
-    la clienta, puntual de los campos "Importe" de esta pantalla (no
-    se tocó `_SpinMonto`, que sigue esperando "," en el resto del
-    sistema). También acepta "," (no hace falta reaprender), así que
-    no rompe nada tipeado a la vieja usanza."""
-
-    def valueFromText(self, text: str) -> float:  # noqa: N802
-        texto = text.strip().replace("$", "").replace(",", ".").strip()
-        try:
-            return float(texto) if texto else 0.0
-        except ValueError:
-            return 0.0
+    """Como `_SpinMonto` (misma presentación "$ 1.234,56"). Admitía "."
+    como separador decimal además de "," puntualmente en los campos
+    "Importe" de esta pantalla (pedido explícito de la clienta en su
+    momento) con un `valueFromText` propio — ya sin motivo: `_SpinMonto`
+    (`parsear_moneda`) generalizó esa misma aceptación de "." o "," como
+    decimal a todo el sistema (bug real de Cargos especiales), así que
+    el override quedó redundante y se sacó."""
 
 
 def _opciones_edificio(conn: sqlite3.Connection) -> list[tuple[int, str]]:

@@ -111,6 +111,16 @@ def test_ajustar_saldo_no_toca_el_actual(qtbot, conn):
     assert dialogo.saldo() == pytest.approx(50.0)
 
 
+def test_dialogo_ajustar_saldo_acepta_punto_como_decimal(qtbot):
+    """Mismo bug real de Cargos especiales (ver `test_gui_novedades.py`):
+    `spin_saldo` era un `QDoubleSpinBox` plano que leía un "." tipeado
+    como separador de miles en vez de decimal — pasa a `SpinMontoSimple`
+    (`app.gui.widgets.spin_monto`)."""
+    dialogo = _DialogoAjustarSaldo("R1 - Lo Veci", 1.0)
+    qtbot.addWidget(dialogo)
+    assert dialogo.spin_saldo.valueFromText("150.50") == 150.5
+
+
 def test_dialogo_ajustar_saldo_selecciona_el_importe_al_abrir(qtbot):
     """Pedido explícito de la clienta: el importe prefijado queda
     seleccionado al abrir el diálogo, para empezar a escribir encima y

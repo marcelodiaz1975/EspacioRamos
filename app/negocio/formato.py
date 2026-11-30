@@ -79,3 +79,51 @@ def formatear_valor(monto: float, decimales: int) -> str:
     redondo (sin centavos) — para no mostrar "$ 1.000,00" cuando alcanza
     con "$ 1.000"."""
     return formatear_moneda(monto, 0 if monto == int(monto) else decimales)
+
+
+def parsear_moneda(texto: str) -> float:
+    """Inverso de `formatear_moneda`/`formatear_valor`: convierte lo que
+    el operador tipeó a mano en un campo de monto a su valor numérico.
+
+    Bug real reportado por la clienta: "cuando pongo en monto el número
+    con el punto con decimales no me lo toma, si con coma" — tanto el
+    `QDoubleSpinBox` plano de Cargos especiales (que delega el parseo al
+    separador decimal del locale del sistema operativo) como el
+    `valueFromText` propio de `_SpinMonto`/`_SpinMoneda` (que asumía
+    SIEMPRE "," como decimal y "." como separador de miles) leían un
+    monto tipeado con "." como decimal (ej. "150.50") como separador de
+    miles, multiplicando el valor por 100 (150.50 -> 15050).
+
+    Acá se acepta "," O "." como decimal sin esa ambigüedad: el
+    separador decimal es el ÚLTIMO "," o "." tipeado, siempre que tenga
+    1 o 2 dígitos después (un monto no tiene 3 o más decimales) —
+    cualquier separador anterior a ese, y cualquier separador único
+    seguido de 3 dígitos (ej. "1.234", de miles), se descarta como
+    agrupador y no cuenta. Soporta además el signo y el "$"/"-$" que ya
+    antepone `formatear_moneda` al volver a editar un valor cargado."""
+    texto = texto.strip().replace("$", "").strip()
+    if not texto:
+        return 0.0
+    negativo = texto.startswith("-")
+    texto = texto.lstrip("+-").strip()
+    if not texto:
+        return 0.0
+
+    pos_decimal = max(texto.rfind("."), texto.rfind(","))
+    if pos_decimal == -1:
+        entero, decimales = texto, ""
+    else:
+        resto = texto[pos_decimal + 1:]
+        if resto.isdigit() and len(resto) <= 2:
+            entero, decimales = texto[:pos_decimal], resto
+        else:
+            entero, decimales = texto, ""
+
+    entero = entero.replace(".", "").replace(",", "")
+    if not entero and not decimales:
+        return 0.0
+    try:
+        valor = float(f"{entero or '0'}.{decimales}" if decimales else entero)
+    except ValueError:
+        return 0.0
+    return -valor if negativo else valor

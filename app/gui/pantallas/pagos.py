@@ -48,8 +48,9 @@ from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.orden_tabla import OrdenTabla, clave_orden_codigo
 from app.gui.widgets.resumen_saldo import TEXTO_SIN_PROFESIONAL, item_monto, partes_resumen, saldo_actual_mostrado
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
+from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.dias import fecha_a_dia_semana, periodo_actual, periodo_anterior
-from app.negocio.formato import formatear_moneda, periodo_mm_aaaa
+from app.negocio.formato import formatear_moneda, parsear_moneda, periodo_mm_aaaa
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import valores_lista
 from app.negocio.mensajes import mensaje_agradecimiento_transferencia, mensaje_detalle_reserva_aislada
@@ -149,11 +150,7 @@ class _SpinMonto(QDoubleSpinBox):
         return formatear_moneda(value)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802
-        texto = text.strip().replace("$", "").replace(".", "").replace(",", ".").strip()
-        try:
-            return float(texto) if texto else 0.0
-        except ValueError:
-            return 0.0
+        return parsear_moneda(text)
 
     def validate(self, text: str, pos: int):  # noqa: N802
         return (QValidator.State.Acceptable, text, pos)
@@ -915,7 +912,7 @@ class _DialogoRefinanciarPlan(QDialog):
         layout.addWidget(QLabel(f"Plan activo desde {plan['MesAnoInicio']}"))
 
         layout.addWidget(QLabel("Monto a refinanciar"))
-        self.spin_monto = QDoubleSpinBox()
+        self.spin_monto = SpinMontoSimple()
         self.spin_monto.setMaximum(100_000_000)
         saldo_anterior = (profesional["SaldoCuentaAnterior"] or 0.0) if profesional else 0.0
         sugerido = saldo_anterior + cuotas_pendientes_plan(conn, plan["IdPlan"])
@@ -1022,7 +1019,7 @@ class _PanelPlanesPago(QWidget):
         form.addWidget(QLabel("Mes de inicio"))
         form.addWidget(self.campo_mes_inicio)
 
-        self.spin_monto = QDoubleSpinBox()
+        self.spin_monto = SpinMontoSimple()
         self.spin_monto.setMaximum(100_000_000)
         form.addWidget(QLabel("Monto a refinanciar"))
         form.addWidget(self.spin_monto)

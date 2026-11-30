@@ -1783,3 +1783,93 @@ pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/gui/pantallas/
 reservas.py`, `app/negocio/mensajes.py`, `app/negocio/oferta_busqueda.
 py` y los archivos de test tocados de los cuatro puntos.
 
+## Montos: bug real — tipear el decimal con "." en vez de "," lo multiplicaba por 100
+
+Bug real reportado por la clienta sobre "Monto" de Cargos especiales:
+
+> "Cuando pongo en monto el número con el punto con decimales no me lo
+> toma, si con coma, tiene que ser con punto."
+
+Investigado: `spin_monto` (`_PanelCargosEspeciales`, `app/gui/pantallas/
+novedades.py`) era un `QDoubleSpinBox` plano, sin ningún parseo propio —
+Qt resuelve el separador decimal de lo tipeado según el locale del
+sistema operativo donde corre la instalación. Confirmado con un repro
+forzando el locale a español/argentino (`QLocale`, decimal en ","): "." se
+lee como separador de MILES, no como decimal — tipear "150.50" quedaba
+en 15050 (el monto multiplicado por 100), silenciosamente, sin ningún
+error. Con el locale "C" del sandbox (decimal en ".") el mismo caso no
+reproduce, por eso no se había detectado antes.
+
+**Bug más amplio de lo reportado:** `_SpinMonto`/`_SpinMoneda`
+(duplicadas en `reservas.py`/`pagos.py`/`configuracion.py` — el widget
+de moneda "$ 1.234,56" que usan Reserva extraordinaria, Registrar pagos,
+Llaves y los campos de moneda de Configuración general) tenían la
+MISMA falla por otra vía: su propio `valueFromText` hacía `texto.
+replace(".", "").replace(",", ".")` sin condición — asumía siempre "."
+de miles y "," de decimal, así que un "." tipeado como decimal (ej.
+"150.50") se leía igual mal (15050), con o sin el locale del sistema de
+por medio. Mismo bug, en más pantallas de las que reportó la clienta.
+
+**Fix, de alcance general** (mismo criterio que toda convención subida
+a `estilos.py`: un bug confirmado en una pantalla que se repite en otras
+se arregla en el mecanismo compartido, no pantalla por pantalla):
+`parsear_moneda(texto)` nueva en `app/negocio/formato.py` (inverso de
+`formatear_moneda`) — acepta "," O "." como decimal sin ambigüedad: el
+separador decimal es el ÚLTIMO "," o "." tipeado, siempre que tenga 1 o
+2 dígitos después (ningún monto real tiene 3 o más decimales); un único
+separador seguido de 3 dígitos (ej. "1.234") se interpreta como de
+miles, no como decimal. Soporta además "$"/"-$" (lo que ya antepone
+`formatear_moneda` al re-editar un valor cargado).
+
+Aplicado a:
+- `_SpinMonto`/`_SpinMoneda` (`reservas.py`/`pagos.py`/`configuracion.
+  py`): `valueFromText` pasa a delegar en `parsear_moneda` en vez de su
+  propio reemplazo de caracteres.
+- `_SpinImporteControlPagos` (`control_pagos.py`): tenía su PROPIO
+  override puntual para aceptar "." además de "," (pedido explícito de
+  la clienta en una ronda anterior, solo para los campos "Importe" de
+  Control de pagos) — queda redundante una vez que `_SpinMonto` ya
+  acepta los dos en todo el sistema, así que se sacó (la clase se deja,
+  vacía, por si hace falta volver a diferenciarla).
+- `SpinMontoSimple` (nueva, `app/gui/widgets/spin_monto.py`): mismo
+  parseo (`parsear_moneda`), pero sin la presentación completa de moneda
+  de `_SpinMonto` (sin "$", sin separador de miles en pantalla) — para
+  los campos de monto que ya se mostraban "pelados" con un
+  `QDoubleSpinBox` plano antes de esta ronda y la clienta no pidió
+  cambiarles el formato visual, solo la aceptación del ".". Reemplaza al
+  `QDoubleSpinBox` plano en los 5 campos de monto reales del sistema que
+  lo usaban: `spin_monto` de Cargos especiales (el reportado),
+  `spin_monto` de `_DialogoRefinanciarPlan` y de `_PanelPlanesPago`
+  ("Monto a refinanciar", `pagos.py`), `spin_saldo` de
+  `_DialogoAjustarSaldo` (Reinicio de prueba) y `spin_valor_maximo`
+  ("Valor máximo por hora regular", Oferta de consultorios). Otros
+  `QDoubleSpinBox` planos del sistema (porcentajes, horas, MB) no son
+  montos y no comparten este bug — no se tocaron.
+
+Tests nuevos: `tests/test_formato.py` (`test_parsear_moneda_acepta_
+punto_como_decimal`, el caso real reportado, más coma, separador de
+miles con cada decimal, un solo separador con 3 dígitos → de miles,
+negativo con formato moneda completo, vacío); `tests/test_gui_novedades.
+py` (`test_spin_monto_de_cargo_especial_acepta_punto_como_decimal`);
+`tests/test_gui_pagos.py` (`test_spin_monto_refinanciar_y_planes_pago_
+aceptan_punto_como_decimal`); `tests/test_gui_reinicio_prueba.py`
+(`test_dialogo_ajustar_saldo_acepta_punto_como_decimal`); `tests/
+test_gui_oferta.py` (`test_spin_valor_maximo_acepta_punto_como_
+decimal`). Los tests de `_SpinImporteControlPagos` preexistentes
+(`tests/test_gui_control_pagos.py`, acepta "1500.50"/"1500,50") siguen
+pasando igual, ahora heredados de `_SpinMonto` en vez de su propio
+override.
+
+pyflakes limpio en `app/negocio/formato.py`, `app/gui/widgets/spin_
+monto.py` (nuevo), `app/gui/pantallas/reservas.py`/`pagos.py`/
+`configuracion.py`/`control_pagos.py`/`novedades.py`/`oferta.py`/
+`reinicio_prueba.py` y los cinco archivos de test tocados. Suite
+conjunta de `test_formato.py`/`test_gui_novedades.py`/`test_gui_pagos.
+py`/`test_gui_reinicio_prueba.py`/`test_gui_oferta.py`/`test_gui_
+control_pagos.py`/`test_gui_configuracion.py`/`test_gui_llaves.py`/
+`test_gui_reservas.py`/`test_control_pagos.py`/`test_reinicio_prueba.
+py`/`test_pagos.py`: 855 passed, 3 failed — los 3 son los ya
+documentados de calibración de fuentes del sandbox (`test_gui_oferta.
+py`/`test_gui_reservas.py`, ver "Fallos conocidos del sandbox/
+contenedor" más arriba), ajenos a esta ronda.
+

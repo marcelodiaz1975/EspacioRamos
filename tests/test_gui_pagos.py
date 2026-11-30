@@ -1154,6 +1154,27 @@ def test_dialogo_refinanciar_sugiere_saldo_atrasado_mas_cuotas_del_plan_a_reempl
     assert dialogo.spin_monto.value() == pytest.approx(6000)
 
 
+def test_spin_monto_refinanciar_y_planes_pago_aceptan_punto_como_decimal(qtbot, conn):
+    """Mismo bug real de Cargos especiales (ver `test_gui_novedades.py`):
+    estos dos `spin_monto` eran un `QDoubleSpinBox` plano que leía un "."
+    tipeado como separador de miles en vez de decimal — pasan a
+    `SpinMontoSimple` (`app.gui.widgets.spin_monto`)."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=6000)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_planes
+    assert panel.spin_monto.valueFromText("150.50") == 150.5
+    _seleccionar_profesional(panel, id_profesional)
+    panel._guardar()
+
+    plan = obtener_repositorio(conn, "PlanPago").listar(IdProfesional=id_profesional)[0]
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    dialogo = pagos_modulo._DialogoRefinanciarPlan(conn, plan, profesional)
+    qtbot.addWidget(dialogo)
+    assert dialogo.spin_monto.valueFromText("150.50") == 150.5
+
+
 def test_combos_profesional_son_buscables_por_codigo_o_nombre(qtbot, conn):
     """Confirmado por la clienta: el selector de profesional buscable
     corre en todos los formularios del sistema, este incluido — tanto en
