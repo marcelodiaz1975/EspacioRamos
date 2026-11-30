@@ -1587,3 +1587,64 @@ archivos de test tocados. Suite conjunta de `test_vacaciones.py`/
 `test_gui_novedades.py`/`test_gui_reservas.py`/`test_liquidaciones.py`/
 `test_reservas.py`: ver corrida final antes de este commit.
 
+## Mensajes de categoría A: bug real — una llave imputada a otro período no aparecía en el detalle de ese período
+
+Bug real reportado por la clienta mientras revisaba el caso A3 Lucía
+de la ronda de arriba, con el caso testigo de A30 Morgana en la misma
+base real:
+
+> "Tengo llaves que registré en noviembre para imputar en el mes de
+> diciembre, como el caso de A30, no me la incluyó en el detalle, me
+> lo corroborás por favor..?"
+
+Investigado contra la base real: el depósito de A30 (`LlaveMovimiento.
+Fecha='2026-11-29'`) tanto en `movimiento_periodo_aislada` como en el
+propio `mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`)
+filtraba la tabla `LlaveMovimiento` por `Fecha LIKE 'AAAA-MM-%'` (la
+fecha REAL en que se cargó el movimiento) — a diferencia de
+`CargoEspecial`/`HistorialPagos`, en esas mismas dos funciones, que ya
+filtran por `PeriodoImputado` (a qué período se imputa económicamente,
+columna que existe justo para este caso: "Llaves: devolución monto/
+período default" de una ronda anterior). Una llave cargada a fin de
+noviembre con "Período a imputar" en diciembre quedaba buscándose
+siempre en el mes de su fecha real (noviembre), nunca en el período al
+que en verdad se imputó.
+
+**Fix:** las dos consultas de `LlaveMovimiento` en `mensajes.py` pasan
+de `Fecha LIKE ?` a `COALESCE(PeriodoImputado, substr(Fecha, 1, 7)) =
+?` — un movimiento con `PeriodoImputado` cargado (cualquiera creado con
+el código ya corregido de `asignar_llave`/`devolver_llave`) se cuenta
+en el período al que se imputó; uno viejo, de antes de que existiera
+esa columna (siempre `NULL`), sigue cayendo en el mes de su `Fecha`
+real, mismo comportamiento de siempre — el fallback no les cambia nada.
+`app/negocio/balance.py` (`fuera_de_liquidacion_periodo`, Panel de
+control) se deja SIN TOCAR a propósito: su propio docstring documenta
+que es un reporte deliberadamente "por Fecha real del mes" (qué pasó
+de verdad ese mes calendario), un concepto distinto al saldo imputado
+de un A — no es el mismo bug.
+
+**Caso A30 puntual (sin fix de código posible):** sus dos movimientos
+de llave en la base real tienen `PeriodoImputado = NULL` — quedaron
+creados con una versión de la app anterior a que existiera esta
+columna, así que no hay ningún período imputado que recuperar para
+ellos. El fix de código alcanza para toda llave que se registre de acá
+en adelante (una vez que la clienta actualice la app que tiene en uso),
+pero esos dos movimientos puntuales necesitan una corrección a mano
+si corresponde que entren en diciembre.
+
+Tests nuevos: `tests/test_mensajes.py`
+(`test_movimiento_periodo_aislada_llave_usa_periodo_imputado_no_fecha_real`,
+`test_movimiento_periodo_aislada_llave_sin_periodo_imputado_usa_la_fecha`,
+`test_detalle_aislada_deposito_de_llave_usa_periodo_imputado_no_fecha_real`
+— mismo escenario exacto: llave con `Fecha='2026-11-29'`/
+`PeriodoImputado='2026-12'`, confirma que no cuenta en noviembre y sí
+en diciembre; el segundo test confirma que sin `PeriodoImputado` sigue
+cayendo en el mes de la fecha, sin romper los tests preexistentes que
+nunca pasaban esta columna). pyflakes limpio en `app/negocio/
+mensajes.py` y el archivo de test. Suite conjunta de `test_mensajes.py`/
+`test_llaves.py`/`test_pagos.py`/`test_balance.py`/`test_panel_control.
+py`/`test_gui_mensajeria.py`/`test_gui_llaves.py`: 394 passed, 3 failed
+— los 3 son los ya documentados de `test_gui_mensajeria.py` por el
+reloj real del sandbox cerca de fin de mes (ver "Fallos conocidos del
+sandbox/contenedor" más arriba), ajenos a esta ronda.
+

@@ -124,6 +124,41 @@ def test_movimiento_periodo_aislada_no_incluye_el_saldo_anterior(conn):
     assert saldo_actual_aislada(conn, id_prof, PERIODO) == 1000 + 35434
 
 
+def test_movimiento_periodo_aislada_llave_usa_periodo_imputado_no_fecha_real(conn):
+    """Bug real reportado por la clienta: una llave asignada a fin de
+    noviembre con "Período a imputar" en diciembre (el default que ya
+    resuelve `asignar_llave` para fin de mes, ver `llaves.py`) no se
+    contaba en el movimiento de diciembre — la consulta filtraba por la
+    `Fecha` real del movimiento en vez de por `LlaveMovimiento.
+    PeriodoImputado`, a diferencia de `CargoEspecial`/`HistorialPagos`
+    en esta misma función, que ya usan el período imputado."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Con llave")
+    id_llave = obtener_repositorio(conn, "Llave").crear(Nombre="Llave", Tipo="Unidad", ValorDepositoActual=8000)
+    obtener_repositorio(conn, "LlaveMovimiento").crear(
+        IdLlave=id_llave, Tipo="Asignación", IdProfesional=id_prof, Fecha="2026-11-29",
+        DepositoCobrado=1, MontoCobrado=8000, PeriodoImputado="2026-12",
+    )
+
+    assert movimiento_periodo_aislada(conn, id_prof, "2026-11") == 0
+    assert movimiento_periodo_aislada(conn, id_prof, "2026-12") == 8000
+
+
+def test_movimiento_periodo_aislada_llave_sin_periodo_imputado_usa_la_fecha(conn):
+    """Movimientos viejos, de antes de que existiera la columna
+    `PeriodoImputado` (siempre `None`): siguen contando por su `Fecha`
+    real, mismo comportamiento de siempre — el fallback no les cambia
+    nada."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Con llave vieja")
+    id_llave = obtener_repositorio(conn, "Llave").crear(Nombre="Llave", Tipo="Unidad", ValorDepositoActual=8000)
+    obtener_repositorio(conn, "LlaveMovimiento").crear(
+        IdLlave=id_llave, Tipo="Asignación", IdProfesional=id_prof, Fecha="2026-11-29",
+        DepositoCobrado=1, MontoCobrado=8000,
+    )
+
+    assert movimiento_periodo_aislada(conn, id_prof, "2026-11") == 8000
+    assert movimiento_periodo_aislada(conn, id_prof, "2026-12") == 0
+
+
 def test_mensaje_situacion_2_incluye_nombre_y_mes(conn, consultorio):
     id_prof = _crear_regular(conn, consultorio, Apodo="Male")
     texto = mensaje_situacion_2(conn, id_prof, PERIODO)
@@ -789,6 +824,24 @@ def test_detalle_aislada_deposito_de_llave_del_mes(conn, profesional_aislada_con
     )
     texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-08")
     assert "+ Depósito por llave unidad $5.000" in texto
+
+
+def test_detalle_aislada_deposito_de_llave_usa_periodo_imputado_no_fecha_real(conn, profesional_aislada_con_edificios):
+    """Bug real reportado por la clienta: una llave asignada a fin de
+    noviembre con "Período a imputar" en diciembre no aparecía en el
+    detalle de diciembre — mismo bug que `movimiento_periodo_aislada`,
+    en la consulta propia de este mensaje."""
+    id_prof, c1, _, id_ed1, _ = profesional_aislada_con_edificios
+    id_llave = obtener_repositorio(conn, "Llave").crear(Nombre="Llave", Tipo="Unidad", ValorDepositoActual=5000)
+    obtener_repositorio(conn, "LlaveAcceso").crear(IdLlave=id_llave, IdEdificio=id_ed1, IdUnidad=None)
+    obtener_repositorio(conn, "LlaveMovimiento").crear(
+        IdLlave=id_llave, Tipo="Asignación", IdProfesional=id_prof, Fecha="2026-11-29",
+        DepositoCobrado=1, MontoCobrado=5000, PeriodoImputado="2026-12",
+    )
+    texto_noviembre = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-11")
+    texto_diciembre = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
+    assert "Depósito por llave" not in texto_noviembre
+    assert "+ Depósito por llave unidad $5.000" in texto_diciembre
 
 
 def test_detalle_aislada_reintegro_de_llave_se_muestra_negativo(conn, profesional_aislada_con_edificios):

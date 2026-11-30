@@ -639,10 +639,20 @@ def movimiento_periodo_aislada(conn: sqlite3.Connection, id_profesional: int, pe
     )
     total_reservas += total_extraordinarias
 
+    # Bug real reportado por la clienta: una llave asignada/devuelta a
+    # fin de mes con "Período a imputar" puesto en el SIGUIENTE (default
+    # ya resuelto en una ronda anterior, ver `asignar_llave`/`devolver_
+    # llave`) quedaba filtrada por `Fecha` real del movimiento en vez de
+    # por `LlaveMovimiento.PeriodoImputado` — el depósito nunca aparecía
+    # en el período al que en realidad se imputó, solo en el de la fecha
+    # real de carga. `COALESCE(..., substr(Fecha, 1, 7))` preserva el
+    # comportamiento de siempre para movimientos viejos sin esta columna
+    # (de antes de que existiera, todos con `PeriodoImputado IS NULL`).
     llaves = conn.execute(
         "SELECT Tipo, DepositoCobrado, MontoCobrado, DepositoReintegrado, MontoReintegrado "
-        "FROM LlaveMovimiento WHERE IdProfesional = ? AND Tipo IN ('Asignación', 'Devolución') AND Fecha LIKE ?",
-        (id_profesional, prefijo_mes + "%"),
+        "FROM LlaveMovimiento WHERE IdProfesional = ? AND Tipo IN ('Asignación', 'Devolución') "
+        "AND COALESCE(PeriodoImputado, substr(Fecha, 1, 7)) = ?",
+        (id_profesional, periodo),
     ).fetchall()
     total_llaves = 0.0
     for ll in llaves:
@@ -807,6 +817,14 @@ def mensaje_detalle_reserva_aislada(
         return monto * (1 + recargo_pct / 100) if f["AplicaRecargo"] else monto
 
     # 1. depósitos/reintegros de llaves del período: unidad primero, edificio después.
+    #
+    # Bug real reportado por la clienta: una llave asignada/devuelta con
+    # "Período a imputar" puesto en el SIGUIENTE (ej. registrada a fin
+    # de noviembre para que impute a diciembre) filtraba por `Fecha`
+    # real del movimiento en vez de por `LlaveMovimiento.PeriodoImputado`
+    # — nunca aparecía en el detalle del mes al que en realidad se
+    # imputó. `COALESCE(..., substr(m.Fecha, 1, 7))` preserva el
+    # comportamiento de siempre para movimientos viejos sin esta columna.
     llaves = conn.execute(
         """
         SELECT m.*, l.Tipo AS TipoLlave, u.Departamento, e.Nombre AS NombreEdificio
@@ -817,10 +835,11 @@ def mensaje_detalle_reserva_aislada(
         )
         LEFT JOIN Unidad u ON u.IdUnidad = la.IdUnidad
         LEFT JOIN Edificio e ON e.IdEdificio = la.IdEdificio
-        WHERE m.IdProfesional = ? AND m.Tipo IN ('Asignación', 'Devolución') AND m.Fecha LIKE ?
+        WHERE m.IdProfesional = ? AND m.Tipo IN ('Asignación', 'Devolución')
+              AND COALESCE(m.PeriodoImputado, substr(m.Fecha, 1, 7)) = ?
         ORDER BY CASE l.Tipo WHEN 'Unidad' THEN 0 WHEN 'Edificio' THEN 1 ELSE 2 END, m.IdMovimiento
         """,
-        (id_profesional, prefijo_mes + "%"),
+        (id_profesional, periodo),
     ).fetchall()
 
     # La línea de depósito/reintegro de llave sigue con la "regla del
