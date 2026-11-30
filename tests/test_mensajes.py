@@ -528,10 +528,15 @@ def test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_impo
 
     assert "15/11" not in texto
 
+    # Pedido explícito de la clienta: el detalle del mes en curso queda
+    # bajo su propio título ("_RESERVAS MES DE {MES}_"), separado del
+    # recordatorio de arriba — no se confunden entre sí.
+    assert "_RESERVAS MES DE DICIEMBRE_" in lineas
     linea_4_12 = next(linea for linea in lineas if "4/12" in linea)
     assert "$" in linea_4_12
 
-    assert texto.index("_RECORDATORIO MES ANTERIOR_") < texto.index("4/12")
+    assert texto.index("_RECORDATORIO MES ANTERIOR_") < texto.index("_RESERVAS MES DE DICIEMBRE_")
+    assert texto.index("_RESERVAS MES DE DICIEMBRE_") < texto.index("4/12")
 
 
 def test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona(conn, profesional_aislada_con_edificios):
@@ -549,6 +554,26 @@ def test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona(conn, p
 
     assert "_RECORDATORIO MES ANTERIOR_" not in texto
     assert "15/11" not in texto
+
+
+def test_detalle_aislada_sin_recordatorio_mes_anterior_no_agrega_titulo_de_reservas_del_mes(
+    conn, profesional_aislada_con_edificios,
+):
+    """Pedido explícito de la clienta: "cuando no haya mas reservas del
+    mes anterior para recordar que el mensaje vuelva al formato
+    habitual" — sin ningún recordatorio, el detalle del mes en curso
+    sigue sin ningún título propio (como siempre), no aparece
+    "_RESERVAS MES DE ...​_" de la nada."""
+    id_prof, c1, _, _, _ = profesional_aislada_con_edificios
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-08-05", HoraInicio=10, HoraFin=12,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+
+    texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-08")
+
+    assert "_RECORDATORIO MES ANTERIOR_" not in texto
+    assert "_RESERVAS MES DE" not in texto
 
 
 def test_detalle_aislada_mes_anterior_extraordinaria_tambien_sin_importe(conn, profesional_aislada_con_edificios):

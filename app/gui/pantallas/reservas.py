@@ -801,6 +801,31 @@ def _categoria_requiere_periodo_editable(categoria: str | None) -> bool:
     return categoria in ("R", "E")
 
 
+def _periodo_imputado_resuelto(conn: sqlite3.Connection, periodo_reserva: str, periodo_a_imputar: str) -> str:
+    """Resuelve el combo "Período a imputar" ("actual"/"siguiente") al
+    'AAAA-MM' real que corresponde guardar — compartida por el
+    `periodo_imputado` que se graba en la `ReservaAislada` (Reservas
+    aisladas y extraordinarias) y por `_resolver_periodo_imputar`
+    (decide qué liquidación regenerar), para que las dos cosas
+    coincidan siempre.
+
+    Bug real reportado por la clienta: cargar una reserva de un mes YA
+    CERRADO (ej. parada en diciembre, reserva del 30/11) imputándola
+    "a mano" al período actual de la reserva (noviembre) la deja
+    huérfana — esa liquidación de noviembre ya se cerró con el avance
+    de mes y nunca más se vuelve a calcular, así que esa reserva no
+    entraría a ninguna liquidación nunca. Si el mes de la reserva ya
+    quedó ATRÁS del período operativo (`periodo_actual`, el período
+    donde está parado el sistema), se fuerza a imputar al período
+    operativo actual — sin importar qué haya elegido el operador en el
+    combo ("por mas que yo haya puesto la otra opción"): es el único
+    período todavía abierto al que puede entrar."""
+    periodo_vigente = periodo_actual(conn)
+    if periodo_reserva < periodo_vigente:
+        return periodo_vigente
+    return periodo_reserva if periodo_a_imputar == "actual" else sumar_meses(periodo_reserva, 1)
+
+
 def _resolver_periodo_imputar(
     conn: sqlite3.Connection, id_profesional: int, periodo_reserva: str, periodo_a_imputar: str,
 ) -> None:
@@ -850,7 +875,7 @@ def _resolver_periodo_imputar(
     prematuros, nunca la reserva. Para el período YA alcanzado (el caso
     de arriba, o el normal "actual") sigue regenerando de una, como
     siempre."""
-    periodo_real = periodo_reserva if periodo_a_imputar == "actual" else sumar_meses(periodo_reserva, 1)
+    periodo_real = _periodo_imputado_resuelto(conn, periodo_reserva, periodo_a_imputar)
     if periodo_real <= periodo_actual(conn):
         regenerar_si_corresponde(conn, id_profesional=id_profesional, periodo=periodo_real)
     conn.commit()
@@ -3303,12 +3328,11 @@ class _PanelReservasAisladas(QWidget):
             es_reubicacion=self.casilla_reubicacion.isChecked(),
             # "En la tabla agregar el campo 'Período imputado'" — se
             # guarda ya resuelto a "AAAA-MM" (no "actual"/"siguiente" tal
-            # cual viene del combo), mismo criterio que `_resolver_
-            # periodo_imputar` resuelve el efecto real sobre la
-            # liquidación.
-            periodo_imputado=(
-                fecha[:7] if periodo_a_imputar == "actual" else sumar_meses(fecha[:7], 1)
-            ),
+            # cual viene del combo) con `_periodo_imputado_resuelto`,
+            # que además corrige el caso de un mes ya cerrado (ver su
+            # docstring) — mismo criterio que usa `_resolver_periodo_
+            # imputar` para decidir qué liquidación regenerar.
+            periodo_imputado=_periodo_imputado_resuelto(self.conn, fecha[:7], periodo_a_imputar),
         )
         try:
             _id, advertencias = crear_reserva_aislada(self.conn, **datos)
@@ -3863,11 +3887,9 @@ class _PanelReservaExtraordinaria(QWidget):
                 hora_inicio=self.spin_desde.value(), hora_fin=self.spin_hasta.value(),
                 es_extraordinaria=True, item_extraordinario=item, monto_extraordinario=monto,
                 # Mismo criterio que Reservas aisladas: se guarda ya
-                # resuelto a "AAAA-MM" (no "actual"/"siguiente" tal cual
-                # viene del combo), para la columna "Período imputado".
-                periodo_imputado=(
-                    fecha[:7] if periodo_a_imputar == "actual" else sumar_meses(fecha[:7], 1)
-                ),
+                # resuelto a "AAAA-MM" con `_periodo_imputado_resuelto`,
+                # para la columna "Período imputado".
+                periodo_imputado=_periodo_imputado_resuelto(self.conn, fecha[:7], periodo_a_imputar),
             )
         except ConflictoBloqueanteError as error:
             # Pedido explícito de la clienta ("lo más sagrado de este

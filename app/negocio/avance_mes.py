@@ -60,6 +60,7 @@ from app.negocio.dias import (
 )
 from app.negocio.estadisticas import generar_snapshot, limpiar_snapshots_operacion_importante_antiguos
 from app.negocio.lista_espera import eliminar_pedido
+from app.negocio.mensajes import movimiento_periodo_aislada
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -83,10 +84,10 @@ class ResumenAvanceMes:
     fechas_especiales_antiguas_eliminadas: int = 0
 
 
-def _traspasar_saldos(conn: sqlite3.Connection) -> int:
-    """Paso 2: SaldoCuentaAnterior = SaldoCuentaAnterior + SaldoCuentaActual;
-    SaldoCuentaActual arranca en cero para el mes nuevo (se va cargando con
-    las liquidaciones y pagos que se registren).
+def _traspasar_saldos(conn: sqlite3.Connection, periodo_cerrado: str) -> int:
+    """Paso 2: SaldoCuentaAnterior = SaldoCuentaAnterior + bucket del
+    período que se cierra; SaldoCuentaActual arranca en cero para el mes
+    nuevo (se va cargando con las liquidaciones y pagos que se registren).
 
     Bug real encontrado y arreglado (pedido explícito de la clienta de
     revisar el traspaso al indagar un desajuste de saldo puntual): antes
@@ -101,13 +102,36 @@ def _traspasar_saldos(conn: sqlite3.Connection) -> int:
     pendiente de pago"; `SaldoCuentaActual` sigue arrancando en cero cada
     mes) — un arreglo quirúrgico, no una redefinición de para qué se usa
     cada campo en el resto del sistema (planes de pago, mensajería
-    automática, panel de control, reinicio de prueba)."""
+    automática, panel de control, reinicio de prueba).
+
+    Segundo bug real, mismo síntoma pero causa distinta (caso real de la
+    clienta: A3 Lucía Morbidoni, terminó noviembre debiendo $44.122 y el
+    avance de mes la dejó con $43.821 A FAVOR): para categoría A el campo
+    `SaldoCuentaActual` NUNCA se acredita con lo generado del período —
+    solo "no tiene liquidación mensual propia"
+    (`liquidaciones.CATEGORIAS_CON_LIQUIDACION_MENSUAL`), así que nada
+    escribe ahí el bruto de sus aisladas; lo único que sí lo toca son los
+    pagos registrados (`pagos.registrar_pago`, que le resta el
+    `ImpactoSaldoActual`). Sumar ese campo tal cual (como para un R, a
+    quien SÍ se le acredita lo generado al emitir su liquidación) deja a
+    un A con pagos registrados pero sin que el BRUTO de sus aisladas
+    nunca haya entrado a la cuenta — el saldo se va hundiendo en
+    negativo (a favor) por cada pago, sin importar cuánto debía en
+    realidad. El "bucket" real de un A para el período es el mismo que ya
+    usa `pagos.saldo_actual_mostrado` para mostrarlo en pantalla:
+    `mensajes.movimiento_periodo_aislada` (reservas aisladas + llaves +
+    ítems libres, menos los pagos imputados a ESE período) — se calcula
+    en vivo en vez de leer un campo que nunca se mantuvo al día."""
     repo = obtener_repositorio(conn, "Profesional")
     profesionales = repo.listar()
     for p in profesionales:
+        if p["CategoriaProfesional"] == "A":
+            bucket = movimiento_periodo_aislada(conn, p["IdProfesional"], periodo_cerrado)
+        else:
+            bucket = p["SaldoCuentaActual"] or 0.0
         repo.actualizar(
             p["IdProfesional"],
-            SaldoCuentaAnterior=(p["SaldoCuentaAnterior"] or 0.0) + (p["SaldoCuentaActual"] or 0.0),
+            SaldoCuentaAnterior=(p["SaldoCuentaAnterior"] or 0.0) + bucket,
             SaldoCuentaActual=0.0,
         )
     return len(profesionales)
@@ -332,7 +356,7 @@ def avanzar_mes(
     resumen = ResumenAvanceMes(periodo_cerrado=periodo_cerrado)
     resumen.ruta_backup = _generar_backup_previo(conn)
     resumen.backup_generado = resumen.ruta_backup is not None
-    resumen.profesionales_con_traspaso = _traspasar_saldos(conn)
+    resumen.profesionales_con_traspaso = _traspasar_saldos(conn, periodo_cerrado)
     resumen.plazos_extendidos_automaticos_aplicados = _aplicar_plazos_extendidos_automaticos(conn, periodo_nuevo)
     resumen.cuotas_cerradas, resumen.planes_finalizados = _cerrar_cuotas(conn, periodo_cerrado)
     resumen.pedidos_lista_espera_eliminados, resumen.pedidos_activos_vencidos_eliminados = _limpiar_lista_espera(

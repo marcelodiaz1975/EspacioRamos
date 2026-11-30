@@ -857,6 +857,13 @@ def mensaje_detalle_reserva_aislada(
             incluir_unidad=incluir_unidad, incluir_edificio=incluir_edificio_inline, mostrar_monto=False,
         )
         lineas += ["_RECORDATORIO MES ANTERIOR_"] + lineas_anteriores + lineas_anteriores_extraordinarias
+        # Pedido explícito de la clienta: con el recordatorio del mes
+        # anterior presente, el detalle del mes en curso se separa bajo
+        # su PROPIO título (mismo formato itálico) para que no se
+        # confunda con lo de arriba — sin ningún recordatorio que
+        # mostrar, el mensaje vuelve al formato habitual (sin este
+        # título, como si el pedido nunca hubiera existido).
+        lineas += ["", f"_RESERVAS MES DE {mes_texto(mes).upper()}_"]
 
     # 2. reservas del mes con valor, cronológicas.
     lineas_reservas, total_reservas = _lineas_reservas_aisladas(

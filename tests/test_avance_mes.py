@@ -12,7 +12,8 @@ from app.negocio.avance_mes import (
 )
 from app.negocio.dias import periodo_actual, periodo_operativo_actual
 from app.negocio.lista_espera import crear_pedido, marcar_descartado, marcar_resuelto
-from app.negocio.pagos import crear_plan_pago
+from app.negocio.mensajes import movimiento_periodo_aislada
+from app.negocio.pagos import crear_plan_pago, registrar_pago
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -49,6 +50,50 @@ def test_traspaso_de_saldo_suma_el_anterior_sin_pagar_en_vez_de_perderlo(conn):
     avanzar_mes(conn, periodo_cerrado="2026-08")
     profesional = obtener_repositorio(conn, "Profesional").obtener(id_prof)
     assert profesional["SaldoCuentaAnterior"] == pytest.approx(999 + 500)
+    assert profesional["SaldoCuentaActual"] == 0
+
+
+def test_traspaso_de_saldo_categoria_a_usa_el_movimiento_real_del_periodo_no_saldo_cuenta_actual(conn):
+    """Bug real reportado por la clienta (caso testigo: A3 Lucía
+    Morbidoni, con base real adjunta): terminó noviembre debiendo
+    $44.122 (reservas aisladas del mes, netas de los pagos ya
+    registrados) y el avance de mes la dejó con $43.821 A FAVOR en vez
+    de con esa deuda.
+
+    Causa real: para categoría A, `Profesional.SaldoCuentaActual`
+    NUNCA se acredita con lo generado (no tiene liquidación mensual
+    propia que lo haga, a diferencia de un R) — solo los pagos
+    registrados lo tocan (restándolo). Sumar ese campo tal cual al
+    traspasar saldos ignora por completo el bruto de las aisladas del
+    período; el bucket real para un A es `mensajes.movimiento_periodo_
+    aislada` (mismo que ya usa `pagos.saldo_actual_mostrado` para
+    mostrarlo en pantalla), nunca el campo `SaldoCuentaActual`."""
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento='7mo "L"')
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraAisladaActual=1000,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="A", Apellido="Morbidoni",
+        # Valor deliberadamente "trampa": si el traspaso todavía mirara
+        # este campo para un A, el test lo detectaría enseguida.
+        SaldoCuentaActual=-999999, SaldoCuentaAnterior=0,
+    )
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, Fecha="2026-08-10",
+        HoraInicio=10, HoraFin=12, Estado="Confirmada", AplicaRecargo=0,
+    )
+    _fijar_periodo_actual(conn, "2026-08")
+    conn.commit()
+    registrar_pago(conn, id_profesional=id_prof, monto=-500, fecha="2026-08-15", periodo_imputado="2026-08")
+
+    movimiento_esperado = movimiento_periodo_aislada(conn, id_prof, "2026-08")
+    assert movimiento_esperado == pytest.approx(2 * 1000 - 500)  # 2hs x $1000 - $500 pagados
+
+    avanzar_mes(conn, periodo_cerrado="2026-08")
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    assert profesional["SaldoCuentaAnterior"] == pytest.approx(movimiento_esperado)
     assert profesional["SaldoCuentaActual"] == 0
 
 

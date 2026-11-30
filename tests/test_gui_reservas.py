@@ -2403,6 +2403,41 @@ def test_crear_reserva_aislada_de_mes_pasado_con_periodo_siguiente_regenera_liqu
     assert ultima["MontoGenerado"] > 0
 
 
+def test_crear_reserva_aislada_de_mes_pasado_fuerza_periodo_siguiente_aunque_se_elija_actual(qtbot, conn):
+    """Pedido explícito de la clienta: "si yo estoy cargando una reserva
+    aislada a un profesional R por el mes anterior para que se impute y
+    cargue a la liquidación del mes actual... no importa lo que ponga
+    en período a imputar, quiero que lo corrija". A diferencia del test
+    de arriba (que deja el default "Período siguiente" sin tocarlo),
+    acá se elige a mano "Período actual (el de la fecha cargada)" —
+    que sin la corrección resolvería a octubre, un mes YA CERRADO, y la
+    reserva quedaría huérfana de cualquier liquidación. Tiene que
+    quedar igual imputada a noviembre (el período operativo vigente),
+    como si se hubiera elegido "Período siguiente"."""
+    _preparar(conn)
+    conn.execute("UPDATE Configuracion SET PeriodoOperativoActual = '2026-11' WHERE IdConfiguracion = 1")
+    conn.commit()
+    id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
+    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
+    obtener_repositorio(conn, "Consultorio").actualizar(id_consultorio, ValorHoraAisladaActual=1000)
+    conn.commit()
+
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_aisladas
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_fecha.setDate(QDate(2026, 10, 14))
+    panel.combo_periodo_imputar.setCurrentIndex(0)
+    assert panel.combo_periodo_imputar.currentData() == "actual"  # elegido a mano, pisando el default
+
+    panel._crear()
+
+    reserva = conn.execute(
+        "SELECT PeriodoImputado FROM ReservaAislada WHERE IdProfesional = ?", (id_profesional,),
+    ).fetchone()
+    assert reserva["PeriodoImputado"] == "2026-11"
+
+
 def test_crear_reserva_aislada_del_mes_actual_con_periodo_siguiente_no_genera_nada_todavia(qtbot, conn):
     """Bug real reportado por la clienta (caso normal, distinto del test
     de arriba sobre un mes YA pasado): parada en noviembre, carga una
@@ -3605,6 +3640,13 @@ def test_columna_reubicacion_en_tabla_de_aisladas(qtbot, conn):
 def test_columna_periodo_imputado_en_tabla_de_aisladas(qtbot, conn):
     """"En la tabla agregar el campo 'Período imputado'"."""
     _preparar(conn)
+    # Período operativo fijado al mismo mes de la fecha cargada más
+    # abajo: `_periodo_imputado_resuelto` fuerza "Período siguiente"
+    # cuando la fecha cae en un mes YA CERRADO respecto al período
+    # operativo — acá se elige "actual" a propósito, así que tiene que
+    # seguir siendo el mes de la fecha, no uno forzado.
+    conn.execute("UPDATE Configuracion SET PeriodoOperativoActual = '2026-08' WHERE IdConfiguracion = 1")
+    conn.commit()
     id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
     pantalla = PantallaReservas(conn)
     qtbot.addWidget(pantalla)

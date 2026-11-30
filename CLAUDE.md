@@ -1365,3 +1365,133 @@ pyflakes limpio en `app/negocio/panel_control.py` y los dos archivos de
 test. Suite conjunta de `test_liquidaciones.py`/`test_balance.py`/
 `test_panel_control.py`/`test_gui_panel_control.py`: 176 passed.
 
+## Avance de mes: bug real — categoría A terminaba con el saldo invertido (no sumaba el bruto de sus aisladas)
+
+Bug real reportado por la clienta, con base real adjunta para investigar:
+
+> "Hice el avance de mes de noviembre a diciembre, la profesional A3
+> Lucia tenía un saldo de noviembre en contra de $44122, al hacer el
+> avance de mes arrancó como que el saldo es de $43821 a favor de
+> ella."
+
+Investigado contra la base real: `_traspasar_saldos`
+(`app/negocio/avance_mes.py`, Paso 2 del avance de mes) hace
+`SaldoCuentaAnterior_nuevo = SaldoCuentaAnterior + SaldoCuentaActual`
+para TODOS los profesionales por igual — correcto para categoría R
+(`SaldoCuentaActual` se acredita con lo generado al emitir su
+liquidación, `liquidaciones.emitir_liquidacion`), pero roto para
+categoría A: un A nunca tiene liquidación mensual propia
+(`CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)`), así que nada acredita
+nunca ese campo con el bruto de sus aisladas — el único mecanismo que
+lo toca es `pagos.registrar_pago`, que le RESTA el pago. Confirmado
+contra la base real de Lucía: noviembre tenía $91.122 de reservas
+aisladas y $47.000 de pagos ya registrados (`movimiento_periodo_
+aislada` = 91.122 − 47.000 = $44.122, el número exacto que dio la
+clienta); pero `SaldoCuentaActual` solo había acumulado los `-47.000`
+de los pagos (nunca los +91.122 del bruto), así que el traspaso sumó
+ese campo tal cual y dejó a Lucía con -$43.821 (a favor) en vez de con
+los +$44.122 que realmente debía.
+
+Esto es el mismo concepto ya resuelto para MOSTRAR el saldo
+(`pagos.saldo_actual_mostrado`, que para un A calcula el bucket en vivo
+con `mensajes.movimiento_periodo_aislada` en vez de leer `SaldoCuenta
+Actual`) pero nunca se aplicó al TRASPASO real de fin de mes — el
+traspaso seguía usando el campo crudo para las cuatro categorías por
+igual.
+
+**Fix:** `_traspasar_saldos` pasa a recibir `periodo_cerrado` (ya
+disponible en `avanzar_mes`, antes no se lo pasaba) y, para cada
+profesional, el "bucket" a sumar es: `movimiento_periodo_aislada(conn,
+id, periodo_cerrado)` si es categoría A, `SaldoCuentaActual` para el
+resto — mismo criterio exacto que `saldo_actual_mostrado`, aplicado
+ahora también al traspaso real, no solo a la pantalla.
+
+Test nuevo en `tests/test_avance_mes.py`:
+`test_traspaso_de_saldo_categoria_a_usa_el_movimiento_real_del_periodo_no_saldo_cuenta_actual`
+(profesional A con `SaldoCuentaActual` seteado a un valor "trampa"
+deliberadamente absurdo (-$999.999) para que el test falle fuerte si
+el traspaso volviera a mirar ese campo; reserva aislada + un pago
+parcial, confirma que `SaldoCuentaAnterior` termina en el `movimiento_
+periodo_aislada` real, no en el campo crudo). pyflakes limpio. Suite
+conjunta de `test_avance_mes.py`/`test_gui_reservas.py`/`test_mensajes.
+py`/`test_pagos.py`/`test_liquidaciones.py`/`test_reservas.py`: sin
+fallos nuevos más allá de los ya documentados del sandbox (reloj real
+y calibración de fuentes).
+
+## Reservas aisladas: corrección automática de "Período a imputar" para un mes ya cerrado + mensaje con títulos separados
+
+Dos pedidos de la clienta sobre Reservas aisladas/extraordinarias:
+
+> "Si yo estoy cargando una reserva aislada a un profesional R por el
+> mes anterior para que se impute y cargue a la liquidación del mes
+> actual, ejemplo, estoy parado en diciembre, cargo una reserva del
+> 30/11, no importa lo que ponga en período a imputar, quiero que lo
+> corrija al poner la fecha de la reserva para que se incluya dentro
+> de la liquidadación de diciembre para evitar errores. Creo que
+> tendría que setear 'Período siguiente' en ese caso, por mas que yo
+> haya puesto la otra opción.
+>
+> En el mensaje para profesionales de horas aisladas del mes anterior
+> por fechas aun vigentes que no tienen que tener el importe ya que el
+> saldo está incluído dentro del saldo anterior separame el título con
+> el recordatorio del mes anterior para esas reservas que queden y
+> otro título con el mismo formato que diga 'Reservas mes de {mes
+> actual}' con el detalle. Luego cuando no haya mas reservas del mes
+> anterior para recordar que el mensaje vuelva al formato habitual."
+
+### 1. "Período a imputar" se corrige solo para un mes ya cerrado
+
+`_resolver_periodo_imputar`/el `_crear()` de Reservas aisladas y
+extraordinarias (`app/gui/pantallas/reservas.py`) resolvían el combo
+"Período a imputar" ("actual"/"siguiente") siempre RELATIVO al mes de
+la fecha cargada — correcto para el caso normal, pero si esa fecha cae
+en un mes que YA CERRÓ (anterior al período operativo, ej. reserva del
+30/11 parada en diciembre) y el operador elige "actual" por error (o
+sin pensarlo), la reserva queda imputada a noviembre — una liquidación
+que ya no se vuelve a calcular nunca, así que esa reserva nunca entra
+a ninguna liquidación.
+
+`_periodo_imputado_resuelto` (nueva, compartida por el `periodo_
+imputado` que se graba en la `ReservaAislada` y por `_resolver_
+periodo_imputar`, que decide qué liquidación regenerar): si el mes de
+la reserva es anterior al período operativo vigente (`periodo_
+actual(conn)`), fuerza el período operativo actual sin importar qué
+haya elegido el operador en el combo — es el único período todavía
+abierto al que puede entrar. Para una reserva del mes en curso o
+futuro, sigue el comportamiento de siempre (combo "actual"/"siguiente"
+relativo al mes de la fecha).
+
+Test nuevo en `tests/test_gui_reservas.py`:
+`test_crear_reserva_aislada_de_mes_pasado_fuerza_periodo_siguiente_aunque_se_elija_actual`
+(reserva del 14/10 parada en noviembre, combo puesto a mano en
+"Período actual" — sin la corrección resolvería a octubre, un mes ya
+cerrado; confirma que queda imputada a noviembre igual). Test
+preexistente `test_columna_periodo_imputado_en_tabla_de_aisladas`
+actualizado (fija `PeriodoOperativoActual` al mismo mes de la fecha de
+prueba, para que elegir "actual" a propósito siga resolviendo a ese
+mismo mes y no al forzado por esta corrección).
+
+### 2. Mensaje de detalle: título propio para el recordatorio del mes anterior y otro para el detalle del mes en curso
+
+`mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`) ya traía
+("Reservas aisladas: detalle de reservas del mes anterior", ronda
+anterior) una sección "_RECORDATORIO MES ANTERIOR_" sin importe
+seguida directo del detalle del mes en curso, sin ningún título que
+los separara — quedaba ambiguo cuál línea era cuál. Cuando hay
+recordatorio, se agrega ahora un segundo título, mismo formato
+itálico, "_RESERVAS MES DE {MES}_" (`mes_texto(mes).upper()`, mismo
+criterio que "FERIADOS MES DE ..."), antes del detalle del mes en
+curso. Sin ningún recordatorio (el caso de siempre, mes a mes normal),
+el mensaje sigue exactamente igual que antes — sin este segundo
+título, "el formato habitual".
+
+Tests en `tests/test_mensajes.py`:
+`test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_importe`
+ampliado (confirma el segundo título y el orden: recordatorio → título
+nuevo → detalle del mes); test nuevo
+`test_detalle_aislada_sin_recordatorio_mes_anterior_no_agrega_titulo_de_reservas_del_mes`
+(sin recordatorio, ninguno de los dos títulos nuevos aparece).
+
+pyflakes limpio en `app/gui/pantallas/reservas.py`, `app/negocio/
+mensajes.py` y los archivos de test tocados.
+
