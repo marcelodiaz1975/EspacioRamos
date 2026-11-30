@@ -1332,11 +1332,35 @@ class _DialogoAsignar(QDialog):
             self.combo_profesional, self.campo_fecha, self.combo_deposito, self.spin_monto,
             self.combo_periodo, self.campo_observacion, boton_ok, boton_cancelar,
         ], parent=self)
-        self._al_cambiar_profesional()
+        # Pedido explícito de la clienta: "que en el cuadro de diálogo de
+        # asignar copia al profesional por defecto depósito esté siempre
+        # como Depósito abonado" — bug real: `_opciones_profesional`
+        # ordena por jerarquía de categoría (B primero), así que el
+        # profesional que queda seleccionado al abrir el diálogo (índice
+        # 0 del combo) termina siendo casi siempre un B si hay alguno en
+        # el sistema, y llamar a `_al_cambiar_profesional()` ACÁ forzaba
+        # "Bonificado" apenas se abría, sin que el operador hubiera
+        # elegido nada todavía. Se saca esta llamada inicial: el combo
+        # "Depósito" se queda en su default de siempre ("Abonado",
+        # habilitado) hasta que el operador elija un profesional a
+        # propósito — recién ahí (`combo_profesional.currentIndexChanged`,
+        # ya conectado más arriba) se vuelve a evaluar si corresponde
+        # forzar "Bonificado" para un B.
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self.combo_profesional.setFocus()
+
+    def accept(self) -> None:
+        """Red de protección: si el profesional que queda seleccionado
+        al confirmar es un B (ej. el default de "Abonado" que arranca
+        mostrando el diálogo, sin que el operador haya tocado el combo
+        "Profesional" — `Qt` no dispara `currentIndexChanged` si nunca
+        cambia de índice), se corrige acá antes de cerrar en vez de
+        dejar pasar un "Abonado" que después rompería en `asignar_
+        llave`."""
+        self._al_cambiar_profesional()
+        super().accept()
 
     def _al_cambiar_deposito(self) -> None:
         self.spin_monto.setEnabled(self.combo_deposito.currentData() == "abonado")

@@ -107,6 +107,53 @@ def test_regular_exige_todos_los_dias_pedidos(conn):
     assert resultado.alternativas == []
 
 
+def test_regular_no_ofrece_un_consultorio_si_ninguna_ocurrencia_del_dia_esta_libre_este_mes(conn):
+    """Bug real reportado por la clienta, con su base real adjunta para
+    investigar: "Estoy generando una oferta por opciones de una hora
+    los viernes entre 15 y 18hs. Tengo un consultorio... que se libera
+    en enero, la consulta es a partir de diciembre, me lo está
+    mostrando como alternativa. No tendría que hacerlo."
+
+    Reserva de los viernes con `VigenciaFin` el 31/12/2026 (un jueves):
+    el último viernes antes de esa fecha es el 25/12, el próximo ya es
+    1/1/2027 — ningún viernes de diciembre queda libre, por más que
+    `VigenciaFin` caiga dentro de diciembre (el mes buscado)."""
+    id_edificio = _crear_edificio(conn)
+    id_unidad = _crear_unidad(conn, id_edificio, '7mo "L"')
+    id_consultorio = _crear_consultorio(conn, id_unidad, 1)
+    _ocupar_regular(conn, id_consultorio, "Viernes", 15, 18, vigencia_fin="2026-12-31")
+
+    globales = CriteriosGlobales(tipo_busqueda="Regular", ids_edificio=[id_edificio])
+    busqueda = Busqueda(fecha_desde="2026-12-01", fecha_hasta=None, dias=["Viernes"], hora_desde=15, hora_hasta=18)
+    resultado = resolver_busqueda(conn, globales, busqueda)
+    assert resultado.alternativas == []
+
+    # a partir de enero (primer viernes ya liberado del todo) sí se ofrece.
+    busqueda_enero = Busqueda(fecha_desde="2027-01-01", fecha_hasta=None, dias=["Viernes"], hora_desde=15, hora_hasta=18)
+    resultado_enero = resolver_busqueda(conn, globales, busqueda_enero)
+    assert len(resultado_enero.alternativas) == 1
+    assert resultado_enero.alternativas[0].opciones[0].tramos[0].id_consultorio == id_consultorio
+
+
+def test_regular_ofrece_un_consultorio_si_la_ultima_ocurrencia_del_dia_coincide_con_la_liberacion(conn):
+    """Caso borde opuesto al de arriba: si la última ocurrencia del día
+    pedido dentro del mes buscado ya cae DESPUÉS de que termina la
+    reserva vieja, ese día ya está libre — se sigue ofreciendo este
+    mismo mes."""
+    id_edificio = _crear_edificio(conn)
+    id_unidad = _crear_unidad(conn, id_edificio, '7mo "L"')
+    id_consultorio = _crear_consultorio(conn, id_unidad, 1)
+    # lunes 31/08/2026 es el último lunes de agosto; la reserva termina
+    # el lunes anterior (24/08) -> el 31/08 ya está libre.
+    _ocupar_regular(conn, id_consultorio, "Lunes", 14, 16, vigencia_fin="2026-08-24")
+
+    globales = CriteriosGlobales(tipo_busqueda="Regular", ids_edificio=[id_edificio])
+    busqueda = Busqueda(fecha_desde="2026-08-01", fecha_hasta=None, dias=["Lunes"], hora_desde=14, hora_hasta=16)
+    resultado = resolver_busqueda(conn, globales, busqueda)
+    assert len(resultado.alternativas) == 1
+    assert resultado.alternativas[0].opciones[0].tramos[0].id_consultorio == id_consultorio
+
+
 def test_aislada_alternativas_no_requieren_todas_las_fechas(conn):
     """Aislada: alcanza con que ALGUNAS fechas del rango tengan cobertura,
     no todas."""

@@ -4330,6 +4330,22 @@ def test_solapa_reserva_extraordinaria_existe_con_combo_a_b_r_e(qtbot, conn):
     assert panel.combo_profesional.itemText(5) == "E1 - Equipo"
 
 
+def test_campo_item_arranca_precargado_en_reserva_extraordinaria(qtbot, conn):
+    """Pedido explícito de la clienta: "que en el cuadro de diálgo 'Item
+    a cargar' el valor por defecto precargado sea 'Reserva
+    extraordinaria'" — antes quedaba vacío (solo el placeholder gris
+    "Qué se está cobrando")."""
+    _preparar_categoria_a(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_extraordinaria
+    assert panel.campo_item.text() == "Reserva extraordinaria"
+
+    panel.campo_item.setText("Taller puntual")
+    panel.reiniciar()
+    assert panel.campo_item.text() == "Reserva extraordinaria"
+
+
 def test_reserva_extraordinaria_etiqueta_profesional_sin_mencionar_categoria(qtbot, conn):
     _preparar_categoria_a(conn)
     pantalla = PantallaReservas(conn)
@@ -4620,6 +4636,7 @@ def test_crear_reserva_extraordinaria_sin_item_no_crea_nada(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_extraordinaria
     panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_item.clear()  # el default precargado ("Reserva extraordinaria") no cuenta como vacío
     panel.spin_monto.setValue(12000)
     panel._crear()
     assert obtener_repositorio(conn, "ReservaAislada").listar() == []

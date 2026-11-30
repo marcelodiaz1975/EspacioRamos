@@ -4018,7 +4018,10 @@ class _PanelReservaExtraordinaria(QWidget):
         self.spin_hasta.setValue(10)
         hoy = fecha_actual(self.conn)
         self.campo_fecha.setDate(QDate(hoy.year, hoy.month, hoy.day))
-        self.campo_item.clear()
+        # Pedido explícito de la clienta: "que el valor por defecto
+        # precargado sea 'Reserva extraordinaria'" — antes quedaba
+        # vacío (solo el placeholder gris "Qué se está cobrando").
+        self.campo_item.setText("Reserva extraordinaria")
         self.spin_monto.setValue(0)
 
     def actualizar(self) -> None:

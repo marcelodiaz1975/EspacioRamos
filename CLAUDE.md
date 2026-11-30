@@ -1648,3 +1648,138 @@ py`/`test_gui_mensajeria.py`/`test_gui_llaves.py`: 394 passed, 3 failed
 reloj real del sandbox cerca de fin de mes (ver "Fallos conocidos del
 sandbox/contenedor" más arriba), ajenos a esta ronda.
 
+## Cuatro pedidos sueltos: título del mensaje de aisladas, depósito default en Llaves, ítem default en Extraordinarias, bug de Oferta con VigenciaFin dentro del mes buscado
+
+Cuatro pedidos de la clienta, cada uno sobre una pantalla distinta:
+
+> "Reservas aisladas: en el mensaje para reservas aisladas en lugar de
+> 'Recordatorio reservas aisladas' poné como título 'RESERVAS MES DE
+> {mes anterior}'.
+>
+> Movimientos y tenencias de llaves: que en el cuadro de diálogo de
+> asignar copia al profesional por defecto depósito esté siempre como
+> Depósito abonado.
+>
+> Reservas extraodinarias: que en el cuadro de diálgo 'Item a cargar'
+> el valor por defecto precargado sea 'Reserva extraordinaria'.
+>
+> Oferta de consultorios: estoy generando una oferta por opciones de
+> una hora los viernes entre 15 y 18hs. Tengo un consultorio, el 2 del
+> 9no 'C' que se libera en enero, la consulta es a partir de
+> diciembre, me lo está mostrando como alternativa. No tendría que
+> hacerlo, adjunto BD."
+
+### 1. Mensaje de aisladas: segundo título con el nombre del mes anterior
+
+El título "_RECORDATORIO MES ANTERIOR_" (de la ronda anterior,
+"Reservas aisladas: corrección automática de 'Período a imputar'...")
+pasa a nombrar el mes igual que el título que ya tiene al lado
+("_RESERVAS MES DE {MES}_" para el mes en curso): queda
+"_RESERVAS MES DE {MES ANTERIOR}_" (`mes_texto` sobre el mes de
+`sumar_meses(periodo, -1)`, ya calculado en `prefijo_mes_anterior`).
+Mismo criterio exacto que el título del mes en curso, solo que nombra
+el mes que corresponde.
+
+Tests actualizados en `tests/test_mensajes.py` (los 6 que comparaban
+contra el título viejo, todos con `periodo="2026-12"` → mes anterior
+noviembre): reemplazados por `_RESERVAS MES DE NOVIEMBRE_`.
+
+### 2. Llaves: diálogo Asignar — bug real, el depósito no arrancaba siempre en "Abonado"
+
+Investigado: `combo_profesional` en `_DialogoAsignar` usa
+`_opciones_profesional` (jerarquía de categoría B/R/A/E/X/C), así que
+con algún profesional B en el sistema, el combo arranca
+seleccionándolo a ÉL — y `_al_cambiar_profesional()`, llamada al final
+de `__init__` para dejar el estado inicial coherente, fuerza
+"Bonificado" y deshabilita el combo apenas se abre el diálogo, SIN que
+el operador haya tocado nada todavía. El diálogo parecía arrancar en
+"Bonificado" en vez de "Abonado" siempre que hubiera algún B, que es
+el caso común.
+
+**Fix:** se saca la llamada a `_al_cambiar_profesional()` del final de
+`__init__` — el combo "Depósito" se queda en su default hardcodeado
+("Abonado", habilitado) hasta que el operador elija un profesional a
+propósito (sigue conectada a `combo_profesional.currentIndexChanged`,
+así que cualquier cambio real de selección sigue forzando "Bonificado"
+para un B, como siempre). Red de protección agregada en `accept()`
+(override nuevo): vuelve a evaluar `_al_cambiar_profesional()` justo
+antes de cerrar con Aceptado — cubre el caso de que el operador deje
+el default (un B) sin tocar el combo y confirme directo, donde Qt
+nunca dispara `currentIndexChanged` (el índice nunca cambió).
+
+Tests: `tests/test_gui_llaves.py`:
+`test_dialogo_asignar_fuerza_bonificado_para_categoria_b` reescrito
+para ejercitar un cambio real de selección (pasa primero por R, ya que
+B queda preseleccionado por default); nuevos
+`test_dialogo_asignar_arranca_en_abonado_aunque_el_default_profesional_sea_categoria_b`
+y
+`test_dialogo_asignar_corrige_a_bonificado_al_confirmar_sin_tocar_el_combo`.
+
+### 3. Reservas extraordinarias: "Ítem a cargar" arranca precargado
+
+`_PanelReservaExtraordinaria.campo_item` (`QLineEdit`) se dejaba vacío
+en `_resetear_formulario` (solo el placeholder gris "Qué se está
+cobrando") — pasa a precargarse con el texto literal "Reserva
+extraordinaria", tanto al construir la pantalla como en cada
+`reiniciar()`/alta siguiente.
+
+Test nuevo en `tests/test_gui_reservas.py`:
+`test_campo_item_arranca_precargado_en_reserva_extraordinaria`. Ajustado
+`test_crear_reserva_extraordinaria_sin_item_no_crea_nada` (el default
+precargado ya no cuenta como "campo vacío" para esa validación — el
+test ahora lo vacía a mano antes de intentar crear sin ítem).
+
+### 4. Oferta de consultorios: bug real — VigenciaFin dentro del mes buscado no garantiza un hueco libre ESE mes para el día de semana pedido
+
+Bug real reportado por la clienta, con su base real adjunta para
+investigar: un consultorio con una reserva regular de los viernes
+cuya `VigenciaFin` caía el 31/12 (un jueves) se ofrecía como
+alternativa "verde" para una búsqueda Regular desde diciembre — pero
+el último viernes antes del 31/12 es el 25/12, y el próximo ya es
+1/1/27: ningún viernes de diciembre queda realmente libre, el
+consultorio recién se libera en enero.
+
+Investigado: `oferta_busqueda._ocupado_regular` reutilizaba
+`grilla.calcular_ocupacion_regular`, que trata cualquier `VigenciaFin`
+dentro del mes activo (o el siguiente) como "liberado" para TODO ese
+mes — aproximación a propósito para la vista humana de Disponibilidad/
+Propuesta (`grilla._termina_pronto`, con su propio caso real
+documentado: "VigenciaFin en el último día del mes activo"). Para una
+búsqueda atada a un día de semana puntual, esa aproximación mensual
+puede estar directamente mal si el patrón semanal no alinea con el
+límite de mes: el consultorio del caso real nunca tiene ningún viernes
+libre en diciembre, pero `calcular_ocupacion_regular` lo daba por
+liberado igual.
+
+**Fix:** `_ocupado_regular` deja de reutilizar `calcular_ocupacion_
+regular` (que sigue sin tocarse — la usan el PDF de Disponibilidad y
+Propuesta con su propio criterio, pensado para revisión humana, caso
+distinto) y recorre cada fecha REAL de `dia_semana` dentro de
+[`fecha_desde` si cae en el mes buscado, fin de mes] contra
+`ReservaRegular.VigenciaInicio`/`VigenciaFin` directo. El slot queda
+ocupado para el mes solo si TODAS esas fechas están cubiertas (por una
+reserva sola o por más de una combinada sin dejar ningún hueco) — si
+queda al menos una ocurrencia libre dentro del mes, alcanza para poder
+arrancar el compromiso semanal nuevo desde ahí, así que se sigue
+ofreciendo ese mismo mes (mismo criterio que ya tenía aceptado la
+clienta para "VigenciaFin cae justo el último día del mes activo": no
+exige que esté libre desde el día 1 del mes).
+
+Tests nuevos en `tests/test_oferta_busqueda.py`:
+`test_regular_no_ofrece_un_consultorio_si_ninguna_ocurrencia_del_dia_esta_libre_este_mes`
+(el caso real exacto: viernes con VigenciaFin 31/12, sin alternativas
+en diciembre, sí en enero) y
+`test_regular_ofrece_un_consultorio_si_la_ultima_ocurrencia_del_dia_coincide_con_la_liberacion`
+(caso borde opuesto: la última ocurrencia del día pedido en el mes ya
+cae después de la liberación — sigue ofreciéndose ese mismo mes).
+pyflakes limpio en `app/negocio/oferta_busqueda.py` y el archivo de
+test. Suite conjunta de `test_oferta_busqueda.py`/`test_oferta_
+busqueda_whatsapp.py`/`test_pdf_oferta_busqueda.py`/`test_gui_oferta.
+py`/`test_grilla.py`/`test_grilla_pdf.py`/`test_lista_espera.py`/
+`test_pdf_propuesta.py`/`test_pdf_disponibilidad.py`: ver corrida final
+antes de este commit.
+
+pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/gui/pantallas/
+reservas.py`, `app/negocio/mensajes.py`, `app/negocio/oferta_busqueda.
+py` y los archivos de test tocados de los cuatro puntos.
+

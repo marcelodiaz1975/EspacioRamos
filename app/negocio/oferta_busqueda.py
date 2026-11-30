@@ -22,8 +22,11 @@ Dos niveles de filtros:
 Regular vs Aislada:
   Regular — los días pedidos son de la semana, recurrentes: hace falta que
   TODOS tengan cobertura (si falta uno, la búsqueda no tiene alternativas).
-  La cobertura de cada día se evalúa contra el mes de `fecha_desde"
-  (reutiliza `grilla.calcular_ocupacion_regular`).
+  La cobertura de cada día se evalúa contra el mes de `fecha_desde`,
+  recorriendo cada ocurrencia real de ese día dentro del mes (ver
+  `_ocupado_regular`) — no la aproximación mensual de `grilla.
+  calcular_ocupacion_regular` (esa queda para el PDF de Disponibilidad/
+  Propuesta, pensada para revisión humana, con otro criterio).
 
   Aislada — los días pedidos acotan qué días de la semana entran dentro
   del rango [fecha_desde, fecha_hasta]: se evalúa CADA fecha calendario
@@ -96,7 +99,6 @@ from app.negocio.dias import (
     ultimo_dia_mes,
 )
 from app.negocio.feriados import es_feriado_relevante
-from app.negocio.grilla import calcular_ocupacion_regular
 from app.negocio.licencias import tiene_licencia
 from app.negocio.vacaciones import tiene_vacacion
 from app.pdf.estilos import clave_orden_unidad
@@ -493,9 +495,60 @@ def _opciones_con_duracion(
     return opciones if opciones else None
 
 
-def _ocupado_regular(conn: sqlite3.Connection, anio: int, mes: int, dia_semana: str):
-    mapa = calcular_ocupacion_regular(conn, anio, mes, dias=[dia_semana])
-    return lambda id_consultorio, hora: mapa.get((id_consultorio, dia_semana, hora), False)
+def _ocupado_regular(conn: sqlite3.Connection, anio: int, mes: int, dia_semana: str, fecha_desde: date):
+    """Bug real reportado por la clienta, con su base real adjunta para
+    investigar: "Estoy generando una oferta por opciones de una hora
+    los viernes entre 15 y 18hs. Tengo un consultorio... que se libera
+    en enero, la consulta es a partir de diciembre, me lo está
+    mostrando como alternativa. No tendría que hacerlo."
+
+    `grilla.calcular_ocupacion_regular` (usada antes acá directo) trata
+    cualquier `VigenciaFin` que caiga dentro del mes activo (o el
+    siguiente) como "ya liberado" para TODO ese mes — aproximación a
+    propósito para la vista humana de Disponibilidad/Propuesta (ver
+    `grilla._termina_pronto`, que sigue sin tocarse: la usan el PDF de
+    Disponibilidad y Propuesta con ese mismo criterio, deliberado).
+    Para esta búsqueda, atada a un día de semana puntual, esa
+    aproximación por mes entero puede quedar lisa y llanamente mal: si
+    la ÚLTIMA ocurrencia real de `dia_semana` dentro del mes buscado
+    todavía cae dentro de la vigencia vieja, ese día de la semana no
+    tiene ningún hueco libre en todo el mes (recién se libera el que
+    viene), por más que `VigenciaFin` caiga dentro del mes activo. Caso
+    real: reserva de los viernes con `VigenciaFin` 31/12 (un jueves) —
+    el último viernes antes de esa fecha es el 25/12, el próximo ya es
+    1/1 — ningún viernes de diciembre queda libre.
+
+    Se recorre cada fecha real de `dia_semana` dentro de [`fecha_desde`
+    si cae en este mes, fin de mes] contra `ReservaRegular.
+    VigenciaInicio`/`VigenciaFin` directo (sin pasar por la
+    aproximación mensual): el slot queda ocupado para el mes solo si
+    TODAS esas fechas están cubiertas (por una reserva sola o por más
+    de una combinada, sin dejar ningún hueco) — si queda AL MENOS una
+    ocurrencia libre dentro del mes, alcanza para poder arrancar el
+    compromiso semanal nuevo desde esa fecha, así que el slot se sigue
+    ofreciendo este mismo mes (mismo criterio que ya aceptó la clienta
+    para "VigenciaFin cae justo el último día del mes activo": no exige
+    que esté libre desde el día 1)."""
+    primer_dia = max(primer_dia_mes(anio, mes), fecha_desde)
+    ultimo = ultimo_dia_mes(anio, mes)
+    fechas_del_dia = []
+    fecha = primer_dia
+    while fecha <= ultimo:
+        if fecha_a_dia_semana(fecha) == dia_semana:
+            fechas_del_dia.append(fecha.isoformat())
+        fecha += timedelta(days=1)
+
+    ocupado: set[tuple[int, int]] = set()
+    if fechas_del_dia:
+        reservas = conn.execute("SELECT * FROM ReservaRegular WHERE DiaSemana = ?", (dia_semana,)).fetchall()
+        cubiertas: dict[tuple[int, int], set[str]] = {}
+        for r in reservas:
+            for h in range(int(r["HoraInicio"]), int(r["HoraFin"])):
+                for fecha_iso in fechas_del_dia:
+                    if r["VigenciaInicio"] <= fecha_iso and (not r["VigenciaFin"] or r["VigenciaFin"] >= fecha_iso):
+                        cubiertas.setdefault((r["IdConsultorio"], h), set()).add(fecha_iso)
+        ocupado = {clave for clave, fechas in cubiertas.items() if fechas == set(fechas_del_dia)}
+    return lambda id_consultorio, hora: (id_consultorio, hora) in ocupado
 
 
 def _avisos_aislada_regular(
@@ -609,7 +662,9 @@ def resolver_busqueda(conn: sqlite3.Connection, globales: CriteriosGlobales, bus
         anio, mes = fecha_desde.year, fecha_desde.month
         opciones_por_dia: dict[str, list[Opcion]] = {}
         for dia in busqueda.dias:
-            opciones = _opciones_con_duracion(candidatos_por_edificio, busqueda, _ocupado_regular(conn, anio, mes, dia))
+            opciones = _opciones_con_duracion(
+                candidatos_por_edificio, busqueda, _ocupado_regular(conn, anio, mes, dia, fecha_desde),
+            )
             if opciones is not None:
                 opciones_por_dia[dia] = opciones
         if len(opciones_por_dia) != len(busqueda.dias):

@@ -164,12 +164,58 @@ def test_dialogo_asignar_fuerza_bonificado_para_categoria_b(qtbot, conn):
     dialogo = _DialogoAsignar(conn, tipo, 1)
     qtbot.addWidget(dialogo)
 
+    # el combo arranca en B (jerarquía de categoría, ver test de
+    # "arranca en abonado aunque el default sea B" más abajo) — se
+    # pasa primero por R para ejercitar un cambio real de selección.
+    dialogo.combo_profesional.setCurrentIndex(dialogo.combo_profesional.findData(id_r))
+    assert dialogo.combo_deposito.isEnabled()
+
     dialogo.combo_profesional.setCurrentIndex(dialogo.combo_profesional.findData(id_b))
     assert dialogo.combo_deposito.currentData() == "bonificado"
     assert not dialogo.combo_deposito.isEnabled()
 
-    dialogo.combo_profesional.setCurrentIndex(dialogo.combo_profesional.findData(id_r))
+
+def test_dialogo_asignar_arranca_en_abonado_aunque_el_default_profesional_sea_categoria_b(qtbot, conn):
+    """Bug real reportado por la clienta: "que en el cuadro de diálogo
+    de asignar copia al profesional por defecto depósito esté siempre
+    como Depósito abonado". `_opciones_profesional` ordena por
+    jerarquía de categoría (B primero), así que con un B en el sistema
+    el combo "Profesional" arranca seleccionándolo a ÉL — forzar
+    "Bonificado" en ese momento (antes de que el operador elija nada)
+    hacía que el diálogo pareciera arrancar siempre en "Bonificado" en
+    vez de "Abonado"."""
+    id_b = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="B", Apellido="Aaa Bonificado")
+    id_llave = _crear_tipo_con_copia(conn)
+    tipo = obtener_repositorio(conn, "Llave").obtener(id_llave)
+    dialogo = _DialogoAsignar(conn, tipo, 1)
+    qtbot.addWidget(dialogo)
+
+    # el profesional B queda efectivamente preseleccionado (jerarquía
+    # B primero), pero el depósito arranca en "Abonado" igual
+    assert dialogo.combo_profesional.currentData() == id_b
+    assert dialogo.combo_deposito.currentData() == "abonado"
     assert dialogo.combo_deposito.isEnabled()
+
+
+def test_dialogo_asignar_corrige_a_bonificado_al_confirmar_sin_tocar_el_combo(qtbot, conn):
+    """Red de protección: si el operador deja el profesional default (un
+    B, por la jerarquía de categoría) sin tocar el combo "Profesional" y
+    confirma directo, `accept()` corrige el depósito a "Bonificado"
+    antes de cerrar — Qt no dispara `currentIndexChanged` si el índice
+    nunca cambió, así que sin esto `valores()` devolvería "Abonado" para
+    un B."""
+    id_b = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="B", Apellido="Aaa Bonificado")
+    id_llave = _crear_tipo_con_copia(conn)
+    tipo = obtener_repositorio(conn, "Llave").obtener(id_llave)
+    dialogo = _DialogoAsignar(conn, tipo, 1)
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_profesional.currentData() == id_b
+    assert dialogo.combo_deposito.currentData() == "abonado"
+
+    dialogo.accept()
+
+    assert dialogo.combo_deposito.currentData() == "bonificado"
+    assert dialogo.valores()["cobrar_deposito"] is False
 
 
 def _crear_edificio_con_unidad(conn, nombre="Ramos 1", departamento="1ro A"):

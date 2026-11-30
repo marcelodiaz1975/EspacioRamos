@@ -555,8 +555,8 @@ def test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_impo
     texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
     lineas = texto.splitlines()
 
-    assert "_RECORDATORIO MES ANTERIOR_" in lineas
-    indice_recordatorio = lineas.index("_RECORDATORIO MES ANTERIOR_")
+    assert "_RESERVAS MES DE NOVIEMBRE_" in lineas
+    indice_recordatorio = lineas.index("_RESERVAS MES DE NOVIEMBRE_")
     linea_29_11 = lineas[indice_recordatorio + 1]
     assert "29/11" in linea_29_11
     assert "$" not in linea_29_11
@@ -570,7 +570,7 @@ def test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_impo
     linea_4_12 = next(linea for linea in lineas if "4/12" in linea)
     assert "$" in linea_4_12
 
-    assert texto.index("_RECORDATORIO MES ANTERIOR_") < texto.index("_RESERVAS MES DE DICIEMBRE_")
+    assert texto.index("_RESERVAS MES DE NOVIEMBRE_") < texto.index("_RESERVAS MES DE DICIEMBRE_")
     assert texto.index("_RESERVAS MES DE DICIEMBRE_") < texto.index("4/12")
 
 
@@ -587,7 +587,7 @@ def test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona(conn, p
 
     texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
 
-    assert "_RECORDATORIO MES ANTERIOR_" not in texto
+    assert "_RESERVAS MES DE NOVIEMBRE_" not in texto
     assert "15/11" not in texto
 
 
@@ -607,7 +607,6 @@ def test_detalle_aislada_sin_recordatorio_mes_anterior_no_agrega_titulo_de_reser
 
     texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-08")
 
-    assert "_RECORDATORIO MES ANTERIOR_" not in texto
     assert "_RESERVAS MES DE" not in texto
 
 
@@ -626,7 +625,7 @@ def test_detalle_aislada_mes_anterior_extraordinaria_tambien_sin_importe(conn, p
     texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
     lineas = texto.splitlines()
 
-    assert "_RECORDATORIO MES ANTERIOR_" in lineas
+    assert "_RESERVAS MES DE NOVIEMBRE_" in lineas
     linea = next(linea for linea in lineas if "Evento especial" in linea)
     assert "$" not in linea
 
