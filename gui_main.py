@@ -1,6 +1,8 @@
 """Punto de entrada de la interfaz gráfica (Etapa 8+: ensamblado de GUI)."""
+import shutil
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QLibraryInfo, QLocale, Qt, QTimer, QTranslator
@@ -35,6 +37,7 @@ from app.gui.pantallas.usuarios import PantallaUsuarios
 from app.gui.pantallas.valores import PantallaValores
 from app.negocio.backup import (
     activar_modo_sin_sincronizar,
+    generar_backup,
     hay_backup_mas_reciente_sin_sincronizar,
     modo_sin_sincronizar_activo,
     restaurar_backup,
@@ -290,6 +293,39 @@ def _ofrecer_restaurar_backup(db_path: Path) -> None:
     QMessageBox.information(None, "Restaurar backup", f"Se restauró: {origen.name}")
 
 
+def _abrir_en_solo_lectura(db_path: Path) -> tuple[sqlite3.Connection, Path]:
+    """Opción "Ver solo lectura" de `DialogoBaseDesactualizada`: copia el
+    archivo viejo a una carpeta temporal y arranca sobre ESA copia, no
+    sobre el archivo real ni sobre nada sincronizado — lo que se haga
+    en esta sesión se pierde al cerrar (la carpeta temporal no
+    sobrevive, y el archivo viejo original queda sin tocar, así que el
+    próximo arranque vuelve a detectar la misma base desactualizada y
+    repite este mismo cartel, tal como pidió la clienta).
+
+    No es un archivo SQLite abierto en modo de solo lectura real
+    (`file:...?mode=ro`): `init_database`/`sembrar_valores_por_defecto`
+    corren migraciones y siembra en CADA arranque, que necesitan poder
+    escribir — una base vieja puede estar atrasada varias migraciones,
+    y abrirla de verdad en solo lectura haría fallar el arranque mismo.
+    Trabajar sobre una copia descartable da la misma garantía que
+    importa (nada de lo que pase en esta sesión puede llegar a pisar
+    la base real ni la sincronizada) sin romper el arranque por eso.
+
+    `activar_modo_sin_sincronizar` se aplica sobre la COPIA (nunca
+    sobre `db_path`, el archivo real) para que, si de todas formas se
+    tocara algún botón de backup durante esta sesión, `generar_backup`
+    se niegue — mismo mecanismo que ya existía para el modo "sin
+    sincronizar" persistente, reutilizado acá para una sesión que de
+    por sí ya es descartable."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix="espacioramos_solo_lectura_"))
+    copia = tmp_dir / db_path.name
+    shutil.copy2(db_path, copia)
+    activar_modo_sin_sincronizar(copia)
+    conn = init_database(copia)
+    sembrar_valores_por_defecto(conn)
+    return conn, copia
+
+
 def main() -> None:
     db_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DB_PATH_DEFAULT
 
@@ -355,8 +391,26 @@ def main() -> None:
             if dialogo_desactualizada.exec() != DialogoBaseDesactualizada.DialogCode.Accepted:
                 bloqueo.liberar()
                 sys.exit(0)
-            if dialogo_desactualizada.accion == "sin_sincronizar":
-                activar_modo_sin_sincronizar(db_path)
+            if dialogo_desactualizada.accion == "solo_lectura":
+                # Cerrar la conexión vieja ANTES de copiar el archivo —
+                # mismo motivo que en "restaurar" más abajo (una
+                # conexión abierta encima de un archivo puede fallar al
+                # copiarlo, sobre todo en Windows).
+                conn.close()
+                conn, db_path = _abrir_en_solo_lectura(db_path)
+            elif dialogo_desactualizada.accion == "pisar_sincronizado":
+                # No hace falta cerrar/reabrir la conexión: se sigue
+                # trabajando sobre el mismo archivo de siempre, solo que
+                # ahora pasa a ser la versión "oficial" — `generar_
+                # backup` sube un backup nuevo (con esta copia vieja)
+                # más reciente que cualquier otro ya sincronizado, y
+                # actualiza `UltimoBackupPropio` en el lugar.
+                try:
+                    generar_backup(conn)
+                except ValueError as error:
+                    QMessageBox.warning(None, "Pisar lo sincronizado", str(error))
+                else:
+                    conn.commit()
             else:  # "restaurar"
                 # Cerrar la conexión vieja ANTES de reescribir el archivo
                 # — `restaurar_backup` lo sobreescribe en el lugar, y una

@@ -488,6 +488,89 @@ def test_detalle_aislada_separa_reservas_posteriores_sin_dos_puntos(conn, profes
     assert texto.index("RESERVAS POSTERIORES") > texto.index("SALDO A ABONAR")
 
 
+# -------------------------------------------- recordatorio de reservas del mes anterior (sin importe)
+
+def test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_importe(
+    conn, profesional_aislada_con_edificios,
+):
+    """Pedido explícito de la clienta: parada en diciembre con fecha real
+    29/11, una reserva del 15/11 (ya pasada de verdad) no se menciona
+    más, pero la del 29/11 (todavía no pasó) sigue figurando como
+    recordatorio SIN importe (ya está incluido en "Saldo pendiente mes
+    anterior"), junto con la del mes en curso (4/12), que sí lleva
+    importe."""
+    id_prof, c1, _, _, _ = profesional_aislada_con_edificios
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-11-29' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-11-15", HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-11-29", HoraInicio=10, HoraFin=11,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-12-04", HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+
+    texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
+    lineas = texto.splitlines()
+
+    assert "_RECORDATORIO MES ANTERIOR_" in lineas
+    indice_recordatorio = lineas.index("_RECORDATORIO MES ANTERIOR_")
+    linea_29_11 = lineas[indice_recordatorio + 1]
+    assert "29/11" in linea_29_11
+    assert "$" not in linea_29_11
+
+    assert "15/11" not in texto
+
+    linea_4_12 = next(linea for linea in lineas if "4/12" in linea)
+    assert "$" in linea_4_12
+
+    assert texto.index("_RECORDATORIO MES ANTERIOR_") < texto.index("4/12")
+
+
+def test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona(conn, profesional_aislada_con_edificios):
+    id_prof, c1, _, _, _ = profesional_aislada_con_edificios
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-11-29' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-11-15", HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+
+    texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
+
+    assert "_RECORDATORIO MES ANTERIOR_" not in texto
+    assert "15/11" not in texto
+
+
+def test_detalle_aislada_mes_anterior_extraordinaria_tambien_sin_importe(conn, profesional_aislada_con_edificios):
+    id_prof, c1, _, _, _ = profesional_aislada_con_edificios
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-11-29' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-11-29", HoraInicio=10, HoraFin=11,
+        Estado="Confirmada", AplicaRecargo=0, EsExtraordinaria=1,
+        ItemExtraordinario="Evento especial", MontoExtraordinario=5000,
+    )
+
+    texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-12")
+    lineas = texto.splitlines()
+
+    assert "_RECORDATORIO MES ANTERIOR_" in lineas
+    linea = next(linea for linea in lineas if "Evento especial" in linea)
+    assert "$" not in linea
+
+
 def test_detalle_aislada_un_solo_edificio_en_el_mensaje_no_repite_la_mencion(conn):
     """Regla propia de este mensaje (no la "regla del edificio" general
     del sistema, ligada a llaves): con un solo edificio INVOLUCRADO EN

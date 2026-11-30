@@ -49,6 +49,7 @@ from app.gui.estilos import COLOR_AMARILLO, COLOR_AZUL_OSCURO, COLOR_NIVEL_1
 from app.gui.widgets.foco import excluir_tabla_del_tab
 from app.gui.widgets.orden_tabla import clave_orden_profesional
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
+from app.negocio.avance_mes import puede_avanzarse_mes
 from app.negocio.dias import fecha_a_dia_semana, parsear_periodo, periodo_actual, primer_dia_mes, sumar_meses, ultimo_dia_mes
 from app.pdf.estilos import clave_orden_unidad
 from app.negocio.grilla import dias_grilla
@@ -840,9 +841,24 @@ class GrillaOperativaWidget(QWidget):
         fila_controles.addWidget(QLabel("Período:"))
         self.combo_periodo = QComboBox()
         periodo_base = periodo_actual(self.conn)
+        indice_default = 0
+        # Pedido explícito de la clienta: si el operador está "parado"
+        # (avance de mes) en un período que la fecha real todavía no
+        # alcanzó, se puede seguir viendo la grilla del mes anterior (el
+        # que la fecha real sí vive hoy) — mismo chequeo que usa Avance
+        # de mes para saber si está "adelantado" (`puede_avanzarse_mes`
+        # devuelve False en ese caso). Apenas la fecha real alcanza el
+        # período operativo, esta opción deja de ofrecerse sola — no es
+        # un estado que haya que apagar a mano. El default sigue siendo
+        # siempre el período donde está parado, nunca el anterior.
+        if not puede_avanzarse_mes(self.conn):
+            periodo_anterior = sumar_meses(periodo_base, -1)
+            self.combo_periodo.addItem(periodo_anterior, periodo_anterior)
+            indice_default = 1
         for i in range(13):
             periodo = sumar_meses(periodo_base, i)
             self.combo_periodo.addItem(periodo, periodo)
+        self.combo_periodo.setCurrentIndex(indice_default)
         self.combo_periodo.currentIndexChanged.connect(self._periodo_cambiado)
         # Pedido explícito de la clienta (reportado en Reservas aisladas,
         # pero el combo es compartido — Reservas/Oferta/Novedades/Grilla

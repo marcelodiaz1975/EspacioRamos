@@ -1,6 +1,10 @@
+from datetime import date
+
 import pytest
 from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QLabel, QPushButton, QStyle, QWidget
 
+import app.negocio.avance_mes as avance_mes_modulo
+import app.negocio.dias as dias_modulo
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.widgets.grilla_operativa import GrillaOperativaWidget
@@ -92,6 +96,56 @@ def test_periodo_por_defecto_es_el_mes_en_curso(qtbot, conn):
     assert widget.combo_periodo.currentData() == "2026-08"
     assert not hasattr(widget, "campo_desde")
     assert not hasattr(widget, "campo_hasta")
+
+
+def _congelar_hoy_real(monkeypatch, anio, mes, dia):
+    """Mismo patrón que `test_avance_mes._congelar_hoy_real`: pisa
+    `date.today()` en los dos módulos que lo usan para la regla de
+    "avance adelantado" (`avance_mes.puede_avanzarse_mes`, que
+    `combo_periodo` consulta para decidir si ofrece el mes anterior)."""
+    class _FechaFija(date):
+        @classmethod
+        def today(cls):
+            return date(anio, mes, dia)
+
+    monkeypatch.setattr(dias_modulo, "date", _FechaFija)
+    monkeypatch.setattr(avance_mes_modulo, "date", _FechaFija)
+
+
+def test_combo_periodo_ofrece_el_mes_anterior_si_la_fecha_real_no_lo_alcanzo(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: parada en diciembre (`Periodo
+    OperativoActual`) con la fecha real todavía en noviembre, la grilla
+    tiene que poder seguir mostrando noviembre — con diciembre, el
+    período donde está parada, como default."""
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 0, PeriodoOperativoActual = '2026-12' "
+        "WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    _congelar_hoy_real(monkeypatch, 2026, 11, 29)
+
+    widget = GrillaOperativaWidget(conn)
+    qtbot.addWidget(widget)
+
+    datos = [widget.combo_periodo.itemData(i) for i in range(widget.combo_periodo.count())]
+    assert datos[0] == "2026-11"
+    assert widget.combo_periodo.currentData() == "2026-12"
+
+
+def test_combo_periodo_no_ofrece_el_mes_anterior_una_vez_que_la_fecha_real_lo_alcanza(qtbot, conn, monkeypatch):
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 0, PeriodoOperativoActual = '2026-12' "
+        "WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    _congelar_hoy_real(monkeypatch, 2026, 12, 1)
+
+    widget = GrillaOperativaWidget(conn)
+    qtbot.addWidget(widget)
+
+    datos = [widget.combo_periodo.itemData(i) for i in range(widget.combo_periodo.count())]
+    assert "2026-11" not in datos
+    assert widget.combo_periodo.currentData() == "2026-12"
 
 
 def test_grilla_muestra_codigo_de_reserva_regular(qtbot, conn):

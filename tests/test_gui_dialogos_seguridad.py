@@ -263,47 +263,81 @@ def test_base_desactualizada_restaurar_deja_la_decision_en_accion(qtbot, conn):
     assert dialogo.result() == QDialog.DialogCode.Accepted
 
 
-def test_base_desactualizada_sin_contrasena_maestra_no_habilita_la_via_de_escape(qtbot, conn):
+def test_base_desactualizada_solo_lectura_no_pide_contrasena_y_acepta(qtbot, conn):
+    """Pedido explícito de la clienta: esta vía no necesita contraseña
+    maestra — es de solo lectura, sobre una copia descartable, no puede
+    dañar nada."""
     dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
     qtbot.addWidget(dialogo)
 
-    dialogo._elegir_sin_sincronizar()
+    dialogo._elegir_solo_lectura()
+
+    assert dialogo.accion == "solo_lectura"
+    assert dialogo.result() == QDialog.DialogCode.Accepted
+
+
+def _aceptar_las_dos_alertas_previas(monkeypatch):
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+
+
+def test_base_desactualizada_pisar_sincronizado_primera_alerta_rechazada_no_hace_nada(qtbot, conn, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No))
+    dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
+    qtbot.addWidget(dialogo)
+
+    dialogo._elegir_pisar_sincronizado()
 
     assert dialogo.accion is None
     assert dialogo.result() != QDialog.DialogCode.Accepted
 
 
-def test_base_desactualizada_sin_sincronizar_con_contrasena_correcta_acepta(qtbot, conn, monkeypatch):
+def test_base_desactualizada_pisar_sincronizado_sin_contrasena_maestra_no_habilita_la_accion(qtbot, conn, monkeypatch):
+    _aceptar_las_dos_alertas_previas(monkeypatch)
+    dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
+    qtbot.addWidget(dialogo)
+
+    dialogo._elegir_pisar_sincronizado()
+
+    assert dialogo.accion is None
+    assert dialogo.result() != QDialog.DialogCode.Accepted
+
+
+def test_base_desactualizada_pisar_sincronizado_con_contrasena_correcta_acepta(qtbot, conn, monkeypatch):
     establecer_contrasena_maestra(conn, "maestra999")
+    _aceptar_las_dos_alertas_previas(monkeypatch)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("maestra999", True)))
     dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
     qtbot.addWidget(dialogo)
 
-    dialogo._elegir_sin_sincronizar()
+    dialogo._elegir_pisar_sincronizado()
 
-    assert dialogo.accion == "sin_sincronizar"
+    assert dialogo.accion == "pisar_sincronizado"
     assert dialogo.result() == QDialog.DialogCode.Accepted
 
 
-def test_base_desactualizada_sin_sincronizar_con_contrasena_incorrecta_no_acepta(qtbot, conn, monkeypatch):
+def test_base_desactualizada_pisar_sincronizado_con_contrasena_incorrecta_no_acepta(qtbot, conn, monkeypatch):
     establecer_contrasena_maestra(conn, "maestra999")
+    _aceptar_las_dos_alertas_previas(monkeypatch)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("mala", True)))
     dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
     qtbot.addWidget(dialogo)
 
-    dialogo._elegir_sin_sincronizar()
+    dialogo._elegir_pisar_sincronizado()
 
     assert dialogo.accion is None
     assert dialogo.result() != QDialog.DialogCode.Accepted
 
 
-def test_base_desactualizada_cancelar_el_pedido_de_contrasena_no_hace_nada(qtbot, conn, monkeypatch):
+def test_base_desactualizada_pisar_sincronizado_cancelar_el_pedido_de_contrasena_no_hace_nada(
+    qtbot, conn, monkeypatch,
+):
     establecer_contrasena_maestra(conn, "maestra999")
+    _aceptar_las_dos_alertas_previas(monkeypatch)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
     dialogo = DialogoBaseDesactualizada(conn, "Backup 2026-08-20 09h00")
     qtbot.addWidget(dialogo)
 
-    dialogo._elegir_sin_sincronizar()
+    dialogo._elegir_pisar_sincronizado()
 
     assert dialogo.accion is None
     assert dialogo.result() != QDialog.DialogCode.Accepted

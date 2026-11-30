@@ -1082,3 +1082,286 @@ esta ronda) → ver corrida final conjunta después de este commit para el
 número actualizado; sin nuevos fallos más allá de los ya documentados
 del sandbox/reloj real.
 
+## General: grilla ve el mes anterior si la fecha real no lo alcanzó + explicación de sincronización + 4 opciones ante base desactualizada + barra roja a la altura del título
+
+Varios pedidos "General" juntos:
+
+> "Quiero que en las visualizaciones de las grillas, si estoy parado en
+> diciembre por ejemplo pero estoy en fecha real de noviembre, que me
+> permita ver las grillas de ese mes, el anterior. Siempre con el mes
+> donde estoy parado por defecto. Cuando la fecha real pase a diciembre
+> ahi ya no, que se muestre como opción de diciembre para adelante.
+>
+> Quiero que me expliques el tema del archivo de la BD y la
+> sincronización. Ponele que yo tengo un archivo de BD anterior a la
+> última que se sincronizó, quiero levantar ese copia si o si, por
+> cualquier cosa, porque no puedo acceder a la cuenta de drive por un
+> hackeo o lo que fuere, hoy por hoy tengo totalmente bloqueada esa
+> posibilidad..?
+>
+> Mas allá de tu respuesta, me gustaría que si manualmente pongo en la
+> carpeta donde levanta el programa una BD anterior a la sincronizada,
+> que me de cuatro opciones: 1) acceder al sistema con esa BD solo
+> lectura como para que no pise la sincronizada (no hace falta
+> contraseña maestra, lo que se trabaja queda ahi, se cierra, y al
+> volver a abrir el sistema me haría la misma pregunta); 2) que el
+> sistema me obligue a seleccionar el backup sincronizado ya sea
+> localmente o en la carpeta de drive para que de ahi en mas siga con
+> el manejo habitual; 3) Salir, abortar el ingreso al sistema; 4)
+> Opción de pisar el sincronizado con una copia anterior, con dos
+> pantallas de alerta previos recordando lo peligroso de la acción, con
+> contraseña maestra obligatoria en este caso.
+>
+> Una consulta por algo que no probé hasta ahora, estoy usando el
+> sistema en una notebook con una resolución de 1920x1080, ponele que
+> instalo el programa en una computadora en la cual estoy usando una
+> resolución menor o mayor, va a afectar la distribución de los
+> elementos en pantalla que trabajamos..?
+>
+> Quiero que la barra roja de avance mes adelantado esté a la altura
+> del nombre de cada formulario, no en la linea superior, desde la
+> mitad hasta la punta derecha, asi queda a la par de la etiqueta y no
+> baja el contenido de la solapa en la visualizción por esa linea
+> extra"
+
+### 1. Grilla operativa: opción de ver el mes anterior si la fecha real todavía no lo alcanzó
+
+`GrillaOperativaWidget.combo_periodo` (`app/gui/widgets/grilla_operativa.py`,
+compartido por Reservas regulares/aisladas, Oferta, Novedades×3 y la
+pantalla "Grilla operativa") solo ofrecía desde `periodo_actual(conn)`
+hacia adelante (13 meses). Si "Avanzar de mes" ya dejó al sistema
+parado en un período que la fecha real todavía no alcanzó
+(`not puede_avanzarse_mes(conn)`, mismo chequeo que usa Avance de mes
+para saber si está "adelantado"), ahora se antepone una opción extra
+con el período anterior — el default sigue siendo siempre el período
+donde está parado, nunca el anterior. Apenas la fecha real alcanza el
+período operativo, la opción deja de ofrecerse sola (se decide una
+sola vez, al construir el widget — mismo criterio ya existente de este
+combo, que tampoco se reconstruye a mitad de sesión por otros motivos).
+
+Tests nuevos en `tests/test_gui_grilla_operativa.py`:
+`test_combo_periodo_ofrece_el_mes_anterior_si_la_fecha_real_no_lo_alcanzo`/
+`test_combo_periodo_no_ofrece_el_mes_anterior_una_vez_que_la_fecha_real_lo_alcanza`
+(mismo patrón `_congelar_hoy_real` de `test_avance_mes.py`, pisando
+`date.today()` en `dias`/`avance_mes`).
+
+### 2. Explicación de sincronización (sin cambio de código)
+
+Respondido en el chat: el sistema no tiene integración con la API de
+Drive — `Configuracion.CarpetaBackup` es una carpeta local que el
+cliente de escritorio de Google Drive sincroniza por su cuenta,
+`app/negocio/backup.py` solo copia archivos ahí adentro.
+`Configuracion.UltimoBackupPropio` (dentro de la base, no la fecha de
+archivo) guarda qué backup "dice ser" esta base; al arrancar se
+compara contra el backup más nuevo que haya en la carpeta sincronizada
+(`hay_backup_mas_reciente_sin_sincronizar`). El escenario de la
+clienta (reemplazar a mano el archivo de base por uno viejo, sin poder
+acceder a la cuenta de Drive) ya disparaba este mismo chequeo —
+confirmado y resuelto con las 4 opciones del punto siguiente.
+
+### 3. Diálogo de base desactualizada: de 3 a 4 opciones
+
+`DialogoBaseDesactualizada` (`app/gui/dialogos_seguridad.py`) tenía
+"Restaurar y continuar" / "Continuar sin sincronizar" (con contraseña
+maestra, persistente vía archivo marcador) / "Salir". La única vía de
+escape (B) mezclaba dos intenciones distintas que la clienta pidió
+separar:
+
+- **Restaurar y continuar** (sin cambios): el camino recomendado.
+- **Ver solo lectura (copia temporal)** (nuevo): sin contraseña — no
+  hace falta, no puede dañar nada. `gui_main._abrir_en_solo_lectura`
+  copia el archivo viejo a una carpeta temporal descartable y arranca
+  sobre ESA copia, nunca sobre el archivo real ni nada sincronizado.
+  No es un archivo SQLite realmente abierto en modo de solo lectura
+  (`file:...?mode=ro`): `init_database`/`sembrar_valores_por_defecto`
+  corren migraciones y siembra en cada arranque, que necesitan poder
+  escribir — una base vieja puede estar atrasada varias migraciones, y
+  abrirla de verdad en solo lectura rompería el arranque mismo.
+  Trabajar sobre una copia descartable da la misma garantía que
+  importa sin ese problema. `activar_modo_sin_sincronizar` se aplica
+  sobre la COPIA (nunca sobre el archivo real), así que si de todas
+  formas se tocara algún botón de backup en esa sesión, `generar_
+  backup` se niega. Al cerrar, la copia se pierde — el archivo viejo
+  real queda sin tocar, así que el próximo arranque repite el mismo
+  cartel, tal como pidió la clienta.
+- **Pisar lo sincronizado con esta copia** (nuevo, el más peligroso):
+  hace que esta copia vieja pase a ser la versión "oficial" que ven
+  todas las instalaciones de ahí en más — llama a `generar_backup(conn)`
+  directo, que sube un backup nuevo (más reciente que cualquier otro
+  ya sincronizado) con los datos de esta copia. Dos pantallas de
+  alerta previas (`QMessageBox.warning`, Sí/No con default en No) más
+  contraseña maestra obligatoria — el único de los cuatro caminos con
+  doble confirmación, por ser el único que puede hacer perder datos de
+  otras instalaciones.
+- **Salir del programa** (sin cambios).
+
+Tests actualizados/nuevos en `tests/test_gui_dialogos_seguridad.py`
+(renombrados de `_elegir_sin_sincronizar` a `_elegir_solo_lectura`/
+`_elegir_pisar_sincronizado`, uno nuevo por cada combinación de las
+dos alertas + contraseña) y `tests/test_gui_main.py`
+(`test_abrir_en_solo_lectura_copia_el_archivo_y_no_toca_el_original`,
+confirma que el archivo original queda intacto después de escribir en
+la copia).
+
+### 4. Resolución de pantalla (sin cambio de código)
+
+Respondido en el chat: la ventana arranca siempre maximizada, así que
+no depende de 1920x1080; los anchos/altos calibrados pixel a pixel son
+para el contenido, no para llenar la pantalla — en una resolución
+mayor sobra espacio (stretches), en una menor la mayoría de los
+paneles están dentro de un `QScrollArea`. No se esperan elementos
+cortados o inaccesibles en otra resolución.
+
+### 5. Barra roja de avance adelantado/fecha ficticia: de fila propia arriba de todo a overlay a la altura del título
+
+`VentanaPrincipal._barra_fecha_ficticia` (`app/gui/main_window.py`) era
+una fila propia (`QLabel` de ancho completo) arriba de navegación +
+contenido, agregando una línea que empujaba todo el resto hacia abajo
+cuando estaba visible (modo fecha ficticia o avance adelantado). Pedido
+explícito de la clienta: que quede "a la par" del título Nivel 1
+(`tituloPantalla`) de la pantalla mostrada, "desde la mitad hasta la
+punta derecha", sin agregar ninguna fila.
+
+Pasa a ser un widget flotante (`QLabel(self)`, sin padre en ningún
+layout — geometría puesta a mano con `setGeometry`/`raise_()`, nunca
+`addWidget`). `_reposicionar_barra_fecha_ficticia` (nuevo) ubica la
+barra en cada cambio de sección/texto (`_actualizar_barra_fecha_
+ficticia`) y en `resizeEvent` (nuevo, override de `VentanaPrincipal`):
+busca el `tituloPantalla` de `self._pila.currentWidget()`
+(`findChild`, cualquier pantalla real del sistema tiene exactamente
+uno, por convención), calcula la mitad del ancho de esa pantalla y
+pone la barra desde ahí hasta el borde derecho, a la altura Y y con el
+alto del título. Sin ningún `tituloPantalla` a la vista (la pantalla
+de ícono inicial, antes de elegir cualquier sección) el aviso no deja
+de mostrarse — es independiente de qué sección esté elegida — solo
+usa el borde superior del área de contenido como referencia en ese
+caso puntual.
+
+El texto real (bastante largo: "⚠ AVANCE DE MES ADELANTADO — Período
+operativo: ... (fecha real de hoy: ...) ⚠") puede no entrar en la
+mitad derecha disponible, sobre todo con la ventana no maximizada — se
+elide con puntos suspensivos (`QFontMetrics.elidedText`, mismo recurso
+que ya usa el resto del sistema para columnas angostas) y el texto
+completo queda como *tooltip*.
+
+La llamada inicial a `_actualizar_barra_fecha_ficticia()` en
+`VentanaPrincipal.__init__` tuvo que moverse a DESPUÉS de
+`setCentralWidget(contenedor)` (antes corría antes) — `mapTo` tira un
+warning de Qt y devuelve cualquier cosa si `self._pila` todavía no es
+descendiente real de `self` en ese momento.
+
+Tests nuevos/actualizados en `tests/test_main_window.py`: `_secciones()`
+pasa a construir cada pantalla de prueba con un `tituloPantalla` real
+(`_pantalla_con_titulo`, mismo mínimo que cualquier pantalla real —
+antes eran `QWidget()` pelados, sin nada a lo que alinearse); los tests
+que comparaban `.text()` exacto de la barra pasan a comparar contra
+`toolTip() or text()` (`_texto_completo_barra_fecha_ficticia`, el texto
+puede venir elidido); test nuevo
+`test_barra_fecha_ficticia_queda_a_la_altura_del_titulo_y_ocupa_la_mitad_derecha`
+(geometría real: mismo Y y alto que el título, X desde la mitad de la
+pantalla hasta el borde derecho, no vive en el layout del central
+widget). Captura de pantalla offscreen (modo fecha ficticia, Panel de
+control) confirmó visualmente el resultado.
+
+Suite conjunta de `test_gui_grilla_operativa.py`/`test_gui_dialogos_
+seguridad.py`/`test_gui_main.py`/`test_main_window.py`/`test_backup.py`:
+todos passed, sin fallos nuevos.
+
+## Reservas aisladas: detalle de reservas del mes anterior, sin importe, si todavía no pasaron según la fecha real
+
+> "Quiero que en los mensajes de texto que se generan para
+> profesionales de categorías A las reservas del mes anterior al cual
+> estoy parado se detallen siempre y cuando sean iguales o posteriores
+> a la fecha real del día, pero sin importe, ya que el importe va a
+> estar incluído dentro del saldo anterior. Es decir, un ejemplo, si
+> estoy parado en diciembre, el profesional tuvo en noviembre una
+> reserva del 15/11 y otra en el 29/11, la fecha real es 29/11, y tiene
+> una reserva del 4/12, en el detalle tendría que salir la del 29/11
+> sin importe para que quede como recordatorio (el saldo va a estar
+> incluído en saldo anterior) y la del 4/12"
+
+`mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`) solo
+mostraba reservas del mes del mensaje (`del_mes`) y posteriores a ese
+mes (`posteriores`, ya sin importe) — nunca nada del mes ANTERIOR,
+asumiendo que ya quedó resumido en "Saldo pendiente mes anterior".
+Pero si el operador está parado adelante de la fecha real (avance de
+mes adelantado), puede haber reservas del mes anterior que, en la
+realidad del calendario, todavía no pasaron — pedido explícito: que
+sigan apareciendo como recordatorio, sin importe (ya está en el saldo
+anterior), filtradas por `Fecha >= fecha_real(conn)` (no `fecha_actual`,
+que en este escenario queda recortada al período operativo).
+
+`anteriores_recientes` (nuevo): reservas del mes `sumar_meses(periodo, -1)`
+con `Fecha >= fecha_real(conn)`. Se muestran en una sección nueva
+"_RECORDATORIO MES ANTERIOR_" (mismo formato itálico que "_RESERVAS
+POSTERIORES_"), ANTES del detalle del mes en curso (son cronológicamente
+anteriores) — sin `monto_fn` para las normales (mismo mecanismo que
+"posteriores", que ya omite el importe sin esto) y con el `_lineas_
+reservas_extraordinarias` nuevo parámetro `mostrar_monto=False` para
+las extraordinarias (antes esa función SIEMPRE mostraba el monto
+manual, sin forma de omitirlo — los otros 3 call sites existentes no
+pasan este parámetro, quedan con el comportamiento de siempre). También
+suman a `edificios_mencionados`/`unidades_mencionadas` (mención de
+dirección y placas), mismo criterio que el resto de las reservas
+mostradas en el mensaje.
+
+Tests nuevos en `tests/test_mensajes.py`:
+`test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_importe`
+(escenario exacto de la clienta: 15/11 no aparece, 29/11 sin importe,
+4/12 con importe, el recordatorio va antes del detalle del mes),
+`test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona`,
+`test_detalle_aislada_mes_anterior_extraordinaria_tambien_sin_importe`.
+pyflakes limpio. Suite de `test_mensajes.py`: 76 passed.
+
+## Panel de control: estadísticas en base a montos a generar (no a liquidaciones emitidas) + horas aisladas de categoría A ya confirmadas aunque no se envió el mensaje
+
+> "Al avanzar de mes entiendo que las estadísticas que aparecen en el
+> panel de control van en base a las liquidaciones emitidas, quiero
+> que lo que aparezca ahi sea en base a los montos a generar, no
+> importa si se emitieron o no las liquidaciones. Lo mismo las horas
+> aisladas de los profesionales A, por mas que no les haya enviado el
+> mensaje, es decir cuando están en celeste en el centro de mensajería,
+> aunque esten de azul o celeste ya las contemple de entrada como
+> estadística confirmada."
+
+### Liquidaciones (categoría R): bug real confirmado
+
+`_desglose_liquidaciones_periodo` (`app/negocio/panel_control.py`,
+alimenta "Total liquidado"/"Balance del negocio"/"Monto a cobrar" del
+cuadrito "Estadísticas principales") acotaba el recálculo a los
+profesionales con una fila en `LiquidacionEmitida WHERE Periodo =
+periodo` — un profesional R con reservas/cargos cargados pero que
+TODAVÍA no emitió su liquidación de este período quedaba afuera del
+cuadrito entero. Fix: la lista de profesionales a recalcular pasa a
+ser TODO profesional de `CATEGORIAS_CON_LIQUIDACION_MENSUAL` ("R"), sin
+mirar `LiquidacionEmitida` — `calcular_liquidacion` es un cálculo puro
+(no depende de que exista una emisión previa), así que no hace falta
+que haya una fila emitida para poder recalcularla.
+
+Test nuevo en `tests/test_panel_control.py`:
+`test_desglose_liquidaciones_incluye_profesional_que_todavia_no_emitio_su_liquidacion`
+(profesional R con reserva regular cargada, SIN ninguna `Liquidacion
+Emitida`, confirma que el cuadrito ya lo contempla).
+
+### Horas aisladas (categoría A): ya estaba resuelto
+
+Investigado antes de tocar nada: `fuera_de_liquidacion_periodo`
+(`app/negocio/balance.py`, alimenta "Horas aisladas por fuera de la
+liquidación" del Panel de control) y `_horas_aisladas_periodo`
+(`app/negocio/panel_control.py`, "Cantidad horas aisladas mensuales")
+ya leen directo `ReservaAislada WHERE Estado = 'Confirmada'` por
+fecha, sin mirar en ningún momento `EstadoMensajeriaPeriodo.
+MensajeAisladaGenerado` (el campo que decide si un profesional A se ve
+celeste o azul en el Centro de mensajería) — no hacía falta ningún
+cambio de código, la garantía que pidió la clienta ya estaba.
+
+Test nuevo en `tests/test_balance.py` (deja la garantía explícita, no
+solo investigada):
+`test_fuera_de_liquidacion_periodo_cuenta_aisladas_aunque_no_se_haya_enviado_el_mensaje`
+(reserva Confirmada sin ninguna fila en `EstadoMensajeriaPeriodo` para
+ese profesional/período — sigue "celeste" — confirma que igual cuenta).
+
+pyflakes limpio en `app/negocio/panel_control.py` y los dos archivos de
+test. Suite conjunta de `test_liquidaciones.py`/`test_balance.py`/
+`test_panel_control.py`/`test_gui_panel_control.py`: 176 passed.
+

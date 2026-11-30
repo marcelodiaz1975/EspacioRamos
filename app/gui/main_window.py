@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QPixmap, QShortcut
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QFontMetrics, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -177,9 +177,17 @@ class VentanaPrincipal(QMainWindow):
 
         self._navegacion.itemClicked.connect(self._al_click_item_navegacion)
 
-        self._barra_fecha_ficticia = QLabel()
+        # Pedido explícito de la clienta: no va en una fila propia arriba
+        # de todo (eso le suma una línea extra que empuja el resto del
+        # contenido hacia abajo) — flota (sin padre en ningún layout,
+        # posición puesta a mano con `setGeometry`/`raise_`) a la altura
+        # del título Nivel 1 de la pantalla que esté mostrándose en cada
+        # momento, ocupando la mitad derecha de esa fila (ver
+        # `_reposicionar_barra_fecha_ficticia`).
+        self._barra_fecha_ficticia = QLabel(self)
         self._barra_fecha_ficticia.setObjectName("barraFechaFicticia")
-        self._barra_fecha_ficticia.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._barra_fecha_ficticia.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._texto_barra_fecha_ficticia = ""
         self._barra_fecha_ficticia.hide()
 
         self._badge_periodo = QLabel()
@@ -247,13 +255,6 @@ class VentanaPrincipal(QMainWindow):
         self._atajo_panel_control.activated.connect(lambda: self.ir_a_solapa("Panel de control", "Panel de control"))
 
         self._navegacion.currentRowChanged.connect(self._cambiar_seccion)
-        # Pedido de la clienta: al abrir, ninguna fila queda seleccionada
-        # todavía (ni "Panel de control", que antes se abría sola) — se ve
-        # el ícono centrado (`self._pantalla_inicial`, ya puesto como
-        # página actual de `self._pila` más arriba) hasta el primer click
-        # en cualquier solapa, que recién ahí dispara `_cambiar_seccion`
-        # vía `currentRowChanged`. Reemplaza la regla anterior.
-        self._actualizar_barra_fecha_ficticia()
 
         fila_principal = QWidget()
         layout_fila = QHBoxLayout(fila_principal)
@@ -266,9 +267,22 @@ class VentanaPrincipal(QMainWindow):
         layout = QVBoxLayout(contenedor)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(self._barra_fecha_ficticia)
         layout.addWidget(fila_principal, stretch=1)
         self.setCentralWidget(contenedor)
+
+        # Pedido de la clienta: al abrir, ninguna fila queda seleccionada
+        # todavía (ni "Panel de control", que antes se abría sola) — se ve
+        # el ícono centrado (`self._pantalla_inicial`, ya puesto como
+        # página actual de `self._pila` más arriba) hasta el primer click
+        # en cualquier solapa, que recién ahí dispara `_cambiar_seccion`
+        # vía `currentRowChanged`. Reemplaza la regla anterior.
+        #
+        # Tiene que ir DESPUÉS de `setCentralWidget` (no antes, como
+        # estaba): `_reposicionar_barra_fecha_ficticia` necesita que
+        # `self._pila` ya sea descendiente real de `self` (`mapTo`
+        # tira un warning de Qt y devuelve cualquier cosa si todavía no
+        # lo es) para calcular una posición válida.
+        self._actualizar_barra_fecha_ficticia()
 
         self._atajo_ayuda = QShortcut(Qt.Key.Key_F1, self)
         self._atajo_ayuda.activated.connect(self._mostrar_ayuda)
@@ -507,18 +521,80 @@ class VentanaPrincipal(QMainWindow):
             "SELECT ModoFechaFicticia, FechaFicticia FROM Configuracion WHERE IdConfiguracion = 1"
         ).fetchone()
         if cfg and cfg["ModoFechaFicticia"] and cfg["FechaFicticia"]:
-            self._barra_fecha_ficticia.setText(
-                f"⚠ MODO FECHA FICTICIA ACTIVO — Hoy simulado: {cfg['FechaFicticia']} ⚠"
-            )
+            self._texto_barra_fecha_ficticia = f"⚠ MODO FECHA FICTICIA ACTIVO — Hoy simulado: {cfg['FechaFicticia']} ⚠"
             self._barra_fecha_ficticia.show()
         elif not puede_avanzarse_mes(self.conn):
-            self._barra_fecha_ficticia.setText(
+            self._texto_barra_fecha_ficticia = (
                 f"⚠ AVANCE DE MES ADELANTADO — Período operativo: {self._periodo_legible()} "
                 f"(fecha real de hoy: {date.today():%d-%m-%Y}) ⚠"
             )
             self._barra_fecha_ficticia.show()
         else:
             self._barra_fecha_ficticia.hide()
+            return
+        self._reposicionar_barra_fecha_ficticia()
+
+    def _reposicionar_barra_fecha_ficticia(self) -> None:
+        """Ubica la barra flotante a la altura del título Nivel 1
+        (`tituloPantalla`) de la pantalla actualmente mostrada,
+        ocupando la mitad derecha de su fila — pedido explícito de la
+        clienta, para que quede "a la par de la etiqueta" sin agregar
+        una línea propia que empuje el contenido de la solapa hacia
+        abajo. Se llama cada vez que el texto/visibilidad cambia
+        (`_actualizar_barra_fecha_ficticia`, en cada cambio de sección) y
+        desde `resizeEvent` (cambia el ancho disponible al redimensionar
+        o maximizar la ventana).
+
+        Sin `tituloPantalla` a la vista (la pantalla de ícono inicial,
+        antes de elegir cualquier sección) no hay ninguna fila a la que
+        alinearse — este aviso es independiente de qué sección esté
+        elegida, así que sigue mostrándose (no tiene sentido que
+        desaparezca solo porque todavía no se clickeó ningún ítem del
+        menú); se usa el borde superior del área de contenido como
+        referencia en ese caso puntual, en vez de ocultarse.
+
+        El texto real puede ser más largo que la mitad derecha
+        disponible (sobre todo con la ventana no maximizada) — se elide
+        con puntos suspensivos (`QFontMetrics.elidedText`, mismo
+        recurso que ya usa el resto del sistema para columnas angostas)
+        y el texto completo queda como *tooltip*, en vez de agrandar la
+        fila o tapar el título."""
+        if self._barra_fecha_ficticia.isHidden():
+            return
+
+        # Texto completo como default (cubre el caso de una ventana
+        # todavía sin tamaño real asignado, ej. recién construida sin
+        # `show()` — el ancho de `pantalla` da 0 y no hay nada para
+        # elidir todavía) — el bloque de abajo lo puede acortar si
+        # resulta que no entra en el espacio real disponible.
+        self._barra_fecha_ficticia.setText(self._texto_barra_fecha_ficticia)
+        self._barra_fecha_ficticia.setToolTip("")
+
+        pantalla = self._pila.currentWidget()
+        if pantalla is None:
+            return
+        titulo = pantalla.findChild(QLabel, "tituloPantalla")
+
+        origen_pantalla = pantalla.mapTo(self, QPoint(0, 0))
+        origen_titulo = titulo.mapTo(self, QPoint(0, 0)) if titulo else origen_pantalla
+        alto_fila = titulo.height() if titulo else self._barra_fecha_ficticia.sizeHint().height()
+        mitad_x = origen_pantalla.x() + pantalla.width() // 2
+        ancho = origen_pantalla.x() + pantalla.width() - mitad_x
+        if ancho <= 0:
+            return
+        self._barra_fecha_ficticia.setGeometry(mitad_x, origen_titulo.y(), ancho, alto_fila)
+        metricas = QFontMetrics(self._barra_fecha_ficticia.font())
+        margen_horizontal = 24  # mismo padding (6px 12px) de QLabel#barraFechaFicticia, los dos lados
+        texto_elidido = metricas.elidedText(
+            self._texto_barra_fecha_ficticia, Qt.TextElideMode.ElideRight, max(ancho - margen_horizontal, 0),
+        )
+        self._barra_fecha_ficticia.setText(texto_elidido)
+        self._barra_fecha_ficticia.setToolTip(self._texto_barra_fecha_ficticia)
+        self._barra_fecha_ficticia.raise_()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._reposicionar_barra_fecha_ficticia()
 
     def _actualizar_badge_periodo(self) -> None:
         """Miscelánea (ago-2026): el período en el que está posicionado el

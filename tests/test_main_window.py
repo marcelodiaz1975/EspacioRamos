@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget
 
@@ -20,10 +20,23 @@ def conn(tmp_path):
     connection.close()
 
 
+def _pantalla_con_titulo(nombre: str) -> QWidget:
+    """Mismo mínimo que cualquier pantalla real del sistema (objectName
+    `tituloPantalla`, Nivel 1 — ver CLAUDE.md): `_reposicionar_barra_
+    fecha_ficticia` se alinea contra ese título, así que un `QWidget()`
+    pelado (sin ninguno) la deja sin dónde ubicarse."""
+    widget = QWidget()
+    layout = QVBoxLayout(widget)
+    titulo = QLabel(nombre.upper())
+    titulo.setObjectName("tituloPantalla")
+    layout.addWidget(titulo)
+    return widget
+
+
 def _secciones():
     return [
-        Seccion("Uno", lambda c: QWidget(), categoria="Principal", ayuda="Ayuda de Uno."),
-        Seccion("Dos", lambda c: QWidget(), categoria="Principal"),
+        Seccion("Uno", lambda c: _pantalla_con_titulo("Uno"), categoria="Principal", ayuda="Ayuda de Uno."),
+        Seccion("Dos", lambda c: _pantalla_con_titulo("Dos"), categoria="Principal"),
     ]
 
 
@@ -33,12 +46,21 @@ def test_barra_fecha_ficticia_oculta_por_defecto(qtbot, conn):
     assert ventana._barra_fecha_ficticia.isHidden() is True
 
 
+def _texto_completo_barra_fecha_ficticia(ventana) -> str:
+    """El texto visible de `_barra_fecha_ficticia` puede venir elidido
+    (`QFontMetrics.elidedText`, si no entra en la mitad derecha
+    disponible — ver `_reposicionar_barra_fecha_ficticia`); el texto
+    SIN elidir queda siempre como *tooltip* en ese caso."""
+    etiqueta = ventana._barra_fecha_ficticia
+    return etiqueta.toolTip() or etiqueta.text()
+
+
 def test_barra_fecha_ficticia_visible_cuando_esta_activo(qtbot, conn):
     obtener_repositorio(conn, "Configuracion").actualizar(1, ModoFechaFicticia=1, FechaFicticia="2026-03-15")
     ventana = VentanaPrincipal(conn, _secciones())
     qtbot.addWidget(ventana)
     assert ventana._barra_fecha_ficticia.isHidden() is False
-    assert "2026-03-15" in ventana._barra_fecha_ficticia.text()
+    assert "2026-03-15" in _texto_completo_barra_fecha_ficticia(ventana)
 
 
 def test_barra_fecha_ficticia_se_actualiza_al_cambiar_de_pantalla(qtbot, conn):
@@ -50,6 +72,32 @@ def test_barra_fecha_ficticia_se_actualiza_al_cambiar_de_pantalla(qtbot, conn):
     ventana._navegacion.setCurrentRow(2)  # 0 = separador, 1 = "Uno", 2 = "Dos"
 
     assert ventana._barra_fecha_ficticia.isHidden() is False
+
+
+def test_barra_fecha_ficticia_queda_a_la_altura_del_titulo_y_ocupa_la_mitad_derecha(qtbot, conn):
+    """Pedido explícito de la clienta: la barra no va en una fila propia
+    arriba de todo (eso agrega una línea extra que empuja el contenido
+    de la solapa hacia abajo) — flota a la altura del título Nivel 1
+    de la pantalla mostrada, "desde la mitad hasta la punta derecha"."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, ModoFechaFicticia=1, FechaFicticia="2026-03-15")
+    ventana = VentanaPrincipal(conn, _secciones())
+    qtbot.addWidget(ventana)
+    ventana.show()
+    qtbot.waitExposed(ventana)
+    ventana._navegacion.setCurrentRow(1)  # 0 = separador, 1 = "Uno"
+
+    barra = ventana._barra_fecha_ficticia
+    pantalla = ventana._pila.currentWidget()
+    titulo = pantalla.findChild(QLabel, "tituloPantalla")
+
+    assert barra.isHidden() is False
+    # No vive en ningún layout — flota con geometría puesta a mano.
+    assert ventana.centralWidget().layout().indexOf(barra) == -1
+    assert barra.y() == titulo.mapTo(ventana, QPoint(0, 0)).y()
+    assert barra.height() == titulo.height()
+    mitad_pantalla = pantalla.mapTo(ventana, QPoint(0, 0)).x() + pantalla.width() // 2
+    assert barra.x() == mitad_pantalla
+    assert barra.x() + barra.width() == pantalla.mapTo(ventana, QPoint(0, 0)).x() + pantalla.width()
 
 
 def test_barra_fecha_ficticia_activada_sin_fecha_no_se_muestra(qtbot, conn):
@@ -86,8 +134,9 @@ def test_barra_fecha_ficticia_avisa_de_avance_adelantado_sin_modo_qa(qtbot, conn
     qtbot.addWidget(ventana)
 
     assert ventana._barra_fecha_ficticia.isHidden() is False
-    assert "AVANCE DE MES ADELANTADO" in ventana._barra_fecha_ficticia.text()
-    assert "11/2026" in ventana._barra_fecha_ficticia.text()
+    texto = _texto_completo_barra_fecha_ficticia(ventana)
+    assert "AVANCE DE MES ADELANTADO" in texto
+    assert "11/2026" in texto
 
 
 def test_sin_secciones_no_falla(qtbot, conn):

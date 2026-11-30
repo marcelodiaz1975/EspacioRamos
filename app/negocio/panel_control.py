@@ -26,7 +26,7 @@ from app.negocio.dias import (
 )
 from app.negocio.estadisticas import _horas_regulares_semanales_en_fecha, calcular_ocupacion
 from app.negocio.feriados import es_feriado_relevante
-from app.negocio.liquidaciones import calcular_liquidacion
+from app.negocio.liquidaciones import CATEGORIAS_CON_LIQUIDACION_MENSUAL, calcular_liquidacion
 from app.pdf.estilos import clave_orden_unidad
 from app.repositorio.registro import obtener_repositorio
 
@@ -251,18 +251,24 @@ class DesgloseLiquidaciones:
 
 def _desglose_liquidaciones_periodo(conn: sqlite3.Connection, periodo: str) -> DesgloseLiquidaciones:
     """Recalcula la liquidación de cada profesional con `calcular_
-    liquidacion` (AHORA, con los datos y valores vigentes) para cada
-    profesional con una liquidación emitida este período (última
-    emisión de cada uno) — puede no coincidir centavo a centavo con el
-    `MontoGenerado` ya FROZEN en `LiquidacionEmitida` si algo cambió
-    después de emitida (ej. un aumento de tarifas), mismo caso ya
-    documentado para "Monto por reservas regulares"/"aisladas" en
-    rondas anteriores, pero sirve para explicar de un vistazo de dónde
-    sale cada concepto. Categoría E (se consolida en la liquidación de
-    su R) y categoría B (nunca se liquida) no tienen una liquidación
-    propia — `calcular_liquidacion` las rechaza con `ValueError`, se
-    ignoran acá (su aporte ya está contado en la liquidación del R que
-    las consolida).
+    liquidacion` (AHORA, con los datos y valores vigentes) para TODO
+    profesional categoría R (`CATEGORIAS_CON_LIQUIDACION_MENSUAL`), haya
+    emitido o no todavía su liquidación de este período — pedido
+    explícito de la clienta: "quiero que lo que aparezca ahí sea en
+    base a los montos a generar, no importa si se emitieron o no las
+    liquidaciones" (antes se acotaba a `LiquidacionEmitida WHERE
+    Periodo = periodo`, así que un profesional sin emitir todavía
+    quedaba afuera de este cuadrito aunque ya tuviera reservas/cargos
+    del mes cargados). Puede no coincidir centavo a centavo con el
+    `MontoGenerado` ya FROZEN en una `LiquidacionEmitida` existente si
+    algo cambió después de emitida (ej. un aumento de tarifas), mismo
+    caso ya documentado para "Monto por reservas regulares"/"aisladas"
+    en rondas anteriores, pero sirve para explicar de un vistazo de
+    dónde sale cada concepto. Categoría E (se consolida en la
+    liquidación de su R) y categoría B (nunca se liquida) no tienen una
+    liquidación propia — `calcular_liquidacion` las rechaza con
+    `ValueError`, se ignoran acá (su aporte ya está contado en la
+    liquidación del R que las consolida).
 
     `otros_ajustes` junta los conceptos más raros de una liquidación,
     sin línea propia en el cuadrito (pedido explícito de la clienta):
@@ -283,9 +289,11 @@ def _desglose_liquidaciones_periodo(conn: sqlite3.Connection, periodo: str) -> D
     nacional/día no laborable activo (`es_feriado_relevante`, mismo
     criterio que ya usa el descuento de feriados) suma a `feriados_
     trabajados` en vez de a `aisladas_en_liquidaciones`."""
+    marcadores = ", ".join("?" for _ in CATEGORIAS_CON_LIQUIDACION_MENSUAL)
     ids = [
         f["IdProfesional"] for f in conn.execute(
-            "SELECT IdProfesional FROM LiquidacionEmitida WHERE Periodo = ? GROUP BY IdProfesional", (periodo,),
+            f"SELECT IdProfesional FROM Profesional WHERE CategoriaProfesional IN ({marcadores})",
+            CATEGORIAS_CON_LIQUIDACION_MENSUAL,
         ).fetchall()
     ]
     monto_neto_reservas_regulares = 0.0

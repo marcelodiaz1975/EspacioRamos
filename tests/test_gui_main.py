@@ -3,7 +3,9 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.pantallas.archivos_y_listas import PantallaArchivosYListas
-from gui_main import construir_secciones, instalar_traduccion_es
+from app.negocio.backup import modo_sin_sincronizar_activo
+from app.repositorio.registro import obtener_repositorio
+from gui_main import _abrir_en_solo_lectura, construir_secciones, instalar_traduccion_es
 
 
 @pytest.fixture
@@ -12,6 +14,38 @@ def conn(tmp_path):
     sembrar_valores_por_defecto(connection)
     yield connection
     connection.close()
+
+
+def test_abrir_en_solo_lectura_copia_el_archivo_y_no_toca_el_original(tmp_path):
+    """Pedido explícito de la clienta: la opción "Ver solo lectura" del
+    cartel de base desactualizada tiene que poder usarse sin que nada
+    de lo que se haga en esa sesión llegue a tocar ni el archivo viejo
+    original ni (sobre todo) nada sincronizado — se arma sobre una
+    copia descartable en una carpeta temporal."""
+    db_path = tmp_path / "test.db"
+    conn_original = init_database(db_path)
+    sembrar_valores_por_defecto(conn_original)
+    obtener_repositorio(conn_original, "Edificio").crear(Nombre="Original")
+    conn_original.commit()
+    conn_original.close()
+    tamano_original = db_path.stat().st_size
+
+    conn, copia = _abrir_en_solo_lectura(db_path)
+
+    assert copia != db_path
+    assert copia.parent != db_path.parent
+    assert obtener_repositorio(conn, "Edificio").listar()[0]["Nombre"] == "Original"
+    # Esta sesión queda bloqueada para generar backups (mismo mecanismo
+    # que el modo "sin sincronizar" persistente, aplicado sobre la
+    # copia, nunca sobre el archivo real).
+    assert modo_sin_sincronizar_activo(copia) is True
+    assert modo_sin_sincronizar_activo(db_path) is False
+
+    # Escribir en la copia (simula trabajar la sesión) no toca el original.
+    obtener_repositorio(conn, "Edificio").crear(Nombre="Nuevo en la copia")
+    conn.commit()
+    conn.close()
+    assert db_path.stat().st_size == tamano_original
 
 
 def test_todas_las_secciones_tienen_ayuda_cargada():

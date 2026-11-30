@@ -303,6 +303,38 @@ def test_desglose_liquidaciones_no_duplica_profesionales_con_varias_reemisiones(
     assert desglose.total == pytest.approx(liq.monto_generado)
 
 
+def test_desglose_liquidaciones_incluye_profesional_que_todavia_no_emitio_su_liquidacion(conn):
+    """Pedido explícito de la clienta: "quiero que lo que aparezca ahí
+    sea en base a los montos a generar, no importa si se emitieron o
+    no las liquidaciones" — antes el desglose se acotaba a `Liquidacion
+    Emitida WHERE Periodo = periodo`, así que un profesional R con
+    reservas cargadas pero sin emitir todavía su liquidación de este
+    período quedaba afuera de este cuadrito."""
+    from app.negocio.liquidaciones import calcular_liquidacion
+
+    _fijar_fecha(conn, "2026-08-15")
+    periodo = "2026-08"
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraRegularActual=1000,
+    )
+    id_prof = _profesional(conn)
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01",
+    )
+    # Ninguna LiquidacionEmitida para este profesional/período.
+    assert conn.execute(
+        "SELECT * FROM LiquidacionEmitida WHERE IdProfesional = ? AND Periodo = ?", (id_prof, periodo),
+    ).fetchone() is None
+
+    liq = calcular_liquidacion(conn, id_profesional=id_prof, periodo=periodo)
+    desglose = calcular_estadisticas_principales(conn).desglose_liquidaciones
+    assert desglose.total == pytest.approx(liq.monto_generado)
+    assert desglose.total > 0
+
+
 def test_desglose_liquidaciones_feriados_vacaciones_aisladas_y_cuotas(conn):
     """Pedido explícito de la clienta: después de preguntar por qué
     "Monto por reservas regulares" + "Monto por reservas aisladas" no

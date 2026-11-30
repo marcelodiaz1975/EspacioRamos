@@ -120,6 +120,30 @@ def test_fuera_de_liquidacion_periodo_desglosa_tres_conceptos_y_acota_el_cobrado
     assert fuera.cobrado == pytest.approx(9000.0)  # acotado, no los 9500 pagados
 
 
+def test_fuera_de_liquidacion_periodo_cuenta_aisladas_aunque_no_se_haya_enviado_el_mensaje(conn, consultorio):
+    """Pedido explícito de la clienta: las horas aisladas de un
+    profesional categoría A tienen que contarse en las estadísticas del
+    Panel de control apenas la reserva está Confirmada en la grilla —
+    estando el profesional en celeste (mensaje de detalle todavía sin
+    generar/enviar) o en azul (ya enviado) en el Centro de mensajería,
+    no solo después de marcarlo como enviado. No hace falta ningún
+    cambio de código: `fuera_de_liquidacion_periodo` ya lee directo
+    `ReservaAislada.Estado == 'Confirmada'`, sin mirar `EstadoMensajeria`
+    — este test deja la garantía explícita."""
+    id_prof_a = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Celeste")
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof_a, IdConsultorio=consultorio, Fecha="2026-08-05", HoraInicio=9, HoraFin=11,
+    )
+    # Ningún EstadoMensajeria para este profesional/período: sigue
+    # "celeste" (Mensaje 1 sin generar todavía).
+    assert conn.execute(
+        "SELECT * FROM EstadoMensajeriaPeriodo WHERE IdProfesional = ? AND Periodo = ?", (id_prof_a, PERIODO),
+    ).fetchone() is None
+
+    fuera = fuera_de_liquidacion_periodo(conn, PERIODO)
+    assert fuera.aisladas_normales == pytest.approx(2 * VALOR_HORA_AISLADA)
+
+
 def test_total_gastos_periodo_incluye_generales_sin_filtro(conn):
     obtener_repositorio(conn, "GastoOperativo").crear(
         Periodo=PERIODO, Categoria="Alquiler", Monto=5000, Alcance="Espacio general",

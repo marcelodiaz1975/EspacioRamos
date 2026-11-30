@@ -22,7 +22,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from app.negocio.dias import DIAS_SEMANA, sumar_meses, ultimo_dia_mes
+from app.negocio.dias import DIAS_SEMANA, fecha_real, sumar_meses, ultimo_dia_mes
 from app.negocio.feriados import feriados_relevantes_periodo
 from app.negocio.formato import fecha_corta, hora_fmt, mes_texto
 from app.negocio.liquidaciones import CATEGORIAS_CON_LIQUIDACION_MENSUAL
@@ -534,6 +534,7 @@ def _lineas_reservas_aisladas(
 
 def _lineas_reservas_extraordinarias(
     filas: list[sqlite3.Row], *, incluir_consultorio: bool, incluir_unidad: bool, incluir_edificio: bool,
+    mostrar_monto: bool = True,
 ) -> tuple[list[str], float]:
     """Reserva extraordinaria (categorías A y R, pedido de la clienta): el
     monto es el que tipeó el operador a mano (`MontoExtraordinario`), no
@@ -548,7 +549,13 @@ def _lineas_reservas_extraordinarias(
     A diferencia de `_lineas_reservas_aisladas`, nunca se agrupa ni se
     combina entre sí (cada una describe un cobro distinto, fundir dos
     ítems distintos en una sola línea les haría perder sentido) — una
-    línea por cada una, ordenadas por fecha."""
+    línea por cada una, ordenadas por fecha.
+
+    `mostrar_monto=False` (recordatorio de reservas del mes anterior
+    todavía no transcurridas, ver `mensaje_detalle_reserva_aislada`):
+    omite el importe de la línea, igual que `monto_fn=None` hace para
+    una reserva normal en `_lineas_reservas_aisladas` — el total
+    devuelto sigue calculándose igual, solo no se imprime en el texto."""
     lineas: list[str] = []
     total = 0.0
     for f in sorted(filas, key=lambda f: (f["Fecha"], f["HoraInicio"])):
@@ -557,9 +564,10 @@ def _lineas_reservas_extraordinarias(
         lugar = _lugar_reserva(f, incluir_consultorio, incluir_unidad, incluir_edificio)
         sufijo_lugar = f" {lugar}" if lugar else ""
         monto = f["MontoExtraordinario"] or 0.0
+        sufijo_monto = f" {_moneda(monto)}" if mostrar_monto else ""
         lineas.append(
             f"+ {dia_semana} {fecha_corta(f['Fecha'])} de {horario}{sufijo_lugar} "
-            f"- {f['ItemExtraordinario']} {_moneda(monto)}"
+            f"- {f['ItemExtraordinario']}{sufijo_monto}"
         )
         total += monto
     return lineas, total
@@ -740,26 +748,46 @@ def mensaje_detalle_reserva_aislada(
     prefijo_mes = f"{anio:04d}-{mes:02d}-"
     del_mes = [f for f in filas if f["Fecha"].startswith(prefijo_mes)]
     posteriores = [f for f in filas if f["Fecha"] > f"{anio:04d}-{mes:02d}-31"]
+    # Reservas del MES ANTERIOR al período de este mensaje, pero todavía
+    # iguales o posteriores a la fecha real de hoy — pedido explícito de
+    # la clienta: siguen figurando como recordatorio ("ya pasé todo el
+    # mes" no aplica para una fecha que ni siquiera llegó), pero SIN
+    # importe, porque ese importe ya quedó sumado dentro de "Saldo
+    # pendiente mes anterior" (la liquidación de ese período ya se
+    # cerró con el avance de mes). Ejemplo de la clienta: parada en
+    # diciembre con fecha real 29/11 y reservas de noviembre el 15/11 y
+    # el 29/11 — solo la del 29/11 (>= fecha real) entra acá, la del
+    # 15/11 (ya pasada de verdad) no se menciona más.
+    prefijo_mes_anterior = f"{sumar_meses(periodo, -1)}-"
+    hoy_real = fecha_real(conn).isoformat()
+    anteriores_recientes = [
+        f for f in filas if f["Fecha"].startswith(prefijo_mes_anterior) and f["Fecha"] >= hoy_real
+    ]
     # Las extraordinarias se cobran con el ítem de texto libre que tipeó
     # el operador, no con el cálculo hora×tarifa de las demás — se
     # separan ANTES de pasar por `_lineas_reservas_aisladas` (que asume
     # ese cálculo) y se formatean aparte con `_lineas_reservas_
     # extraordinarias`, pero siguen contando para la mención de edificio
-    # más abajo (quedan en `del_mes`/`posteriores`, sin sacarlas de ahí).
+    # más abajo (quedan en `del_mes`/`posteriores`/`anteriores_recientes`,
+    # sin sacarlas de ahí).
     del_mes_normales = [f for f in del_mes if not f["EsExtraordinaria"]]
     del_mes_extraordinarias = [f for f in del_mes if f["EsExtraordinaria"]]
     posteriores_normales = [f for f in posteriores if not f["EsExtraordinaria"]]
     posteriores_extraordinarias = [f for f in posteriores if f["EsExtraordinaria"]]
+    anteriores_recientes_normales = [f for f in anteriores_recientes if not f["EsExtraordinaria"]]
+    anteriores_recientes_extraordinarias = [f for f in anteriores_recientes if f["EsExtraordinaria"]]
 
-    # 0. dirección de cada edificio involucrado (del mes y posteriores),
-    # arriba de todo el detalle — pedido explícito de la clienta: "que
-    # tengan siempre la dirección a mano", una línea por edificio
-    # mostrado en el texto (ya no solo cuando hay más de uno, como la
-    # versión anterior de esta misma sección — que vivía al pie del
-    # mensaje). Ver docstring: regla propia de este mensaje, acotada a
-    # cuántos edificios distintos aparecen EN ÉL, no a la "regla del
-    # edificio" general del sistema.
-    edificios_mencionados: dict[int, sqlite3.Row] = {f["IdEdificio"]: f for f in del_mes + posteriores}
+    # 0. dirección de cada edificio involucrado (anteriores recientes,
+    # del mes y posteriores), arriba de todo el detalle — pedido
+    # explícito de la clienta: "que tengan siempre la dirección a
+    # mano", una línea por edificio mostrado en el texto (ya no solo
+    # cuando hay más de uno, como la versión anterior de esta misma
+    # sección — que vivía al pie del mensaje). Ver docstring: regla
+    # propia de este mensaje, acotada a cuántos edificios distintos
+    # aparecen EN ÉL, no a la "regla del edificio" general del sistema.
+    edificios_mencionados: dict[int, sqlite3.Row] = {
+        f["IdEdificio"]: f for f in anteriores_recientes + del_mes + posteriores
+    }
     incluir_edificio_inline = incluir_edificio and len(edificios_mencionados) > 1
     if incluir_edificio and edificios_mencionados:
         for e in edificios_mencionados.values():
@@ -813,6 +841,22 @@ def mensaje_detalle_reserva_aislada(
             monto = ll["MontoReintegrado"] or 0.0
             lineas.append(f"- Reintegro depósito llave {lugar_llave} {_moneda(-monto)}")
             total_llaves -= monto
+
+    # 1.5. recordatorio de reservas del mes anterior todavía no
+    # transcurridas (ver más arriba, `anteriores_recientes`) — SIN
+    # importe, van antes de las del mes en curso porque son
+    # cronológicamente anteriores.
+    if anteriores_recientes:
+        lineas_anteriores, _ = _lineas_reservas_aisladas(
+            anteriores_recientes_normales, incluir_consultorio=incluir_consultorio, incluir_unidad=incluir_unidad,
+            incluir_edificio=incluir_edificio_inline, combinar_misma_unidad=combinar_misma_unidad,
+            combinar_distintas_unidades=combinar_distintas_unidades,
+        )
+        lineas_anteriores_extraordinarias, _ = _lineas_reservas_extraordinarias(
+            anteriores_recientes_extraordinarias, incluir_consultorio=incluir_consultorio,
+            incluir_unidad=incluir_unidad, incluir_edificio=incluir_edificio_inline, mostrar_monto=False,
+        )
+        lineas += ["_RECORDATORIO MES ANTERIOR_"] + lineas_anteriores + lineas_anteriores_extraordinarias
 
     # 2. reservas del mes con valor, cronológicas.
     lineas_reservas, total_reservas = _lineas_reservas_aisladas(
@@ -906,7 +950,9 @@ def mensaje_detalle_reserva_aislada(
     # "_{nombre_profesional}_" en la plantilla (`plantillas_texto.
     # DEFAULT_DETALLE_RESERVA_AISLADA`) y "*SALDO A ABONAR: ...*" en
     # negrita más arriba.
-    unidades_mencionadas: dict[int, sqlite3.Row] = {f["IdUnidad"]: f for f in del_mes + posteriores}
+    unidades_mencionadas: dict[int, sqlite3.Row] = {
+        f["IdUnidad"]: f for f in anteriores_recientes + del_mes + posteriores
+    }
     lineas_placas: list[str] = []
     for u in unidades_mencionadas.values():
         placa = next(

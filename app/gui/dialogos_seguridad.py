@@ -148,16 +148,51 @@ class DialogoBaseDesactualizada(QDialog):
     `app.negocio.backup.hay_backup_mas_reciente_sin_sincronizar` detecta
     que la base local de esta máquina quedó atrás de un backup generado
     por otra instalación y ya sincronizado por Drive acá (ver CLAUDE.md,
-    sección "Backup y sincronización"). Pedido explícito de la clienta:
-    "casi que me obligue a levantar y a usar lo sincronizado" — por eso
-    no hay ningún botón de "seguir igual" a la vista; la única vía de
-    escape ("Continuar sin sincronizar") pide la contraseña maestra.
+    sección "Backup y sincronización") — el mismo chequeo dispara
+    también si se reemplaza a mano el archivo de base de datos por una
+    copia vieja en la carpeta donde arranca el programa (pedido
+    explícito de la clienta, caso "perdí el acceso a la cuenta de
+    Drive, quiero poder levantar esta copia vieja igual"): la base vieja
+    "dice ser" más antigua que el backup más nuevo que YA está en el
+    disco local sincronizado, sin necesitar ningún acceso a la cuenta
+    de Drive para detectarlo.
+
+    Pedido explícito de la clienta, cuatro caminos (ampliación de la
+    única vía de escape anterior, "Continuar sin sincronizar", que
+    mezclaba dos intenciones distintas en un solo botón):
+
+    1. **Restaurar y continuar** (ya existía): elige la carpeta
+       sincronizada y restaura el backup más nuevo — el camino
+       recomendado, sigue por delante.
+    2. **Ver solo lectura**: entra con ESTA copia vieja tal cual, sin
+       contraseña (no hace falta: no puede dañar nada), pero sobre una
+       COPIA TEMPORAL descartable — ver `gui_main._abrir_en_solo_
+       lectura` para el motivo técnico de por qué es una copia y no un
+       archivo SQLite abierto en modo de solo lectura real (las
+       migraciones de arranque necesitan poder escribir). Lo que se
+       haga en esa sesión no persiste en ningún lado: ni en el archivo
+       viejo, ni (sobre todo) en el sincronizado — se descarta al
+       cerrar, y la próxima vez que se abra el programa (con el mismo
+       archivo viejo todavía en su lugar) vuelve a aparecer este mismo
+       cartel.
+    3. **Pisar lo sincronizado con esta copia** (nuevo, el más
+       peligroso de los cuatro): hace que ESTA copia vieja pase a ser la
+       versión "oficial" que van a ver TODAS las instalaciones a partir
+       de ahora — genera un backup nuevo con los datos de esta copia y
+       lo sube a la carpeta sincronizada, más reciente que cualquier
+       otro que hubiera ahí. Dos pantallas de alerta previas (`QMessage
+       Box.warning` con Sí/No, default en No) más contraseña maestra
+       obligatoria — ningún otro camino de este cartel pide los dos
+       pasos de confirmación, solo este, por ser el único que de verdad
+       puede hacer perder datos de otras instalaciones.
+    4. **Salir del programa** (ya existía): aborta el ingreso.
 
     No actúa sobre la base directamente — deja la decisión en
-    `self.accion` ("restaurar"/"sin_sincronizar") para que `gui_main.
-    main()` la ejecute, con la conexión vieja ya cerrada antes de tocar
-    el archivo (reescribirlo con una conexión todavía abierta encima
-    puede fallar, sobre todo en Windows)."""
+    `self.accion` ("restaurar"/"solo_lectura"/"pisar_sincronizado") para
+    que `gui_main.main()` la ejecute, con la conexión vieja ya cerrada
+    antes de tocar el archivo cuando corresponda (reescribirlo con una
+    conexión todavía abierta encima puede fallar, sobre todo en
+    Windows)."""
 
     def __init__(self, conn: sqlite3.Connection, nombre_backup: str, parent=None):
         super().__init__(parent)
@@ -175,8 +210,8 @@ class DialogoBaseDesactualizada(QDialog):
         etiqueta = QLabel(
             "Se encontró un backup más nuevo que esta base, sincronizado desde otra instalación "
             f"({nombre_backup}).\n\n"
-            "Por seguridad, hay que restaurarlo antes de continuar — así se evita que la información "
-            "de esta máquina pise a la más actualizada."
+            "Por seguridad, lo recomendado es restaurarlo antes de continuar — así se evita que la "
+            "información de esta máquina pise a la más actualizada."
         )
         etiqueta.setWordWrap(True)
         layout.addWidget(etiqueta)
@@ -186,10 +221,15 @@ class DialogoBaseDesactualizada(QDialog):
         boton_restaurar.clicked.connect(self._elegir_restaurar)
         layout.addWidget(boton_restaurar)
 
-        boton_sin_sincronizar = QPushButton("Continuar sin sincronizar")
-        boton_sin_sincronizar.setObjectName("botonSecundario")
-        boton_sin_sincronizar.clicked.connect(self._elegir_sin_sincronizar)
-        layout.addWidget(boton_sin_sincronizar)
+        boton_solo_lectura = QPushButton("Ver solo lectura (copia temporal)")
+        boton_solo_lectura.setObjectName("botonSecundario")
+        boton_solo_lectura.clicked.connect(self._elegir_solo_lectura)
+        layout.addWidget(boton_solo_lectura)
+
+        boton_pisar = QPushButton("Pisar lo sincronizado con esta copia")
+        boton_pisar.setObjectName("botonSecundario")
+        boton_pisar.clicked.connect(self._elegir_pisar_sincronizado)
+        layout.addWidget(boton_pisar)
 
         boton_salir = QPushButton("Salir del programa")
         boton_salir.setObjectName("botonSecundario")
@@ -202,23 +242,46 @@ class DialogoBaseDesactualizada(QDialog):
         self.accion = "restaurar"
         self.accept()
 
-    def _elegir_sin_sincronizar(self) -> None:
+    def _elegir_solo_lectura(self) -> None:
+        self.accion = "solo_lectura"
+        self.accept()
+
+    def _elegir_pisar_sincronizado(self) -> None:
+        if QMessageBox.warning(
+            self, "Pisar lo sincronizado",
+            "Esto va a reemplazar el backup sincronizado por Drive — el que usan TODAS las instalaciones, "
+            "no solo esta — con los datos de esta copia vieja. Cualquier avance que no esté en esta copia "
+            "se pierde para todo el mundo, no solo para esta máquina.\n\n"
+            "¿Entendés el riesgo y querés seguir?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        if QMessageBox.warning(
+            self, "Pisar lo sincronizado",
+            "Última confirmación: esta acción NO SE PUEDE DESHACER. Apenas confirmes, lo que hoy ven "
+            "sincronizado las demás instalaciones queda reemplazado por esta copia vieja.\n\n"
+            "¿Confirmás que querés pisarlo?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
         if not hay_contrasena_maestra(self.conn):
             QMessageBox.warning(
-                self, "Continuar sin sincronizar",
+                self, "Pisar lo sincronizado",
                 "No hay una contraseña maestra configurada todavía en esta base — no se puede habilitar "
-                "esta vía de escape.",
+                "esta acción.",
             )
             return
         contrasena, confirmado = QInputDialog.getText(
-            self, "Continuar sin sincronizar", "Contraseña maestra:", QLineEdit.EchoMode.Password,
+            self, "Pisar lo sincronizado", "Contraseña maestra:", QLineEdit.EchoMode.Password,
         )
         if not confirmado:
             return
         if not verificar_contrasena_maestra(self.conn, contrasena):
-            QMessageBox.warning(self, "Continuar sin sincronizar", "Contraseña incorrecta.")
+            QMessageBox.warning(self, "Pisar lo sincronizado", "Contraseña incorrecta.")
             return
-        self.accion = "sin_sincronizar"
+        self.accion = "pisar_sincronizado"
         self.accept()
 
 
