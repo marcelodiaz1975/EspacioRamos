@@ -791,3 +791,294 @@ Movimientos subida a continuación directa de la fila de arriba, y el
 filtro de profesional al costado de la etiqueta "Movimientos de
 llaves" con el mismo formato que "Stock de llaves por profesional".
 
+## Avance de mes: sacar pregunta de aumento + Procesando + bug del badge de período
+
+Siete pedidos de la clienta sobre "Avanzar de mes" (Panel de control) y
+la solapa Aumentos:
+
+> "La pregunta para evaluar un aumento al querer avanzar de mes sacala.
+> Estoy en noviembre, quiero pasar a diciembre, me ofrecer un aumento
+> para noviembre, no me sirve el recordatorio, ya pasé todo el mes y
+> sería una locura impementar un aumento cuando precisamente lo que
+> quiero es pasar a una nueva etapa. La pregunta de confirmar el avance
+> transpasando todos los saldos y todo eso si dejala. Agregame el
+> relojito de arena y la leyenda de procesando mientras hace todo lo que
+> tiene que hacer. No me actualizó abajo en el borde inferior derecho el
+> período al terminar el proceso. Quise aplicar aumentos apenas avancé
+> de mes, el período que me ofrecía era el anterior, el 2026-11, tiene
+> que pasar al 2026-12, que es adonde ahora estoy parado. Cerré el
+> sistema y me pasó a ese mes, pero para evitar errores y confusiones
+> que me lo cambie de entrada. No se pueden modificar valores del
+> períodos anteriores o posteriores, solo del mes en el cual estoy
+> parado. Revisando bien, me aplicó los aumentos sin el cartel de alerta
+> de proceso completado. Que aparezca el cartel."
+
+### 1-2. Sacar la pregunta de "¿evaluar un aumento?", dejar la confirmación del avance
+
+`_avanzar_mes` (`app/gui/pantallas/panel_control.py`) tenía, antes de la
+confirmación de avance, una pregunta "¿Querés evaluar un aumento...?"
+que cancelaba el avance si se respondía que sí — eliminada entera (no
+tiene sentido ofrecer un aumento para el período que se está cerrando).
+La confirmación del avance en sí (traspaso de saldos, cuotas, snapshot)
+sigue sin cambios. `porcentaje_aumento_del_periodo` queda sin usar en
+este archivo (se saca del import) — `avanzar_mes` (negocio) lo sigue
+consultando solo por su cuenta para el snapshot, sin que la GUI tenga
+que pasárselo.
+
+### 3. Indicador "Procesando..." durante el avance
+
+`avanzar_mes(...)` se envuelve en `with Procesando(self, "Avanzando de
+mes..."):` (mismo widget compartido que ya usa Configuración general
+para "Regenerando liquidaciones...") — es un único paso, no un loop, así
+que no hay `tick()` por vuelta: el cartel se muestra al entrar (ya fuerza
+un `processEvents()`) y se cierra solo al salir del `with`, cubriendo
+toda la duración del proceso.
+
+### 4. Bug real: el badge de período no se actualizaba sin cambiar de Sección
+
+`VentanaPrincipal._actualizar_badge_periodo` (barra de estado) solo se
+llama desde `_cambiar_seccion` — avanzar de mes sin salir de Panel de
+control nunca disparaba ese refresco, así que el badge quedaba con el
+período viejo hasta reiniciar la app o cambiar de Sección. Fix: al final
+de `_avanzar_mes`, `getattr(self.window(), "_actualizar_badge_periodo",
+None)` (y lo mismo para `_actualizar_barra_fecha_ficticia`, por las
+dudas de que el avance haya destrabado el aviso de "avance adelantado")
+— `getattr` con default porque esta pantalla también se instancia sola
+en los tests, sin ventana principal real detrás (mismo criterio que
+`lista_espera.py`/`self.window()`).
+
+### 5-6-7. Aumentos: período fijo no editable + bug real de alerta faltante
+
+`_PanelAumentos.campo_periodo` (solapa Aumentos) era texto libre: se
+podía tipear cualquier período, sin relación con el vigente. Esto
+explicaba los tres puntos juntos: el campo no se refrescaba solo al
+volver a entrar a la solapa (`showEvent` nunca llamaba `actualizar()`,
+solo `reiniciar()`/F5 lo hacía) — avanzar de mes en otra pantalla y
+volver a Aumentos seguía mostrando el período viejo; y, al confirmar un
+aumento para ese período ya cerrado/posterior, `confirmar_aumento` podía
+llegar a `emitir_liquidacion`, que rechaza (`ValueError`) reemitir un
+período que ya no es el actual/siguiente (DC-08 §6.2) — la excepción
+cortaba `_confirmar` ANTES de la `QMessageBox.information` final, dejando
+la sensación de "se aplicó sin ningún cartel" (los valores de consultorio
+y el `AumentoAplicado` sí habían quedado escritos, por delante de ese
+punto del método).
+
+Fix de raíz, pedido explícito de la clienta ("no se pueden modificar
+valores de períodos anteriores o posteriores, solo del mes en el cual
+estoy parado"): `campo_periodo` pasa a `setReadOnly(True)` — ya no se
+puede tipear otro período, solo se MUESTRA el vigente. Se saca del
+`_foco` chain (no tiene sentido tabular a un campo sin nada para
+escribir — mismo criterio que `campo_saldo_anterior`/`campo_saldo_actual`
+de Liquidación, también readonly y también afuera de su cadena).
+`showEvent` ahora llama a `_actualizar_periodo()` (refactor de la línea
+que ya tenía `actualizar()`) antes de poner el foco en `combo_localidad`
+(el primero de la cadena real) — a diferencia de un filtro elegido a
+mano, mostrar el período vigente actualizado en cada entrada a la solapa
+no le pisa ninguna decisión al operador (ya no hay nada que decidir ahí).
+`_simular`/`_confirmar` dejan de leer `campo_periodo.text()` y usan
+`periodo_actual(conn)` directo — con el campo fijo, son lo mismo, pero
+así la lógica ya no depende de que el campo visual esté sincronizado.
+
+Como red de protección adicional (el escenario de arriba debería quedar
+descartado de por sí con el campo fijo, pero por si el período operativo
+avanza mientras la solapa sigue abierta sin volver a mostrarse):
+`_confirmar` envuelve el `confirmar_aumento(...)` en `try/except
+ValueError`, mostrando `QMessageBox.warning` con el mensaje de la
+excepción en vez de dejarla propagarse sin ningún aviso.
+
+Tests nuevos/actualizados: `tests/test_gui_panel_control.py`
+(`test_avanzar_mes_avanza_sin_preguntar_por_aumentos` reemplaza los tres
+tests viejos de la pregunta de aumentos; `test_avanzar_mes_refresca_el_
+badge_de_periodo_sin_cambiar_de_seccion`, con `date.today()` fijado a
+mano, mismo criterio que el test de bloqueo de avance adelantado —
+`ModoFechaFicticia` no sirve acá porque `periodo_actual` ignora
+`PeriodoOperativoActual` mientras esa fecha ficticia está activa; los dos
+tests de "vencidos" actualizados a 2 respuestas en vez de 3).
+`tests/test_gui_aumentos.py`: `test_campo_periodo_no_es_editable`,
+`test_mostrar_de_nuevo_la_solapa_refresca_el_periodo_sin_perder_lo_demas`,
+`test_confirmar_aumento_muestra_alerta_si_confirmar_aumento_falla`
+(`confirmar_aumento` mockeado para lanzar `ValueError`, confirma el
+`QMessageBox.warning`); `test_foco_se_mantiene_igual_tras_volver_a_una_
+columna` actualizado (sin `campo_periodo` en la cadena). pyflakes limpio.
+Suite conjunta de `test_gui_panel_control.py`/`test_gui_aumentos.py`/
+`test_aumentos.py`/`test_avance_mes.py`: 184 passed, 3 failed — los 3
+son los ya documentados de `test_avance_mes.py` por el reloj real del
+sandbox (ver "Fallos conocidos del sandbox/contenedor" más arriba).
+
+## Días especiales: % configurable por Tipo + override puntual por fecha (bug real: "Puente turístico" no descontaba)
+
+Bug real reportado por la clienta, con su base real adjunta para
+investigar:
+
+> "No me incluyó el descuento por un día especial que tengo seteado
+> como 'Puente turístico', para el caso del lunes 7/12. Es porque no
+> está configurado como opción en la solapa 'Valores y liquidación'
+> como si lo están los feriados y los días no laborable. Agregame un
+> campo en configuración para ponerle el porcentaje a cada día especial
+> de estos, y agregame un campo extra genérico como para mes a mes tener
+> la opción de poner un porcentaje raro a un día raro que quiera
+> configurar por si acaso."
+
+Investigado contra la base real adjunta: el 2026-12-07 (lunes) tenía
+`Tipo="Puente turístico"` en `FechasEspeciales` — `TIPOS_QUE_DESCUENTAN_100`
+(`app/negocio/feriados.py`, antes de esta ronda) era una tupla fija con
+solo `"Feriado nacional"`/`"Día no laborable"`, así que cualquier otro
+Tipo de la lista editable "TipoFechaEspecial" (abierta — el seed default
+ya trae "Paro general"/"Paro de transporte"/"Asueto extraordinario"/
+"Puente turístico" además de esos dos) quedaba silenciosamente afuera
+del descuento, sin ningún aviso — el propio comentario de
+`crud_generico.Campo.combo_editable` ya documentaba el riesgo: "un valor
+fuera de catálogo ahí rompe en silencio el descuento del 100%".
+
+Tres pedidos juntos, confirmados con la clienta antes de tocar código
+(`AskUserQuestion`): (1) un % dinámico por cada Tipo de la lista
+editable, no un par de campos fijos más; (2) un campo % opcional en cada
+fila de Fechas especiales, que pisa el % de su Tipo solo para esa fecha;
+(3) el alcance de "no se pueden modificar valores de períodos
+anteriores/posteriores" (pedido de la ronda de Aumentos de arriba) es
+solo sobre `campo_periodo` de Aumentos, no sobre esta pantalla.
+
+### Modelo de datos
+
+Tabla nueva `PorcentajeTipoFechaEspecial(Tipo TEXT PRIMARY KEY,
+Porcentaje REAL NOT NULL DEFAULT 0)` — una fila por Tipo configurado,
+0% (no descuenta) para cualquiera sin fila (vía el repositorio genérico,
+que ya soporta cualquier columna de PK por nombre, no solo `Id*` INTEGER
+— `PRAGMA table_info` la detecta sola). Columna nueva `FechasEspeciales.
+PorcentajeOverride` (`REAL`, nullable) para el caso puntual ("un
+porcentaje raro a un día raro").
+
+`CREATE TABLE IF NOT EXISTS` en `schema.sql` alcanza para la tabla nueva
+en una base YA EN USO sin ninguna migración aparte (`init_database`
+corre `executescript(schema_sql)` en cada arranque, antes de `aplicar_
+migraciones` — a diferencia de un cambio de columnas en una tabla
+EXISTENTE, que sí necesita `_COLUMNAS_NUEVAS`/`ALTER TABLE`, una tabla
+con nombre nuevo se crea sola la primera vez que corre). La columna
+`PorcentajeOverride` sí se suma a `_COLUMNAS_NUEVAS` (`app/db/
+migraciones.py`), porque `FechasEspeciales` ya existía antes.
+
+Semilla (`sembrar_porcentajes_tipo_fecha_especial`, `app/db/seed.py`,
+sumada a `sembrar_valores_por_defecto` después de `sembrar_listas_
+editables`): como `PorcentajeTipoFechaEspecial` nace SIEMPRE vacía (tabla
+nueva), el mismo guard `_tabla_vacia` que usan los demás `sembrar_*`
+alcanza tanto para una instalación nueva como para una base ya en uso
+(no hace falta una migración de datos aparte en `migraciones.py`) —
+corre en cada arranque real (`gui_main.py`), una sola vez de verdad.
+Migra "Feriado nacional"/"Día no laborable" con el valor que YA tenían
+en `Configuracion.PorcentajeDescuentoFeriado`/`PorcentajeDescuentoNoLaborable`
+(no se resetea nada cargado); cualquier otro Tipo que ya existiera en la
+lista editable arranca en 0 — preserva el comportamiento exacto de antes
+de esta ronda (esos tipos no descontaban nada). Las dos columnas viejas
+de `Configuracion` se dejan sin tocar en el schema (vestigiales, nadie
+las lee/escribe más) — más simple y menos riesgoso que un `DROP COLUMN`
+para un beneficio nulo.
+
+### Generalización de `app/negocio/feriados.py`
+
+`TIPOS_QUE_DESCUENTAN_100` se reemplaza por tres funciones nuevas:
+`porcentajes_tipo_fecha_especial(conn)` (dict Tipo→%, para TODOS los
+Tipo de la lista, incluidos inactivos), `guardar_porcentaje_tipo_fecha_
+especial(conn, tipo, porcentaje)` (upsert) y `porcentaje_efectivo_fecha_
+especial(conn, fila)` (el override de la fila si está cargado, si no el
+% de su Tipo). `es_feriado_relevante`/`feriados_relevantes_periodo`
+pasan de comparar `Tipo in TIPOS_QUE_DESCUENTAN_100` a `porcentaje_
+efectivo_fecha_especial(...) > 0` — generaliza el concepto de "fecha
+relevante" (coherente en los 7 call sites que ya existían: liquidaciones,
+panel_control, reservas, liquidacion_simulada, oferta_busqueda, mensajes,
+liquidacion_pdf, catalogos — un "Puente turístico" con %>0 ahora también
+cuenta para feriado trabajado, exclusión de Oferta, recordatorios de
+mensajería y el bloqueo de "anular feriado con aisladas confirmadas", no
+solo para el descuento en sí, con el mismo criterio que ya regía para
+Feriado nacional/Día no laborable). Los dos buckets de siempre
+("Descuento feriados" vs. "Descuento no laborables") no cambian: "Feriado
+nacional" va al primero, CUALQUIER otro Tipo (nuevo o viejo) sigue yendo
+al segundo — sin inventar un bucket nuevo por Tipo.
+
+`app/negocio/liquidaciones.py`: `_porcentajes_tipo_fecha` (función
+privada que leía directo de `Configuracion`) se elimina, reemplazada por
+`porcentaje_efectivo_fecha_especial(conn, feriado)` llamada por feriado
+(ya no por Tipo nomás, para que el override de la fila pese). `app/
+negocio/liquidacion_simulada.py` tenía su PROPIA reimplementación
+duplicada de ese mismo cálculo (a propósito, documentado como "para no
+acoplar esta simulación a los internos de la liquidación real") — con
+`porcentaje_efectivo_fecha_especial` ahora pública en `feriados.py`, se
+importa directo en vez de mantener una copia que ya había quedado
+desactualizada (ese duplicado es justo el origen del bug: la liquidación
+SIMULADA nunca heredó el arreglo). `app/gui/pantallas/catalogos.py`:
+`_antes_de_eliminar_fecha_especial` (bloquea anular un feriado con
+aisladas confirmadas) pasa de `Tipo not in TIPOS_QUE_DESCUENTAN_100` a
+`porcentaje_efectivo_fecha_especial(conn, registro) <= 0`.
+
+### GUI
+
+`Campo("PorcentajeOverride", "% especial (opcional)", tipo="numero",
+alineado_derecha=True, ancho_fijo=True)` nuevo en `pantalla_fechas_
+especiales` (`catalogos.py`), entre "Tipo" y "Activo" — mismo patrón ya
+usado para "% Bonificación" en Tipos de licencia (campo `numero` simple,
+sin spinbox, `None` si se deja vacío).
+
+Solapa nueva "Porcentajes de días especiales" en Configuración general
+(`app/gui/pantallas/porcentajes_fecha_especial.py::_PanelPorcentajesTipoFechaEspecial`),
+intercalada entre "Valores y liquidación" y "Archivos y backup" — mismo
+criterio arquitectónico que "Bloques rígidos" (no entra en el formulario
+de campos FIJOS de `_PanelCampos`, porque la cantidad de filas acá es
+dinámica, una por Tipo vigente de la lista editable; arma su propia
+cadena de foco, `self._paneles.append(None)`, sin sumarse al `boton_
+guardar` compartido de Configuración general porque escribe en una
+tabla aparte). Un `QDoubleSpinBox` (0-100%, 2 decimales) por Tipo
+ACTIVO de la lista (`valores_lista`), rearmados en cada `actualizar()`
+por si la lista cambió desde la última vez. Botón propio "Guardar
+porcentajes" (no "Guardar" a secas — el de Configuración general, fuera
+del `QTabWidget`, queda siempre visible debajo de cualquier solapa pero
+no guardaría nada de acá; dos botones con el mismo texto apilados uno
+arriba del otro hubiera sido confuso, se vio en la captura de pantalla
+antes de cerrar la ronda). Mismo criterio de regeneración que
+`configuracion._regenerar_liquidaciones_si_corresponde` (los 7 campos de
+"Valores y liquidación" que afectan un saldo ya liquidado, ahora 5 — ver
+abajo): si algún % cambió, regenera TODAS las liquidaciones ya emitidas
+del período actual con `Procesando`, sin acotar a ningún profesional
+puntual (el cambio es general).
+
+`_CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO`/`_RANGOS_NUMERICOS`/
+`_CAMPOS_PORCENTAJE`/`_GRUPOS` en `configuracion.py` pierden
+`PorcentajeDescuentoFeriado`/`PorcentajeDescuentoNoLaborable` (mudados a
+la solapa nueva, con su propio aviso de regeneración — ya no pasan por
+el mecanismo compartido de "Guardar" de Configuración general).
+
+### Tests
+
+`tests/test_feriados.py`: test existente (`test_feriados_relevantes_
+excluye_domingos_y_puentes`) confirma que "Puente turístico" SIN %
+configurado sigue en 0% (no rompe nada ya probado); nuevos:
+`test_feriados_relevantes_incluye_tipo_con_porcentaje_configurado` (el
+bug real, con % > 0 configurado SÍ cuenta), `test_porcentaje_override_
+pisa_el_porcentaje_del_tipo`, `test_porcentaje_sin_override_usa_el_del_
+tipo`, `test_porcentajes_tipo_fecha_especial_incluye_todos_los_tipos_de_
+la_lista`. `tests/test_liquidaciones.py`/`tests/test_liquidacion_
+simulada.py`: los dos tests que seteaban `Configuracion.
+PorcentajeDescuentoFeriado/NoLaborable` directo pasan a `guardar_
+porcentaje_tipo_fecha_especial`. `tests/test_catalogos.py`: índices de
+columna de Fechas especiales corregidos (Activo pasa de 3 a 4; ancho
+fijo de "% especial" verificado aparte del de "Activo"). `tests/
+test_gui_configuracion.py`: cuenta de solapas (8, no 7) y de `
+panelSolapa` actualizada; el test de "% no admite más de 100" usa
+`RecargoPorcentajeAisladas` (el campo que sacamos ya no existe).
+`tests/test_gui_porcentajes_fecha_especial.py` (nuevo, 5 tests): un
+campo por Tipo con su % guardado, Guardar persiste, un Tipo nuevo en
+Listas editables aparece al reiniciar, Guardar sin cambios no regenera
+nada, Guardar con cambios regenera las liquidaciones ya emitidas del
+período actual.
+
+pyflakes limpio en todos los archivos tocados (`feriados.py`,
+`liquidaciones.py`, `liquidacion_simulada.py`, `catalogos.py`,
+`configuracion.py`, `porcentajes_fecha_especial.py` nuevo, `seed.py`,
+`migraciones.py`, `registro.py`, y los archivos de test). Captura de
+pantalla offscreen (con `hoja_estilos()` aplicada) confirmó visualmente
+la solapa nueva (un % por Tipo, incluidos los cuatro sin configurar
+mostrando 0.00%) y la columna "% especial (opcional)" en Fechas
+especiales mostrando el override de 50.0 cargado a mano para el caso
+real de la clienta. Suite completa del sistema: 3339 passed (antes de
+esta ronda) → ver corrida final conjunta después de este commit para el
+número actualizado; sin nuevos fallos más allá de los ya documentados
+del sandbox/reloj real.
+

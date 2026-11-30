@@ -99,7 +99,7 @@ from app.negocio.dias import (
     primer_dia_mes,
     ultimo_dia_mes,
 )
-from app.negocio.feriados import feriados_relevantes_periodo
+from app.negocio.feriados import feriados_relevantes_periodo, porcentaje_efectivo_fecha_especial
 from app.negocio.formato import decimales_total_liquidacion
 from app.negocio.valores import horas_semanales_vigentes, obtener_porcentaje_descuento, valor_regular_por_rango_dias
 from app.repositorio.registro import obtener_repositorio
@@ -509,19 +509,6 @@ def _fecha_emision_periodo(conn: sqlite3.Connection, id_profesional: int, period
     return max(fechas) if fechas else None
 
 
-def _porcentajes_tipo_fecha(conn: sqlite3.Connection) -> dict[str, float]:
-    """DC-01 §1.3: feriados nacionales y días no laborables tienen
-    parámetros de porcentaje independientes en Configuracion — hoy ambos
-    al 100% por defecto, pero modificables por separado."""
-    cfg = conn.execute(
-        "SELECT PorcentajeDescuentoFeriado, PorcentajeDescuentoNoLaborable FROM Configuracion WHERE IdConfiguracion = 1"
-    ).fetchone()
-    return {
-        "Feriado nacional": cfg["PorcentajeDescuentoFeriado"] if cfg else 100.0,
-        "Día no laborable": cfg["PorcentajeDescuentoNoLaborable"] if cfg else 100.0,
-    }
-
-
 def _monto_feriado_dia(
     conn: sqlite3.Connection, ids: list[int], fecha: str, ids_excluir: frozenset[int], pierde_descuento: bool,
     porcentaje_tipo: float = 100.0,
@@ -542,11 +529,11 @@ def _calcular_descuentos_feriados(
     ids_excluir: frozenset[int], pierde_descuento: bool,
 ) -> tuple[list[ItemFeriado], list[ItemFeriado]]:
     feriados = feriados_relevantes_periodo(conn, anio, mes)
-    porcentajes = _porcentajes_tipo_fecha(conn)
     nacionales, no_laborables = [], []
     for feriado in feriados:
         monto = _monto_feriado_dia(
-            conn, ids, feriado["Fecha"], ids_excluir, pierde_descuento, porcentajes[feriado["Tipo"]],
+            conn, ids, feriado["Fecha"], ids_excluir, pierde_descuento,
+            porcentaje_efectivo_fecha_especial(conn, feriado),
         )
         if monto <= 0:
             continue
@@ -576,13 +563,13 @@ def _calcular_feriados_pendientes(
     if fecha_emision_ant is None:
         return []
     anio_ant, mes_ant = parsear_periodo(periodo_anterior)
-    porcentajes = _porcentajes_tipo_fecha(conn)
     pendientes = []
     for feriado in feriados_relevantes_periodo(conn, anio_ant, mes_ant):
         if feriado["Fecha"] <= fecha_emision_ant:
             continue  # ya estaba en la lista cuando se emitió esa liquidación
         monto = _monto_feriado_dia(
-            conn, ids, feriado["Fecha"], ids_excluir, pierde_descuento, porcentajes[feriado["Tipo"]],
+            conn, ids, feriado["Fecha"], ids_excluir, pierde_descuento,
+            porcentaje_efectivo_fecha_especial(conn, feriado),
         )
         if monto > 0:
             pendientes.append(ItemFeriado(

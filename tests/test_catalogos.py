@@ -318,7 +318,8 @@ def test_fechas_especiales_activo_queda_centralizado(qtbot, conn):
     pantalla = catalogos.pantalla_fechas_especiales(conn)
     qtbot.addWidget(pantalla)
 
-    assert pantalla.tabla_widget.item(0, 3).textAlignment() == Qt.AlignmentFlag.AlignCenter
+    # Columnas: Fecha(0), Descripción(1), Tipo(2), "% especial"(3), Activo(4).
+    assert pantalla.tabla_widget.item(0, 4).textAlignment() == Qt.AlignmentFlag.AlignCenter
 
 
 def test_fechas_especiales_descripcion_y_tipo_se_llevan_el_ancho_sobrante(qtbot, conn):
@@ -334,16 +335,18 @@ def test_fechas_especiales_descripcion_y_tipo_se_llevan_el_ancho_sobrante(qtbot,
     qtbot.waitExposed(pantalla)
 
     ancho_fecha_antes = pantalla.tabla_widget.columnWidth(0)
-    ancho_activo_antes = pantalla.tabla_widget.columnWidth(3)
     ancho_descripcion_antes = pantalla.tabla_widget.columnWidth(1)
     ancho_tipo_antes = pantalla.tabla_widget.columnWidth(2)
+    ancho_porcentaje_antes = pantalla.tabla_widget.columnWidth(3)  # "% especial" (ancho_fijo)
+    ancho_activo_antes = pantalla.tabla_widget.columnWidth(4)
     pantalla.resize(1900, 800)
     qtbot.wait(50)
 
     assert pantalla.tabla_widget.columnWidth(1) > ancho_descripcion_antes  # "Descripción"
     assert pantalla.tabla_widget.columnWidth(2) > ancho_tipo_antes  # "Tipo"
     assert pantalla.tabla_widget.columnWidth(0) == ancho_fecha_antes
-    assert pantalla.tabla_widget.columnWidth(3) == ancho_activo_antes
+    assert pantalla.tabla_widget.columnWidth(3) == ancho_porcentaje_antes
+    assert pantalla.tabla_widget.columnWidth(4) == ancho_activo_antes
 
 
 def test_consultorios_tiene_tamano_de_escritorio_ademas_del_ambiente(qtbot, conn):

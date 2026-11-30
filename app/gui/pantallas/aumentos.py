@@ -325,8 +325,19 @@ class _PanelAumentos(QWidget):
         self.actualizar()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Pedido explícito de la clienta ("que me lo cambie de entrada"
+        — bug real: aplicó un aumento apenas avanzó de mes y el período
+        ofrecido seguía siendo el anterior hasta reiniciar la app):
+        `campo_periodo` ya no es editable (ver `_armar_ui`), así que
+        mostrar el período vigente real cada vez que se vuelve a entrar
+        a la solapa no pisa ninguna elección del operador — a diferencia
+        de un filtro, no hay nada que "perder" acá."""
         super().showEvent(event)
-        self.campo_periodo.setFocus()
+        self._actualizar_periodo()
+        self.combo_localidad.setFocus()
+
+    def _actualizar_periodo(self) -> None:
+        self.campo_periodo.setText(periodo_actual(self.conn))
 
     def reiniciar(self) -> None:
         """F5: `actualizar()` ya vuelve período/Localidad-Edificio-Unidad/
@@ -334,7 +345,7 @@ class _PanelAumentos(QWidget):
         `_valores_manuales`) a su valor inicial, así que alcanza con
         llamarla y devolver el foco al principio de la cadena."""
         self.actualizar()
-        self.campo_periodo.setFocus()
+        self.combo_localidad.setFocus()
 
     def _armar_ui(self) -> None:
         # Pedido explícito de la clienta, ronda posterior a la que
@@ -353,7 +364,14 @@ class _PanelAumentos(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
 
         form.addWidget(_titulo_campo("Período"))
+        # Pedido explícito de la clienta ("no se pueden modificar valores
+        # de períodos anteriores o posteriores, solo del mes en el cual
+        # estoy parado"): antes era texto libre, se podía tipear
+        # cualquier período — ahora solo muestra el período vigente
+        # (`periodo_actual`, ver `_actualizar_periodo`/`actualizar`), sin
+        # poder escribir otro.
         self.campo_periodo = QLineEdit()
+        self.campo_periodo.setReadOnly(True)
         self.campo_periodo.setFixedWidth(_ANCHO_CAMPO)
         form.addWidget(self.campo_periodo)
 
@@ -444,7 +462,7 @@ class _PanelAumentos(QWidget):
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco([
-            self.campo_periodo, self.combo_localidad, self.combo_edificio, self.combo_unidad,
+            self.combo_localidad, self.combo_edificio, self.combo_unidad,
             self.spin_porcentaje, self.check_redondear, *self._radios_multiplo.values(),
             self.boton_simular, self.boton_confirmar,
         ], parent=self)
@@ -540,7 +558,7 @@ class _PanelAumentos(QWidget):
         self._sincronizar_tabla_fija()
 
     def actualizar(self) -> None:
-        self.campo_periodo.setText(periodo_actual(self.conn))
+        self._actualizar_periodo()
         self._diferenciales.clear()
         self._valores_manuales.clear()
         self._botones_restablecer.clear()
@@ -666,7 +684,7 @@ class _PanelAumentos(QWidget):
         self._sincronizar_tabla_fija()
 
     def _simular(self) -> None:
-        periodo = self.campo_periodo.text().strip() or periodo_actual(self.conn)
+        periodo = periodo_actual(self.conn)
         filas = simular_aumento(
             self.conn, porcentaje_general=self.spin_porcentaje.value(),
             porcentajes_override=self._diferenciales, valores_override=self._valores_manuales,
@@ -840,7 +858,7 @@ class _PanelAumentos(QWidget):
         if not self._filas:
             QMessageBox.warning(self, "Confirmar aumento", "Primero hay que simular el aumento.")
             return
-        periodo = self.campo_periodo.text().strip() or periodo_actual(self.conn)
+        periodo = periodo_actual(self.conn)
         # DC-10 §1.2 (hallazgo de la auditoría): la cantidad de liquidaciones
         # que se van a regenerar se avisa ACÁ, antes de confirmar — antes
         # solo aparecía en el cartel de éxito, después de que ya se habían
@@ -859,11 +877,26 @@ class _PanelAumentos(QWidget):
         if confirmacion != QMessageBox.StandardButton.Yes:
             return
 
-        resumen = confirmar_aumento(
-            self.conn, porcentaje_general=self.spin_porcentaje.value(),
-            porcentajes_override=dict(self._diferenciales), valores_override=dict(self._valores_manuales),
-            redondear_a=self._redondear_a(), periodo=periodo,
-        )
+        # Pedido explícito de la clienta: "me aplicó los aumentos sin el
+        # cartel de alerta de proceso completado" — `confirmar_aumento`
+        # ya deja escritos los valores de consultorio y el `AumentoAplicado`
+        # antes de llegar a regenerar liquidaciones (`emitir_liquidacion`
+        # puede rechazar un período que ya no es el actual/siguiente — ver
+        # su docstring, "DC-08 §6.2"), así que sin este try/except una
+        # excepción ahí cortaba el método ANTES del cartel de éxito de más
+        # abajo, dejando la sensación de "se aplicó solo, sin avisar".
+        # `campo_periodo` ya no se puede desincronizar del período vigente
+        # (ver `showEvent`/punto 6 de esta ronda), así que este caso no
+        # debería volver a darse — queda como red de protección.
+        try:
+            resumen = confirmar_aumento(
+                self.conn, porcentaje_general=self.spin_porcentaje.value(),
+                porcentajes_override=dict(self._diferenciales), valores_override=dict(self._valores_manuales),
+                redondear_a=self._redondear_a(), periodo=periodo,
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Confirmar aumento", str(error))
+            return
         self.conn.commit()
         mensaje = f"Se actualizaron {resumen.consultorios_actualizados} consultorio(s)."
         if resumen.liquidaciones_regeneradas:

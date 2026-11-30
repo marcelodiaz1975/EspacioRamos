@@ -17,8 +17,9 @@ profesional querría reservar y el período a simular — nunca lee
   pura, nunca toca la grilla ni la disponibilidad real.
 - SÍ contempla los feriados y fechas especiales del período (si el
   bloque cae un feriado/no laborable, se descuenta) — mismo criterio y
-  mismos porcentajes (`Configuracion.PorcentajeDescuentoFeriado`/
-  `PorcentajeDescuentoNoLaborable`) que la liquidación real.
+  mismos porcentajes (`app.negocio.feriados.porcentaje_efectivo_fecha_
+  especial`, por Tipo de fecha especial u override puntual de la fila)
+  que la liquidación real.
 - SÍ aplica el descuento por volumen de horas semanales
   (`app.negocio.valores.obtener_porcentaje_descuento`), sobre el total
   de horas de los bloques cargados (no hay "vigencia" que vaya
@@ -60,7 +61,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app.negocio.dias import fecha_a_dia_semana, parsear_periodo, primer_dia_mes, ultimo_dia_mes
-from app.negocio.feriados import feriados_relevantes_periodo
+from app.negocio.feriados import feriados_relevantes_periodo, porcentaje_efectivo_fecha_especial
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
 
@@ -117,22 +118,6 @@ class LiquidacionSimulada:
         return self.bruto * (1 - self.descuento_horas_pct / 100) - self.total_descuento_feriados
 
 
-def _porcentajes_tipo_fecha(conn: sqlite3.Connection) -> dict[str, float]:
-    """Mismos parámetros que usa la liquidación real para feriados
-    nacionales/días no laborables (`Configuracion.PorcentajeDescuentoFeriado`/
-    `PorcentajeDescuentoNoLaborable`) — reimplementado acá en vez de
-    importar la versión privada de `app.negocio.liquidaciones` para no
-    acoplar esta simulación (deliberadamente independiente) a los
-    internos de esa lógica mucho más compleja."""
-    cfg = conn.execute(
-        "SELECT PorcentajeDescuentoFeriado, PorcentajeDescuentoNoLaborable FROM Configuracion WHERE IdConfiguracion = 1"
-    ).fetchone()
-    return {
-        "Feriado nacional": cfg["PorcentajeDescuentoFeriado"] if cfg else 100.0,
-        "Día no laborable": cfg["PorcentajeDescuentoNoLaborable"] if cfg else 100.0,
-    }
-
-
 def _cantidad_dias_semana_en_periodo(anio: int, mes: int, dia_semana: str) -> int:
     """Cuántas veces cae `dia_semana` (ej. "Lunes") dentro del período
     AAAA-MM indicado."""
@@ -179,14 +164,14 @@ def calcular_liquidacion_simulada(
     ]
     bruto = sum(brutos_por_bloque)
 
-    porcentajes_tipo = _porcentajes_tipo_fecha(conn)
     descuentos_feriados = []
     descuentos_feriados_por_bloque = [0.0] * len(bloques)
     for feriado in feriados_relevantes_periodo(conn, anio, mes):
         dia_semana_feriado = fecha_a_dia_semana(date.fromisoformat(feriado["Fecha"]))
+        porcentaje_tipo = porcentaje_efectivo_fecha_especial(conn, feriado)
         montos_por_bloque_este_feriado = [
             (b.hora_fin - b.hora_inicio) * valores_hora[b.id_consultorio] * (1 - descuento_pct / 100)
-            * (porcentajes_tipo[feriado["Tipo"]] / 100)
+            * (porcentaje_tipo / 100)
             if b.dia_semana == dia_semana_feriado else 0.0
             for b in bloques
         ]

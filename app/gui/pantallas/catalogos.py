@@ -30,7 +30,7 @@ from app.negocio.archivos_generados import (
     renombrar_carpeta_imagenes_unidad,
 )
 from app.negocio.dias import periodo_actual
-from app.negocio.feriados import TIPOS_QUE_DESCUENTAN_100
+from app.negocio.feriados import porcentaje_efectivo_fecha_especial
 from app.negocio.aumentos import cantidad_liquidaciones_a_regenerar
 from app.negocio.condiciones_normas import reordenar_al_guardar as reordenar_condiciones_al_guardar
 from app.negocio.detalles_complementarios import reordenar_al_guardar as reordenar_detalles_al_guardar
@@ -538,7 +538,7 @@ def _antes_de_eliminar_fecha_especial(conn: sqlite3.Connection, registro) -> str
     ser feriado — ver `verificar_conflictos_aislada`, que deja de
     chequear la reserva regular en un día feriado) antes de poder
     anular el feriado en sí."""
-    if registro["Tipo"] not in TIPOS_QUE_DESCUENTAN_100:
+    if porcentaje_efectivo_fecha_especial(conn, registro) <= 0:
         return None
     aisladas = obtener_repositorio(conn, "ReservaAislada").listar(Fecha=registro["Fecha"], Estado="Confirmada")
     if not aisladas:
@@ -571,6 +571,12 @@ def pantalla_fechas_especiales(conn: sqlite3.Connection, *, anidado: bool = Fals
         Campo("Fecha", "Fecha", tipo="fecha", requerido=True, ancho_fijo=True),
         Campo("Descripcion", "Descripción"),
         Campo("Tipo", "Tipo", tipo="combo", opciones=opciones_lista("TipoFechaEspecial")),
+        # Pedido explícito de la clienta ("un campo extra genérico... un
+        # porcentaje raro a un día raro"): opcional — si se completa,
+        # pisa para ESTA fecha puntual el % general configurado para su
+        # Tipo (ver `app.negocio.feriados.porcentaje_efectivo_fecha_
+        # especial`); vacío usa el % del Tipo como siempre.
+        Campo("PorcentajeOverride", "% especial (opcional)", tipo="numero", alineado_derecha=True, ancho_fijo=True),
         # Pedido explícito de la clienta: "Activo" centralizado.
         Campo("Activo", "Activo", tipo="booleano", centrado=True, ancho_fijo=True),
         *campos_libres_fechas,

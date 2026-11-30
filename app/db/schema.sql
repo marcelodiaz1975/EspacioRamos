@@ -511,9 +511,18 @@ CREATE TABLE IF NOT EXISTS FechasEspeciales (
     Descripcion TEXT,
     Tipo TEXT,
     Activo INTEGER NOT NULL DEFAULT 1,
+    PorcentajeOverride REAL,
     CampoLibre1 TEXT,
     CampoLibre2 TEXT,
     CampoLibre3 TEXT
+);
+
+-- 3.17b PorcentajeTipoFechaEspecial ---------------------------------------------------------
+-- % de descuento que aplica cada Tipo de la lista editable "TipoFechaEspecial"
+-- (ver app.negocio.feriados) — 0 (no descuenta) para cualquier tipo sin fila acá.
+CREATE TABLE IF NOT EXISTS PorcentajeTipoFechaEspecial (
+    Tipo TEXT PRIMARY KEY,
+    Porcentaje REAL NOT NULL DEFAULT 0
 );
 
 -- 3.18 EsquemaDescuentos -------------------------------------------------------------------

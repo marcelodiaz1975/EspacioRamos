@@ -6,6 +6,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.dias import DIAS_SEMANA
+from app.negocio.feriados import guardar_porcentaje_tipo_fecha_especial
 from app.negocio.liquidacion_simulada import BloqueSimulado, calcular_liquidacion_simulada
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
@@ -132,10 +133,8 @@ def test_feriado_en_dia_sin_bloque_no_descuenta_nada(conn, profesional, consulto
 
 
 def test_dia_no_laborable_usa_su_propio_porcentaje(conn, profesional, consultorio):
-    conn.execute(
-        "UPDATE Configuracion SET PorcentajeDescuentoFeriado = 100, PorcentajeDescuentoNoLaborable = 50 "
-        "WHERE IdConfiguracion = 1"
-    )
+    guardar_porcentaje_tipo_fecha_especial(conn, "Feriado nacional", 100)
+    guardar_porcentaje_tipo_fecha_especial(conn, "Día no laborable", 50)
     conn.commit()
     fecha_no_laborable = "2026-11-02"
     obtener_repositorio(conn, "FechasEspeciales").crear(

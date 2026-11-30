@@ -156,9 +156,8 @@ from PySide6.QtWidgets import (
 from app.gui.estilos import COLOR_ROJO, COLOR_TEXTO_CLARO
 from app.gui.pantallas.importacion import _PanelImportacion
 from app.gui.widgets.foco import instalar_enter_avanza_foco
-from app.negocio.avance_mes import (
-    avanzar_mes, pedidos_activos_vencidos, porcentaje_aumento_del_periodo, puede_avanzarse_mes,
-)
+from app.gui.widgets.procesando import Procesando
+from app.negocio.avance_mes import avanzar_mes, pedidos_activos_vencidos, puede_avanzarse_mes
 from app.negocio.backup import (
     _ruta_base_datos,
     backup_vencido,
@@ -909,20 +908,6 @@ class _PanelAvancePeriodo(QWidget):
             )
             return
 
-        if porcentaje_aumento_del_periodo(self.conn, periodo) is None:
-            respuesta_aumento = QMessageBox.question(
-                self, "Avanzar de mes",
-                f"¿Querés evaluar un aumento de valores para el período {periodo} antes de avanzar de mes?\n\n"
-                "Elegí \"No\" para saltear este paso y avanzar directamente.",
-            )
-            if respuesta_aumento == QMessageBox.StandardButton.Yes:
-                QMessageBox.information(
-                    self, "Avanzar de mes",
-                    "Se canceló el avance. Confirmá el aumento desde \"Aumentos y descuentos\" y volvé "
-                    "a \"Avanzar de mes\" cuando termines.",
-                )
-                return
-
         confirmacion = QMessageBox.question(
             self, "Avanzar de mes",
             f"¿Confirmás el avance de mes para el período {periodo}? Esta acción traspasa saldos, "
@@ -945,10 +930,11 @@ class _PanelAvancePeriodo(QWidget):
             )
             eliminar_vencidos = respuesta_vencidos == QMessageBox.StandardButton.Yes
 
-        resumen = avanzar_mes(
-            self.conn, periodo_cerrado=periodo, eliminar_activos_vencidos_lista_espera=eliminar_vencidos,
-        )
-        self.conn.commit()
+        with Procesando(self, "Avanzando de mes..."):
+            resumen = avanzar_mes(
+                self.conn, periodo_cerrado=periodo, eliminar_activos_vencidos_lista_espera=eliminar_vencidos,
+            )
+            self.conn.commit()
         mensaje_backup = (
             f"Backup previo generado en:\n{resumen.ruta_backup}\n\n" if resumen.backup_generado
             else "No se generó backup previo (falta configurar la carpeta de backup).\n\n"
@@ -969,6 +955,20 @@ class _PanelAvancePeriodo(QWidget):
             f"{resumen.cuotas_cerradas} cuota(s) y se generó el snapshot #{resumen.id_snapshot}."
             f"{mensaje_plazos}{mensaje_fechas_especiales}",
         )
+        # Bug real reportado por la clienta: el badge de período (barra de
+        # estado, `VentanaPrincipal._actualizar_badge_periodo`) se queda
+        # con el período viejo hasta reiniciar la app — solo se refresca
+        # al cambiar de Seccion (`_cambiar_seccion`), que acá no ocurre
+        # (el operador se queda en Panel de control). `getattr` con
+        # default porque esta pantalla también se instancia sola en los
+        # tests, sin ventana principal real detrás (mismo criterio que
+        # `lista_espera.py`/`self.window()`).
+        actualizar_badge = getattr(self.window(), "_actualizar_badge_periodo", None)
+        if actualizar_badge is not None:
+            actualizar_badge()
+        actualizar_barra_fecha_ficticia = getattr(self.window(), "_actualizar_barra_fecha_ficticia", None)
+        if actualizar_barra_fecha_ficticia is not None:
+            actualizar_barra_fecha_ficticia()
         self.actualizar()
 
     def _generar_backup(self) -> None:

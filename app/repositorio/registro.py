@@ -32,6 +32,7 @@ TABLAS = [
     "AumentoAplicado",
     "AumentoAplicadoDetalle",
     "FechasEspeciales",
+    "PorcentajeTipoFechaEspecial",
     "EsquemaDescuentos",
     "ListasEditables",
     "ListaEspera",

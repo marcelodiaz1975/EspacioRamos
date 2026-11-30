@@ -209,9 +209,9 @@ def test_tolerancia_deuda_es_un_spinbox_y_nunca_queda_en_estado_invalido(qtbot, 
 def test_spinboxes_de_porcentaje_no_admiten_mas_de_cien_por_ciento(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    campo = pantalla._entradas["PorcentajeDescuentoFeriado"]
-    campo.setValue(500)
-    assert campo.value() == 100.0
+    campo = pantalla._entradas["RecargoPorcentajeAisladas"]
+    campo.setValue(5000)
+    assert campo.value() == 1000.0
 
 
 def test_hora_inicio_grilla_se_muestra_como_horario(qtbot, conn):
@@ -341,7 +341,9 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
 def test_tiene_formato_solapa_con_las_siete_pestanas(qtbot, conn):
     """Seis solapas de campos simples (`_GRUPOS`) + "Bloques rígidos"
     (reordenamiento de formularios), intercalada entre "Grilla y
-    ocupación" y "Valores y liquidación"."""
+    ocupación" y "Valores y liquidación", + "Porcentajes de días
+    especiales" (ronda de "Días especiales"), intercalada entre "Valores
+    y liquidación" y "Archivos y backup"."""
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
@@ -351,8 +353,10 @@ def test_tiene_formato_solapa_con_las_siete_pestanas(qtbot, conn):
         titulos_esperados.append(titulo)
         if titulo == "Grilla y ocupación":
             titulos_esperados.append("Bloques rígidos")
+        if titulo == "Valores y liquidación":
+            titulos_esperados.append("Porcentajes de días especiales")
     assert [solapas.tabText(i) for i in range(solapas.count())] == titulos_esperados
-    assert len(pantalla.findChildren(QWidget, "panelSolapa")) == len(_GRUPOS) + 1
+    assert len(pantalla.findChildren(QWidget, "panelSolapa")) == len(_GRUPOS) + 2
 
 
 def test_todos_los_campos_estan_agrupados_una_sola_vez(qtbot, conn):

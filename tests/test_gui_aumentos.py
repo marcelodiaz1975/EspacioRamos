@@ -112,7 +112,7 @@ def test_foco_se_mantiene_igual_tras_volver_a_una_columna(qtbot, conn):
     pantalla = _PanelAumentos(conn)
     qtbot.addWidget(pantalla)
     assert pantalla._foco._orden == [
-        pantalla.campo_periodo, pantalla.combo_localidad, pantalla.combo_edificio, pantalla.combo_unidad,
+        pantalla.combo_localidad, pantalla.combo_edificio, pantalla.combo_unidad,
         pantalla.spin_porcentaje, pantalla.check_redondear, *pantalla._radios_multiplo.values(),
         pantalla.boton_simular, pantalla.boton_confirmar,
     ]
@@ -233,6 +233,59 @@ def test_aumentos_reiniciar_vuelve_filtros_y_porcentaje_al_estado_inicial(qtbot,
     assert pantalla.campo_periodo.text() == periodo_actual(conn)
     assert pantalla.spin_porcentaje.value() == 0
     assert pantalla.check_redondear.isChecked() is True
+
+
+def test_campo_periodo_no_es_editable(qtbot, conn):
+    """Pedido explícito de la clienta: "no se pueden modificar valores de
+    períodos anteriores o posteriores, solo del mes en el cual estoy
+    parado" — antes era texto libre, se podía tipear cualquier período."""
+    pantalla = _PanelAumentos(conn)
+    qtbot.addWidget(pantalla)
+    assert pantalla.campo_periodo.isReadOnly()
+    assert pantalla.campo_periodo.text() == periodo_actual(conn)
+
+
+def test_mostrar_de_nuevo_la_solapa_refresca_el_periodo_sin_perder_lo_demas(qtbot, conn):
+    """Bug real reportado por la clienta: aplicó un aumento apenas
+    avanzó de mes y el período ofrecido seguía siendo el anterior hasta
+    reiniciar la app — `campo_periodo` ya no es un filtro editable (test
+    de arriba), así que `showEvent` lo puede refrescar sin pisarle al
+    operador ninguna elección real (a diferencia de Localidad/Edificio/
+    Unidad, que si tiene algo elegido lo conserva)."""
+    pantalla = _PanelAumentos(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.combo_localidad.setCurrentIndex(0)
+    seleccion_localidad = pantalla.combo_localidad.currentData()
+
+    conn.execute("UPDATE Configuracion SET PeriodoOperativoActual = '2099-01' WHERE IdConfiguracion = 1")
+    conn.commit()
+    pantalla.showEvent(None)
+
+    assert pantalla.campo_periodo.text() == periodo_actual(conn) == "2099-01"
+    assert pantalla.combo_localidad.currentData() == seleccion_localidad
+
+
+def test_confirmar_aumento_muestra_alerta_si_confirmar_aumento_falla(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "me aplicó los aumentos sin el
+    cartel de alerta de proceso completado" — antes una excepción de
+    `confirmar_aumento` (ej. un período que `emitir_liquidacion` rechaza
+    por no ser el actual/siguiente) cortaba el método sin ningún aviso."""
+    _crear_edificio_con_consultorio(conn)
+    pantalla = _PanelAumentos(conn)
+    qtbot.addWidget(pantalla)
+
+    def _confirmar_aumento_que_falla(*a, **k):
+        raise ValueError("no se puede reemitir ese período")
+
+    monkeypatch.setattr(aumentos_modulo, "confirmar_aumento", _confirmar_aumento_que_falla)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda self, titulo, texto: avisos.append(texto)))
+
+    pantalla._confirmar()
+
+    assert len(avisos) == 1
+    assert "no se puede reemitir ese período" in avisos[0]
 
 
 def test_esquema_descuentos_reiniciar_vuelve_al_esquema_vigente(qtbot, conn):

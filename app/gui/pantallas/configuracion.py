@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.pantallas.bloques_rigidos import _PanelBloquesRigidos
+from app.gui.pantallas.porcentajes_fecha_especial import _PanelPorcentajesTipoFechaEspecial
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.procesando import Procesando
@@ -105,8 +106,6 @@ _CAMPOS_NUMERICOS = [
     ("RecargoPorcentajeAisladas", "Recargo % reservas aisladas"),
     ("PorcentajeAjusteSaldoAtrasado", "% ajuste saldo atrasado"),
     ("ToleranciaDeudaDescuento", "Tolerancia deuda para descuento"),
-    ("PorcentajeDescuentoFeriado", "% descuento por feriado nacional"),
-    ("PorcentajeDescuentoNoLaborable", "% descuento por día no laborable"),
     ("SemanasVacacionesMaximasPorAnio", "Semanas de vacaciones máximas por año"),
     ("DiasEnvioLiquidacionesRemanentes", "Días de margen para envío de liquidaciones"),
     (
@@ -167,8 +166,6 @@ _RANGOS_NUMERICOS: dict[str, tuple[float, float]] = {
     "RecargoPorcentajeAisladas": (0, 1000),
     "PorcentajeAjusteSaldoAtrasado": (0, 1000),
     "ToleranciaDeudaDescuento": (0, 100_000_000),
-    "PorcentajeDescuentoFeriado": (0, 100),
-    "PorcentajeDescuentoNoLaborable": (0, 100),
     "SemanasVacacionesMaximasPorAnio": (0, 52),
     "DiasEnvioLiquidacionesRemanentes": (0, 60),
     "DiasAntesFinMesRecordatorioGeneral": (0, 31),
@@ -180,10 +177,7 @@ _RANGOS_NUMERICOS: dict[str, tuple[float, float]] = {
     "MinutosInactividadBloqueo": (1, 240),
 }
 _CAMPOS_HORA = {"HoraInicioGrilla", "HoraFinGrilla"}
-_CAMPOS_PORCENTAJE = {
-    "RecargoPorcentajeAisladas", "PorcentajeAjusteSaldoAtrasado",
-    "PorcentajeDescuentoFeriado", "PorcentajeDescuentoNoLaborable",
-}
+_CAMPOS_PORCENTAJE = {"RecargoPorcentajeAisladas", "PorcentajeAjusteSaldoAtrasado"}
 _CAMPOS_MONEDA = {"ToleranciaDeudaDescuento"}
 _CAMPOS_MB = {"TamanoMaximoImagenMB"}
 
@@ -205,7 +199,6 @@ _GRUPOS: list[tuple[str, list[str]]] = [
         "FrecuenciaActualizacionValores", "MesesPeriodoActualizacion",
         "RecargoPorcentajeAisladas", "RecargoAisladasActivoPorDefecto",
         "PorcentajeAjusteSaldoAtrasado", "ToleranciaDeudaDescuento",
-        "PorcentajeDescuentoFeriado", "PorcentajeDescuentoNoLaborable",
         "SemanasVacacionesMaximasPorAnio", "DiasEnvioLiquidacionesRemanentes",
         "DiasAntesFinMesRecordatorioGeneral", "RetencionHistorialListaEsperaAnios",
         "DecimalesTotalLiquidacion", "DiasRecordatorioProfesionalXDejoEspacio",
@@ -218,21 +211,24 @@ _GRUPOS: list[tuple[str, list[str]]] = [
 ]
 
 # Pedido explícito de la clienta: de todos los campos de "Valores y
-# liquidación", estos siete son los que de verdad entran en el cálculo
+# liquidación", estos cinco son los que de verdad entran en el cálculo
 # de un saldo ya liquidado (`app.negocio.liquidaciones.calcular_
 # liquidacion`/`app.negocio.vacaciones`/`app.negocio.formato.
 # decimales_total_liquidacion`) — recargo de aisladas, ajuste por saldo
-# atrasado, tolerancia de deuda, descuento de feriados/no laborables,
-# semanas de vacaciones (define el % de descuento por semana) y los
-# decimales del total (cambia el redondeo del monto final). El resto
-# del grupo (frecuencia de actualización de valores, el default de
+# atrasado, tolerancia de deuda, semanas de vacaciones (define el % de
+# descuento por semana) y los decimales del total (cambia el redondeo
+# del monto final). El % de descuento por feriados/no laborables (y
+# cualquier otro Tipo de fecha especial) ya no vive acá — se mudó a
+# "Porcentajes de días especiales" (`porcentajes_fecha_especial.py`),
+# una solapa propia con su propio aviso de regeneración (ver
+# `_PanelPorcentajesTipoFechaEspecial`, no pasa por este mecanismo). El
+# resto del grupo (frecuencia de actualización de valores, el default de
 # "aplica recargo" para una aislada NUEVA, cadencias de recordatorios,
 # retención de historial) no cambia ningún número ya calculado de una
 # liquidación existente, así que editarlos no dispara nada acá.
 _CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO = [
     "RecargoPorcentajeAisladas", "PorcentajeAjusteSaldoAtrasado", "ToleranciaDeudaDescuento",
-    "PorcentajeDescuentoFeriado", "PorcentajeDescuentoNoLaborable", "SemanasVacacionesMaximasPorAnio",
-    "DecimalesTotalLiquidacion",
+    "SemanasVacacionesMaximasPorAnio", "DecimalesTotalLiquidacion",
 ]
 
 
@@ -531,6 +527,15 @@ class ConfiguracionGeneral(QWidget):
                 self.panel_bloques_rigidos = _PanelBloquesRigidos(self.conn)
                 self.pestanas.addTab(self.panel_bloques_rigidos, "Bloques rígidos")
                 self._paneles.append(None)  # arma su propia cadena de foco, ver docstring del módulo
+            if titulo_solapa == "Valores y liquidación":
+                # Mismo criterio que "Bloques rígidos": la cantidad de
+                # filas acá es dinámica (una por Tipo de la lista
+                # editable "TipoFechaEspecial"), así que no entra en el
+                # formulario de campos FIJOS de `_PanelCampos` — arma su
+                # propia cadena de foco, sin sumarse a "Guardar".
+                self.panel_porcentajes_fecha_especial = _PanelPorcentajesTipoFechaEspecial(self.conn)
+                self.pestanas.addTab(self.panel_porcentajes_fecha_especial, "Porcentajes de días especiales")
+                self._paneles.append(None)
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

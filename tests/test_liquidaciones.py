@@ -6,6 +6,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.dias import fecha_a_dia_semana
+from app.negocio.feriados import guardar_porcentaje_tipo_fecha_especial
 from app.negocio.liquidaciones import calcular_liquidacion, emitir_liquidacion, marcar_estado_envio
 from app.negocio.pagos import crear_cargo_especial, crear_plan_pago_historico, marcar_cuota_pagada, registrar_pago
 from app.negocio.valores import obtener_porcentaje_descuento
@@ -266,10 +267,9 @@ def test_descuento_feriado_nacional_se_lista_por_dia(conn, consultorio):
 
 def test_porcentaje_de_feriado_es_independiente_del_no_laborable(conn, consultorio):
     id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
-    conn.execute(
-        "UPDATE Configuracion SET PorcentajeDescuentoFeriado = 50, PorcentajeDescuentoNoLaborable = 100 "
-        "WHERE IdConfiguracion = 1"
-    )
+    guardar_porcentaje_tipo_fecha_especial(conn, "Feriado nacional", 50)
+    guardar_porcentaje_tipo_fecha_especial(conn, "Día no laborable", 100)
+    conn.commit()
     obtener_repositorio(conn, "FechasEspeciales").crear(
         Fecha="2026-08-17", Descripcion="Feriado de prueba", Tipo="Feriado nacional",
     )

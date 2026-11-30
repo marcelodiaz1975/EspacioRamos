@@ -373,6 +373,49 @@ def sembrar_listas_editables(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def sembrar_porcentajes_tipo_fecha_especial(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta ("agregame un campo en
+    configuración para ponerle el porcentaje a cada día especial de
+    estos"): antes solo "Feriado nacional"/"Día no laborable" descontaban
+    en la liquidación, con un % fijo cada uno en `Configuracion` — pasan
+    a vivir en `PorcentajeTipoFechaEspecial`, una fila por Tipo de la
+    lista editable "TipoFechaEspecial" (abierta — ver `app.negocio.
+    feriados`), para que cualquier tipo que se agregue a esa lista pueda
+    tener su propio % sin tocar código.
+
+    `PorcentajeTipoFechaEspecial` nace vacía siempre (tabla nueva), así
+    que `_tabla_vacia` la alcanza tanto en una instalación nueva como en
+    una base ya en uso (acá no hace falta una migración aparte en
+    `migraciones.py`: alcanza con este seed, que ya corre en cada
+    arranque real — `gui_main.py`). "Feriado nacional"/"Día no laborable"
+    migran el % que YA tenían en `Configuracion` (no se resetea nada
+    cargado); cualquier otro Tipo que ya existiera en la lista editable
+    en ese momento arranca en 0 — preserva el comportamiento exacto de
+    antes de esta ronda (esos tipos no descontaban nada)."""
+    if not _tabla_vacia(conn, "PorcentajeTipoFechaEspecial"):
+        return
+    cfg = conn.execute(
+        "SELECT PorcentajeDescuentoFeriado, PorcentajeDescuentoNoLaborable FROM Configuracion "
+        "WHERE IdConfiguracion = 1"
+    ).fetchone()
+    valores_iniciales = {
+        "Feriado nacional": (cfg["PorcentajeDescuentoFeriado"] if cfg else None) or 100.0,
+        "Día no laborable": (cfg["PorcentajeDescuentoNoLaborable"] if cfg else None) or 100.0,
+    }
+    tipos = [
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'TipoFechaEspecial'"
+        ).fetchall()
+    ]
+    if not tipos:
+        return
+    conn.executemany(
+        "INSERT INTO PorcentajeTipoFechaEspecial (Tipo, Porcentaje) VALUES (?, ?)",
+        [(tipo, valores_iniciales.get(tipo, 0.0)) for tipo in tipos],
+    )
+    conn.commit()
+
+
 def sembrar_condiciones_normas(conn: sqlite3.Connection) -> None:
     if not _tabla_vacia(conn, "CondicionNorma"):
         return
@@ -422,5 +465,6 @@ def sembrar_valores_por_defecto(conn: sqlite3.Connection) -> None:
     sembrar_tipos_licencia(conn)
     sembrar_esquema_descuentos(conn)
     sembrar_listas_editables(conn)
+    sembrar_porcentajes_tipo_fecha_especial(conn)
     sembrar_condiciones_normas(conn)
     sembrar_detalles_complementarios_propuesta(conn)

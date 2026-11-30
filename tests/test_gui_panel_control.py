@@ -129,22 +129,28 @@ def test_avanzar_mes_genera_backup_cuando_esta_configurado(qtbot, conn, tmp_path
     conn.commit()
     pantalla = PanelControl(conn)
     qtbot.addWidget(pantalla)
-    _saltear_aumento_y_confirmar(monkeypatch)
+    _confirmar_avance(monkeypatch)
 
     pantalla.panel_avance._avanzar_mes()
 
     assert list((tmp_path / "backups").iterdir())
 
 
-def _saltear_aumento_y_confirmar(monkeypatch) -> None:
-    """"No" a evaluar aumentos (saltear), "Sí" a confirmar el avance — la
-    secuencia que sigue `_avanzar_mes` cuando no hay un aumento confirmado
-    todavía este período."""
-    respuestas = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: next(respuestas)))
+def _confirmar_avance(monkeypatch) -> None:
+    """"Sí" a confirmar el avance — único `QMessageBox.question` que queda
+    en el flujo desde que se sacó la pregunta de "¿querés evaluar un
+    aumento...?" (pedido explícito de la clienta: no tiene sentido
+    ofrecerlo para el período que se está cerrando, ya pasó todo el mes)."""
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
 
 
-def test_avanzar_mes_ofrece_evaluar_aumentos_si_no_se_confirmo_ninguno(qtbot, conn, monkeypatch):
+def test_avanzar_mes_avanza_sin_preguntar_por_aumentos(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: sacar la pregunta "¿querés evaluar
+    un aumento de valores... antes de avanzar de mes?" — no tiene sentido
+    ofrecer un aumento para el período que se está cerrando, ya pasó todo
+    el mes. `avanzar_mes` sigue recogiendo solo por su cuenta un aumento
+    ya confirmado antes (ver `tests/test_avance_mes.py`, sin GUI de por
+    medio) — acá solo importa que la pregunta ya no aparezca."""
     conn.execute(
         "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-31' WHERE IdConfiguracion = 1"
     )
@@ -160,49 +166,11 @@ def test_avanzar_mes_ofrece_evaluar_aumentos_si_no_se_confirmo_ninguno(qtbot, co
 
     pantalla.panel_avance._avanzar_mes()
 
-    assert len(preguntas) == 1
-    assert "evaluar un aumento" in preguntas[0]
-    snapshots = obtener_repositorio(conn, "SnapshotMensual").listar()
-    assert snapshots == []  # se canceló el avance, no llegó a ejecutarlo
-
-
-def test_avanzar_mes_saltea_aumentos_y_avanza(qtbot, conn, monkeypatch):
-    conn.execute(
-        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-31' WHERE IdConfiguracion = 1"
-    )
-    conn.commit()
-    pantalla = PanelControl(conn)
-    qtbot.addWidget(pantalla)
-    _saltear_aumento_y_confirmar(monkeypatch)
-
-    pantalla.panel_avance._avanzar_mes()
-
+    assert len(preguntas) == 1  # solo la confirmación del avance
+    assert "aumento" not in preguntas[0].lower()
     snapshots = obtener_repositorio(conn, "SnapshotMensual").listar()
     assert len(snapshots) == 1
     assert snapshots[0]["PorcentajeAumentoAplicado"] is None
-
-
-def test_avanzar_mes_no_pregunta_por_aumento_si_ya_se_confirmo_uno(qtbot, conn, monkeypatch):
-    conn.execute(
-        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-31' WHERE IdConfiguracion = 1"
-    )
-    obtener_repositorio(conn, "AumentoAplicado").crear(Periodo="2026-08", PorcentajeGeneral=5.0)
-    conn.commit()
-    pantalla = PanelControl(conn)
-    qtbot.addWidget(pantalla)
-
-    preguntas = []
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        staticmethod(lambda self, titulo, texto, *a, **k: (preguntas.append(texto), QMessageBox.StandardButton.Yes)[1]),
-    )
-
-    pantalla.panel_avance._avanzar_mes()
-
-    assert len(preguntas) == 1  # solo la confirmación del avance, sin la pregunta de aumentos
-    assert "evaluar un aumento" not in preguntas[0]
-    snapshots = obtener_repositorio(conn, "SnapshotMensual").listar()
-    assert snapshots[0]["PorcentajeAumentoAplicado"] == 5.0
 
 
 def test_avanzar_mes_bloqueado_si_ya_esta_un_periodo_por_delante_de_la_fecha_real(qtbot, conn, monkeypatch):
@@ -224,7 +192,7 @@ def test_avanzar_mes_bloqueado_si_ya_esta_un_periodo_por_delante_de_la_fecha_rea
     monkeypatch.setattr(avance_mes_modulo, "date", _FechaFija)
     pantalla = PanelControl(conn)
     qtbot.addWidget(pantalla)
-    _saltear_aumento_y_confirmar(monkeypatch)
+    _confirmar_avance(monkeypatch)
     pantalla.panel_avance._avanzar_mes()  # avance válido: cierra 2026-10, queda parado en 2026-11
     snapshots_tras_el_avance = len(obtener_repositorio(conn, "SnapshotMensual").listar())
 
@@ -258,11 +226,9 @@ def test_avanzar_mes_avisa_de_vencidos_y_los_elimina_si_se_confirma(qtbot, conn,
     pantalla = PanelControl(conn)
     qtbot.addWidget(pantalla)
 
-    # "No" a evaluar aumentos (saltear), "Sí" a confirmar el avance, "Sí" a eliminar los vencidos.
+    # "Sí" a confirmar el avance, "Sí" a eliminar los vencidos.
     preguntas = []
-    respuestas = iter([
-        QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes,
-    ])
+    respuestas = iter([QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes])
     monkeypatch.setattr(
         QMessageBox, "question",
         staticmethod(lambda self, titulo, texto, *a, **k: (preguntas.append(texto), next(respuestas))[1]),
@@ -284,10 +250,8 @@ def test_avanzar_mes_conserva_vencidos_si_no_se_confirma(qtbot, conn, monkeypatc
     pantalla = PanelControl(conn)
     qtbot.addWidget(pantalla)
 
-    # "Sí" a saltear aumentos y confirmar el avance, "No" a eliminar los vencidos.
-    respuestas = iter([
-        QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No,
-    ])
+    # "Sí" a confirmar el avance, "No" a eliminar los vencidos.
+    respuestas = iter([QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No])
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: next(respuestas)))
 
     pantalla.panel_avance._avanzar_mes()
@@ -295,6 +259,43 @@ def test_avanzar_mes_conserva_vencidos_si_no_se_confirma(qtbot, conn, monkeypatc
     assert obtener_repositorio(conn, "ListaEspera").obtener(id_pedido) is not None
     snapshots = obtener_repositorio(conn, "SnapshotMensual").listar()
     assert len(snapshots) == 1  # el avance de mes se ejecutó igual
+
+
+def test_avanzar_mes_refresca_el_badge_de_periodo_sin_cambiar_de_seccion(qtbot, conn, monkeypatch):
+    """Bug real reportado por la clienta: el badge de período (barra de
+    estado, `VentanaPrincipal._actualizar_badge_periodo`) se quedaba con
+    el período viejo hasta reiniciar la app — solo se refrescaba al
+    cambiar de Sección (`_cambiar_seccion`), que acá no ocurre: el
+    operador avanza de mes sin salir de Panel de control.
+
+    Sin modo fecha ficticia a propósito: con ese modo activo, `fecha_
+    actual`/`periodo_actual` devuelven siempre la fecha fija configurada,
+    sin importar a qué período avance `PeriodoOperativoActual` — el
+    badge (que lee `periodo_actual`) no se movería aunque el fix
+    funcionara. Se fija `date.today()` (mismo criterio que
+    `test_avanzar_mes_bloqueado_si_ya_esta_un_periodo_por_delante_de_la_
+    fecha_real`) para no depender del reloj real del sandbox."""
+    from app.negocio import avance_mes as avance_mes_modulo
+    from app.negocio import dias as dias_modulo
+
+    class _FechaFija(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 9, 15)
+
+    monkeypatch.setattr(dias_modulo, "date", _FechaFija)
+    monkeypatch.setattr(avance_mes_modulo, "date", _FechaFija)
+    conn.execute("UPDATE Configuracion SET PeriodoOperativoActual = '2026-08' WHERE IdConfiguracion = 1")
+    conn.commit()
+    ventana = VentanaPrincipal(conn, [Seccion("Panel de control", lambda c: PanelControl(c), categoria="Principal")])
+    qtbot.addWidget(ventana)
+    assert ventana._badge_periodo.text() == "PERÍODO 08/2026"
+
+    pantalla = ventana._pila.widget(1)  # 0 es `_pantalla_inicial`
+    _confirmar_avance(monkeypatch)
+    pantalla.panel_avance._avanzar_mes()
+
+    assert ventana._badge_periodo.text() == "PERÍODO 09/2026"
 
 
 def test_ventana_principal_navega_entre_secciones(qtbot, conn):
