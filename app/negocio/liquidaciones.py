@@ -93,6 +93,7 @@ from datetime import date, datetime, timedelta
 from app.negocio.archivos_generados import carpeta_base, carpeta_profesional
 from app.negocio.dias import (
     fecha_a_dia_semana,
+    fecha_actual,
     parsear_periodo,
     periodo_anterior as calcular_periodo_anterior,
     periodo_operativo_actual,
@@ -907,6 +908,50 @@ def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, perio
     # liquidación remanente. La marca es por período: no arrastra a otros
     # meses. El ajuste por saldo atrasado (más abajo) NO se ve afectado por
     # esta decisión — depende solo del saldo real, nunca se "restablece".
+    # Bug real reportado por la clienta (caso testigo R38/R54, con la
+    # base real adjunta: "tienen plazo extendido hasta el día 15
+    # configurado en su ficha, me genera la liquidación con recargos y
+    # reversión de descuentos, eso recién lo tiene que aplicar cuando
+    # vence ese plazo extendido"): mientras el profesional tenga un
+    # plazo extendido vigente (hoy operativo <= la fecha límite), el
+    # saldo atrasado NO cuenta todavía para esta liquidación — ni el
+    # recargo (`ajuste_saldo_atrasado`, más abajo) ni la reversión del
+    # descuento por horas semanales le pisan nada mientras dure la
+    # gracia. Dos fuentes posibles para esa fecha límite, cualquiera de
+    # las dos alcanza (no hace falta que las dos coincidan):
+    # - `PlazoPagoExtendido` ya materializado (cargado a mano desde
+    #   Centro de mensajería, o por `_aplicar_plazos_extendidos_
+    #   automaticos` al avanzar de mes) — se usa tal cual.
+    # - `DiaPlazoExtendidoAutomatico` de la ficha, resuelto directo
+    #   contra el día del PERÍODO que se está liquidando (`anio`/`mes`
+    #   de esta función, no el de cuando se materializó `PlazoPagoExtendido`
+    #   la última vez): bug real confirmado contra la base de la
+    #   clienta — R38/R54 tenían el día configurado en la ficha pero
+    #   `PlazoPagoExtendido` seguía en NULL para el período vigente (el
+    #   campo configurado después del último avance de mes, o nunca
+    #   materializado por algún motivo, no llega a tiempo para la
+    #   liquidación de ESTE período si solo se mira el campo
+    #   materializado) — sin este segundo chequeo, el plazo configurado
+    #   en la ficha queda sin efecto hasta el próximo avance de mes.
+    # Una vez vencido el plazo (cualquiera de los dos, o ninguno
+    # configurado, el caso de siempre), vuelve a evaluarse por
+    # tolerancia tal cual. `limpiar_plazos_vencidos_o_regularizados`
+    # (`mensajeria.py`) sigue limpiando `PlazoPagoExtendido` solo al
+    # vencer o regularizarse el saldo, sin tocar — es un mecanismo
+    # aparte, para la coloración del Centro de mensajería.
+    plazo_vigente = False
+    plazo_extendido = profesional["PlazoPagoExtendido"]
+    if plazo_extendido:
+        try:
+            plazo_vigente = date.fromisoformat(plazo_extendido) >= fecha_actual(conn)
+        except ValueError:
+            plazo_vigente = False
+    dia_automatico = profesional["DiaPlazoExtendidoAutomatico"]
+    if not plazo_vigente and dia_automatico:
+        dia_limite_automatico = date(anio, mes, min(int(dia_automatico), ultimo_dia_mes(anio, mes).day))
+        plazo_vigente = dia_limite_automatico >= fecha_actual(conn)
+    if plazo_vigente:
+        saldo_sigue_atrasado = False
     pierde_descuento = saldo_sigue_atrasado or profesional["DescuentoSuspendidoPeriodo"] == periodo
     # Ajuste por saldo atrasado (DC-06 §5.2): se evalúa en vivo sobre el
     # saldo real. Si un pago imputado al mes anterior ya regularizó la

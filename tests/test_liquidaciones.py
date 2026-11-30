@@ -212,6 +212,77 @@ def test_suspender_descuento_periodo_no_afecta_otros_periodos(conn, consultorio)
     assert liquidacion.pierde_descuento_horas is False
 
 
+def test_plazo_extendido_vigente_no_pierde_descuento_ni_recarga(conn, consultorio):
+    """Bug real reportado por la clienta (caso testigo R38/R54): "tienen
+    plazo extendido hasta el día 15 configurado en su ficha, me genera la
+    liquidación con recargos y reversión de descuentos, eso recién lo
+    tiene que aplicar cuando vence ese plazo extendido". "Hoy" en este
+    archivo es 2026-08-15 (`FechaFicticia` del fixture `conn`) — un
+    `PlazoPagoExtendido` en esa misma fecha o después sigue vigente."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, SaldoCuentaAnterior=100, PlazoPagoExtendido="2026-08-15",
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+
+    assert liquidacion.pierde_descuento_horas is False
+    assert liquidacion.reversion_descuento == 0
+    assert liquidacion.ajuste_saldo_atrasado == 0
+
+
+def test_plazo_extendido_vencido_vuelve_a_perder_descuento_y_recargar(conn, consultorio):
+    """Mismo escenario, pero el plazo ya venció (anterior a "hoy") — el
+    saldo atrasado vuelve a contar normalmente, igual que si nunca
+    hubiera tenido un plazo extendido."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, SaldoCuentaAnterior=100, PlazoPagoExtendido="2026-08-10",
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+
+    assert liquidacion.pierde_descuento_horas is True
+    assert liquidacion.reversion_descuento == pytest.approx(liquidacion.bruto - liquidacion.subtotal_reserva)
+
+
+def test_dia_plazo_extendido_automatico_protege_aunque_no_este_materializado(conn, consultorio):
+    """Bug real confirmado contra la base real de la clienta (R38/R54):
+    `DiaPlazoExtendidoAutomatico` configurado en la ficha (15, en este
+    caso) pero `PlazoPagoExtendido` seguía en NULL para el período
+    vigente — `_aplicar_plazos_extendidos_automaticos` solo lo
+    materializa al avanzar de mes, así que un profesional al que recién
+    se le configura el día quedaba sin protección hasta el próximo
+    avance. Acá se resuelve directo contra el día del período que se
+    está liquidando, sin depender de que `PlazoPagoExtendido` ya
+    exista. "Hoy" es 2026-08-15 (`FechaFicticia`): día 15 sigue
+    vigente."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, SaldoCuentaAnterior=100, DiaPlazoExtendidoAutomatico=15, PlazoPagoExtendido=None,
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+
+    assert liquidacion.pierde_descuento_horas is False
+    assert liquidacion.reversion_descuento == 0
+    assert liquidacion.ajuste_saldo_atrasado == 0
+
+
+def test_dia_plazo_extendido_automatico_vencido_vuelve_a_recargar(conn, consultorio):
+    """Mismo mecanismo, pero el día configurado (10) ya pasó respecto de
+    "hoy" (15) — vuelve a evaluarse por tolerancia tal cual."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, SaldoCuentaAnterior=100, DiaPlazoExtendidoAutomatico=10, PlazoPagoExtendido=None,
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+
+    assert liquidacion.pierde_descuento_horas is True
+    assert liquidacion.reversion_descuento == pytest.approx(liquidacion.bruto - liquidacion.subtotal_reserva)
+
+
 def test_ajuste_saldo_atrasado_por_encima_de_tolerancia(conn, consultorio):
     id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
     obtener_repositorio(conn, "Profesional").actualizar(id_prof, SaldoCuentaAnterior=1000)

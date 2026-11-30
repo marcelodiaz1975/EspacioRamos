@@ -2000,3 +2000,72 @@ hoy_mientras_este_en_sin_fecha` (`tests/test_gui_novedades.py`). No
 hacía falta ningún cambio de código — este pedido coincide exactamente
 con ese fix ya cerrado.
 
+## Liquidaciones: bug real — el plazo de pago extendido no frenaba el recargo ni la reversión del descuento
+
+Bug real reportado por la clienta, con base real adjunta para investigar:
+
+> "Tengo a profesionales R38 y R54, los dos tienen plazo extendido
+> hasta el día 15 configurado en su ficha, me genera la liquidación con
+> recargos y reversión de descuentos, eso recién lo tiene que aplicar
+> cuando vence ese plazo extendido."
+
+Investigado contra la base real: R38/R54 tienen `Profesional.
+DiaPlazoExtendidoAutomatico = 15` cargado en la ficha (el campo que
+`_aplicar_plazos_extendidos_automaticos`, `app/negocio/avance_mes.py`,
+usa para materializar `PlazoPagoExtendido` solo al avanzar de mes), pero
+`PlazoPagoExtendido` seguía en `NULL` para el período vigente — el
+campo nunca llegó a materializarse para este período (configurado
+después del último avance, o por cualquier otro motivo no cubierto por
+ese mecanismo). `calcular_liquidacion` (`app/negocio/liquidaciones.py`)
+nunca miraba NINGUNO de los dos campos: `saldo_sigue_atrasado =
+saldo_anterior > tolerancia` decidía solo por el saldo, sin ninguna
+excepción por plazo extendido — de ahí salen tanto el recargo
+(`ajuste_saldo_atrasado`) como la reversión del descuento por horas
+semanales (`reversion_descuento`, vía `pierde_descuento`). `Plazo
+PagoExtendido` SÍ se usaba en otro lado (`mensajeria.py`, para la
+coloración de Centro de mensajería), pero nunca en el motor de cálculo
+de la liquidación en sí.
+
+**Fix:** antes de fijar `pierde_descuento`, se evalúa si hay un plazo
+extendido vigente (hoy operativo <= la fecha límite) por CUALQUIERA de
+dos vías — alcanza con una:
+- `PlazoPagoExtendido` ya materializado, tal cual.
+- `DiaPlazoExtendidoAutomatico` de la ficha, resuelto DIRECTO contra el
+  día del período que se está liquidando (no el de la última vez que se
+  materializó `PlazoPagoExtendido`) — este es el que resuelve el caso
+  real de R38/R54, sin depender de que el próximo avance de mes vuelva
+  a materializarlo.
+
+Si cualquiera de las dos está vigente, `saldo_sigue_atrasado` se fuerza
+a `False` para esta liquidación — ambos efectos (recargo y reversión)
+quedan sin aplicar mientras dure la gracia, sin tocar `ajuste_pct`/
+`tolerancia` ni ningún otro cálculo. Vencido el plazo (cualquiera de
+las dos fuentes, o sin ninguna configurada), vuelve a evaluarse por
+tolerancia tal cual, igual que siempre. `limpiar_plazos_vencidos_o_
+regularizados` (`mensajeria.py`, coloración de Centro de mensajería) no
+se tocó — sigue siendo un mecanismo aparte.
+
+Confirmado contra la base real: antes del fix, R38 daba `pierde_
+descuento_horas=True` (reversión $354.813,50, recargo $24.453,81) y R54
+`pierde_descuento_horas=True` (reversión $143.965,44, recargo
+$15.443,46) para diciembre, con "hoy operativo" en 2026-12-01 (dentro
+del plazo hasta el 15); después del fix, los dos dan `pierde_descuento_
+horas=False`, reversión y recargo en $0.
+
+Tests nuevos en `tests/test_liquidaciones.py`:
+`test_plazo_extendido_vigente_no_pierde_descuento_ni_recarga`/`test_
+plazo_extendido_vencido_vuelve_a_perder_descuento_y_recargar`
+(`PlazoPagoExtendido` materializado, vigente/vencido),
+`test_dia_plazo_extendido_automatico_protege_aunque_no_este_
+materializado`/`test_dia_plazo_extendido_automatico_vencido_vuelve_a_
+recargar` (el caso real de R38/R54: solo `DiaPlazoExtendidoAutomatico`
+configurado, `PlazoPagoExtendido` en `None`). pyflakes limpio en
+`app/negocio/liquidaciones.py` y el archivo de test. Suite de `test_
+liquidaciones.py`: 60 passed. Suite conjunta de `test_liquidacion_
+simulada.py`/`test_mensajeria_negocio.py`/`test_avance_mes.py`/`test_
+pdf_liquidacion.py`/`test_gui_panel_control.py`/`test_gui_mensajeria.
+py`: 248 passed, 6 failed — los 6 son los ya documentados del reloj
+real del sandbox (3 de `test_avance_mes.py`, 3 de `test_gui_
+mensajeria.py` cerca de fin de mes, ver "Fallos conocidos del sandbox/
+contenedor" más arriba), ajenos a esta ronda.
+
