@@ -595,7 +595,9 @@ def _tabla_consultorios_y_horas(filas_datos: list[dict], ancho: float, decimales
 
 # ------------------------------------------------------------------- recordatorios
 
-def _recordatorios(conn: sqlite3.Connection, ids: list[int], ajuste_pct: float) -> list:
+def _recordatorios(
+    conn: sqlite3.Connection, ids: list[int], ajuste_pct: float, tolerancia: float, decimales: int,
+) -> list:
     placeholders = ", ".join("?" for _ in ids)
     placas = conn.execute(
         f"""
@@ -613,12 +615,17 @@ def _recordatorios(conn: sqlite3.Connection, ids: list[int], ajuste_pct: float) 
             f"{p['NombreEdificio']} en la posición {p['PosicionTablero']} del tablero", style,
         ))
     story.append(Paragraph(
-        "* Abonar el total liquidado dentro del mes en curso para mantener los descuentos "
-        "en el próximo período.", style,
+        f"* El importe máximo de tolerancia que puede quedar pendiente de un mes a otro es de "
+        f"{formatear_moneda(tolerancia, decimales)}.", style,
     ))
     story.append(Paragraph(
-        f"* Los saldos pendientes que se trasladan de un mes a otro reciben un ajuste del "
-        f"{ajuste_pct:g}% para mantener los mismos actualizados.", style,
+        f"* Excediendo ese tope no se aplican los descuentos por cantidad de horas semanales "
+        f"reservadas y los saldos pendientes reciben un ajuste del {ajuste_pct:g}% para mantener "
+        f"los mismos actualizados.", style,
+    ))
+    story.append(Paragraph(
+        "* Por inconvenientes en completar el pago dentro del mes liquidado comunicarse con el "
+        "administrador para arreglar un plazo extendido antes del comienzo del nuevo mes.", style,
     ))
     return story
 
@@ -808,7 +815,10 @@ def generar_pdf_liquidacion(conn: sqlite3.Connection, liquidacion: Liquidacion, 
         story.append(Spacer(1, 6))
         story.append(encabezado(2, "Recordatorios varios para el profesional", ancho))
         story.append(Spacer(1, 6))
-        story.extend(_recordatorios(conn, ids, cfg["PorcentajeAjusteSaldoAtrasado"] if cfg else 0))
+        story.extend(_recordatorios(
+            conn, ids, cfg["PorcentajeAjusteSaldoAtrasado"] if cfg else 0,
+            cfg["ToleranciaDeudaDescuento"] if cfg else 0, decimales,
+        ))
         story.append(Spacer(1, 10))
 
         story.append(Spacer(1, 6))

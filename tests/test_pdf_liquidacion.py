@@ -388,6 +388,30 @@ def test_barra_de_edificio_incluye_domicilio(conn, profesional, tmp_path):
     assert "Edificio Ramos 1 - Av. Rivadavia 1234, CABA" in texto
 
 
+def test_recordatorios_varios_reemplaza_las_dos_lineas_viejas_por_las_tres_nuevas(conn, profesional, tmp_path):
+    """Pedido explícito de la clienta: en "Recordatorios varios para el
+    profesional" las líneas "Abonar el total..."/"Los saldos
+    pendiente..." se reemplazan por estas tres, en este orden."""
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=10,
+    )
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+
+    assert "Abonar el total liquidado" not in texto
+    assert "Los saldos pendientes que se trasladan" not in texto
+
+    pos_1 = texto.find("El importe máximo de tolerancia que puede quedar pendiente de un mes a otro es de")
+    pos_2 = texto.find("Excediendo ese tope no se aplican los descuentos por cantidad de horas semanales")
+    pos_3 = texto.find("Por inconvenientes en completar el pago dentro del mes liquidado comunicarse con el")
+    assert pos_1 != -1 and pos_2 != -1 and pos_3 != -1
+    assert pos_1 < pos_2 < pos_3
+    assert "$ 500,00" in texto
+    assert "10% para mantener los mismos actualizados" in texto
+    assert "antes del comienzo del nuevo mes" in texto
+
+
 def test_condiciones_y_normas_sembradas_aparecen(conn, profesional, tmp_path):
     liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
     ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))

@@ -2181,3 +2181,46 @@ un R, confirma que `preguntar_si_no` nunca se llama). pyflakes limpio en
 llaves.py`/`test_balance.py`/`test_panel_control.py`/`test_control_
 pagos.py`: 359 passed, sin fallos nuevos.
 
+## Archivo de liquidaciones: "Recordatorios varios" — reemplazo de 2 líneas por 3 nuevas
+
+Pedido explícito de la clienta sobre la sección "Recordatorios varios
+para el profesional" del PDF de liquidación:
+
+> "En la sección 'Recordatorios varios para el profesional'
+> reemplazame las lineas que empiezan con 'Abonar el total...' y 'Los
+> saldos pendiente...' por las siguientes tres manteniendo el orden
+> que te pongo acá.
+>
+> * 'El importe máximo de tolerancia que puede quedar pendiente de un
+>   mes a otro es de $ {importe tolerancia}.'
+> * 'Excediendo ese tope no se aplican los descuentos por cantidad de
+>   horas semanales reservadas y los saldos pendientes reciben un
+>   ajuste del {porcentaje ajuste}% para mantener los mismos
+>   actualizados.'
+> * 'Por inconvenientes en completar el pago dentro del mes liquidado
+>   comunicarse con el administrador para arreglar un plazo extendido
+>   antes del comienzo del nuevo mes.'"
+
+`_recordatorios` (`app/pdf/liquidacion_pdf.py`) armaba esas dos líneas
+viejas con un único parámetro (`ajuste_pct`, ya leído de
+`Configuracion.PorcentajeAjusteSaldoAtrasado` en el call site). Pasa a
+recibir también `tolerancia` (`Configuracion.ToleranciaDeudaDescuento`,
+el mismo campo que ya usa `calcular_liquidacion`/`registrar_pago` para
+decidir si un saldo "cruza" el umbral) y `decimales` (ya calculado en
+el call site, `decimales_configurados(conn)`) para poder formatear el
+importe con `formatear_moneda` (mismo helper que el resto del documento,
+"$ 1.234,56") en vez de armar el signo "$" a mano. Las tres líneas
+nuevas reemplazan a las dos viejas en el orden exacto pedido — ningún
+otro cambio en la sección (las líneas de Placas, que van antes, siguen
+igual).
+
+Test nuevo en `tests/test_pdf_liquidacion.py`:
+`test_recordatorios_varios_reemplaza_las_dos_lineas_viejas_por_las_tres_nuevas`
+(confirma que las dos líneas viejas ya no aparecen, que las tres nuevas
+aparecen en el orden pedido, y que el importe/porcentaje configurados
+se ven reflejados en el texto real del PDF). pyflakes limpio en
+`app/pdf/liquidacion_pdf.py` y el archivo de test. Suite conjunta de
+`test_pdf_liquidacion.py`/`test_liquidaciones.py`/`test_liquidacion_
+simulada.py`/`test_pagos.py`/`test_gui_pagos.py`: 294 passed, sin
+fallos nuevos.
+
