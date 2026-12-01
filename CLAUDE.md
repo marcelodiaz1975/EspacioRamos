@@ -2124,3 +2124,60 @@ calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
 contenedor" más arriba), ajenos a esta ronda. Suite conjunta de `test_
 gui_placas_para_timbres.py`/`test_pdf_placas.py`: 23 passed.
 
+## Pagos: bug real — el aviso de "Restablecer descuentos" aparecía para cualquier categoría, no solo R
+
+Bug real reportado por la clienta:
+
+> "Estoy cargándole un pago a un profesional categoría A al período
+> anterior, me salta el avis de que si quiero reestablecerles los
+> descuentos, a los profesionales de esa categoría no se les hacen
+> descuentos. El aviso estaría válido para profesionales categoría R
+> unicamente, ya que los B no generan importes, a los E se los abona
+> los cabeza de equipo, a los X no se les hace mas descuento porque no
+> están mas en el espacio y a los C nunca se les generó importe
+> alguno."
+
+Investigado: `registrar_pago` (`app/negocio/pagos.py`) calcula
+`cruza_tolerancia` (el booleano que decide si la GUI de Registrar pagos
+pregunta "¿Restablecer el descuento por horas semanales...?",
+`_preguntar_restablecer_descuento`) solo mirando si `SaldoCuentaAnterior`
+pasó de estar por encima de `ToleranciaDeudaDescuento` a estar dentro —
+sin ningún chequeo de categoría. Ese descuento (DC-06 §5.2,
+`DescuentoSuspendidoPeriodo`) es un concepto que solo existe para la
+liquidación mensual de un R (`CATEGORIAS_CON_LIQUIDACION_MENSUAL =
+("R",)`) — para cualquier otra categoría, la pregunta no tiene nada que
+restablecer y no debería aparecer nunca, tal como lo resumió la clienta
+categoría por categoría.
+
+`resolver_profesional_para_cargo` (llamada al principio de
+`registrar_pago`) ya rechaza con `ValueError` un pago a B o C antes de
+llegar siquiera al cálculo de `cruza_tolerancia` — esas dos categorías
+nunca podían disparar el aviso por otra vía (defensa ya existente). Pero
+A y X sí pueden recibir un pago normalmente, y un E redirige su saldo al
+R cabeza de equipo (el `profesional` ya re-obtenido en `registrar_pago`
+después de `resolver_profesional_para_cargo` refleja esa redirección) —
+para esos tres casos (A, X, y un E que termina resolviendo a un R que
+cruza la tolerancia correctamente) no había ningún filtro.
+
+**Fix:** `cruza_tolerancia` solo se evalúa si, además de `es_mes_
+anterior`, `profesional["CategoriaProfesional"] == "R"` — un único `and`
+agregado al `if` existente, sin tocar el cálculo de cruce en sí. Como
+`profesional` ya es el del cabeza de equipo para un E (por la
+redirección previa), un E cuyo R cruza la tolerancia sigue preguntando
+normalmente — correcto, porque ahí sí hay un descuento real de ese R
+para restablecer.
+
+Tests nuevos: `tests/test_pagos.py`
+(`test_registrar_pago_no_cruza_tolerancia_para_categorias_que_no_son_r`,
+parametrizado A/E/X — B/C ya quedan afuera por el `ValueError` de
+`resolver_profesional_para_cargo`, no hace falta cubrirlos de nuevo
+acá); `tests/test_gui_pagos.py`
+(`test_registrar_pago_que_cruza_tolerancia_no_pregunta_para_categoria_a`,
+reproduce el escenario exacto reportado por la clienta a nivel de
+pantalla: un A con el mismo cruce de saldo que dispararía el aviso para
+un R, confirma que `preguntar_si_no` nunca se llama). pyflakes limpio en
+`app/negocio/pagos.py` y los dos archivos de test. Suite conjunta de
+`test_pagos.py`/`test_gui_pagos.py`/`test_liquidaciones.py`/`test_
+llaves.py`/`test_balance.py`/`test_panel_control.py`/`test_control_
+pagos.py`: 359 passed, sin fallos nuevos.
+

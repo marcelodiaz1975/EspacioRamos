@@ -179,7 +179,15 @@ def registrar_pago(
     imputado al mes anterior hace que ese saldo pase de estar por encima de
     ToleranciaDeudaDescuento a estar dentro — el caso en que corresponde
     preguntarle al operador si restablece el descuento por horas semanales
-    para la liquidación remanente de ese período puntual (DC-06 §5.2)."""
+    para la liquidación remanente de ese período puntual (DC-06 §5.2).
+    Solo tiene sentido para categoría R: es la única con liquidación
+    mensual propia y, por lo tanto, la única con un descuento por horas
+    semanales que restablecer (`CATEGORIAS_CON_LIQUIDACION_MENSUAL`) — un
+    B nunca genera importe, a un E se le abona por su cabeza de equipo
+    (ya redirigido más arriba por `resolver_profesional_para_cargo`), un X
+    ya no está en el espacio y a un C nunca se le generó importe alguno,
+    así que para cualquiera de esas categorías `cruza_tolerancia` queda
+    siempre en False, sin importar el cruce de saldo."""
     id_profesional = resolver_profesional_para_cargo(conn, id_profesional)
     if periodo_imputado and periodo_imputado < sumar_meses(periodo_actual(conn), -1):
         raise ValueError("Un pago no se puede imputar a más de un mes anterior al mes en curso")
@@ -231,7 +239,7 @@ def registrar_pago(
     # distinta (DC-06 §5.2: si LA DEUDA DEL MES ANTERIOR puntual bajó
     # del umbral), no afectada por este cambio de qué se muestra.
     cruza_tolerancia = False
-    if es_mes_anterior:
+    if es_mes_anterior and profesional["CategoriaProfesional"] == "R":
         cfg = conn.execute(
             "SELECT ToleranciaDeudaDescuento FROM Configuracion WHERE IdConfiguracion = 1"
         ).fetchone()

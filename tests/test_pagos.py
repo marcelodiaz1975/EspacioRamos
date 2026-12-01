@@ -101,6 +101,31 @@ def test_registrar_pago_no_cruza_tolerancia_si_imputa_a_mes_en_curso(conn, profe
     assert cruza is False
 
 
+@pytest.mark.parametrize("categoria", ["A", "E", "X"])
+def test_registrar_pago_no_cruza_tolerancia_para_categorias_que_no_son_r(conn, categoria):
+    """Pedido explícito de la clienta: "El aviso [restablecer
+    descuentos] estaría válido para profesionales categoría R
+    únicamente, ya que los B no generan importes, a los E se los abona
+    el cabeza de equipo, a los X no se les hace mas descuento porque no
+    están mas en el espacio y a los C nunca se les generó importe
+    alguno." Mismo escenario que cruza para un R (saldo de 1000 pasando
+    a 50, con tolerancia en 100), pero para A/E/X — las únicas
+    categorías que, a diferencia de B/C, SÍ pueden recibir un pago
+    (`resolver_profesional_para_cargo` ya rechaza B/C antes de llegar
+    siquiera a este cálculo) — nunca tiene que disparar el aviso, sin
+    importar el cruce de saldo."""
+    id_cabeza = _crear_profesional(conn, CategoriaProfesional="R") if categoria == "E" else None
+    id_profesional = _crear_profesional(
+        conn, CategoriaProfesional=categoria, SaldoCuentaActual=1000,
+        **({"ProfesionalCabezaEquipo": id_cabeza} if id_cabeza else {}),
+    )
+    obtener_repositorio(conn, "Configuracion").actualizar(1, ToleranciaDeudaDescuento=100)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=1000)
+    _fijar_periodo_actual(conn, "2026-08")  # "hoy" fijo, para que "2026-07" sea el mes inmediato anterior
+    _id, cruza = registrar_pago(conn, id_profesional=id_profesional, monto=-950, periodo_imputado="2026-07")
+    assert cruza is False
+
+
 def test_registrar_pago_positivo_suma_al_saldo(conn, profesional):
     """Un monto positivo es un cargo (aumenta lo que debe), no un pago."""
     obtener_repositorio(conn, "Profesional").actualizar(profesional, SaldoCuentaActual=100)

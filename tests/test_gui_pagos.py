@@ -562,6 +562,34 @@ def test_registrar_pago_que_cruza_tolerancia_restablece_si_responde_si(qtbot, co
     assert actualizado["DescuentoSuspendidoPeriodo"] is None
 
 
+def test_registrar_pago_que_cruza_tolerancia_no_pregunta_para_categoria_a(qtbot, conn, monkeypatch):
+    """Bug real reportado por la clienta: cargando un pago a un
+    profesional categoría A imputado al período anterior, con el mismo
+    cruce de tolerancia que para un R, el sistema preguntaba si
+    restablecer el descuento por horas semanales — un A nunca tiene ese
+    descuento (solo R tiene liquidación mensual propia), así que el
+    aviso no tiene que aparecer para ninguna categoría que no sea R."""
+    id_profesional = _crear_profesional_aislada(conn, saldo=10000)
+    obtener_repositorio(conn, "Configuracion").actualizar(1, ToleranciaDeudaDescuento=100)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=1000)
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-08-15' WHERE IdConfiguracion = 1"
+    )
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.spin_monto.setValue(-950)  # 1000 -> 50: cruzaría la tolerancia de 100 si fuera un R
+    panel.combo_periodo.setCurrentIndex(1)  # "Período anterior"
+
+    llamado = []
+    monkeypatch.setattr(pagos_modulo, "preguntar_si_no", lambda *a, **k: llamado.append(1) or True)
+    panel._registrar()
+
+    assert llamado == []
+    assert conn.execute("SELECT COUNT(*) c FROM HistorialPagos").fetchone()["c"] == 1
+
+
 def test_preguntar_restablecer_descuento_default_queda_en_si(qtbot, conn, monkeypatch):
     """Pedido explícito de la clienta: el default de esta alerta pasa a
     "Sí" (antes "No", perder el descuento)."""
