@@ -13,6 +13,7 @@ from app.negocio.aumentos import (
     simular_aumento,
 )
 from app.negocio.liquidaciones import emitir_liquidacion
+from app.negocio.reservas import crear_reserva_aislada
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
 
@@ -94,6 +95,31 @@ def test_confirmar_aumento_correccion_no_vuelve_a_pisar_anterior(conn, consultor
     c = obtener_repositorio(conn, "Consultorio").obtener(consultorio)
     assert c["ValorHoraRegularAnterior"] == pytest.approx(VALOR_REGULAR)  # sigue siendo el original
     assert c["ValorHoraRegularActual"] == pytest.approx(1200)  # 1000 * 1.20, no compuesto sobre 1100
+
+
+def test_confirmar_aumento_actualiza_la_tarifa_congelada_de_aisladas_agendadas(conn, consultorio):
+    """Bug real reportado por la clienta: una reserva aislada agendada
+    con anticipación para una fecha dentro del período que se está
+    aumentando queda con la tarifa vieja congelada
+    (`ReservaAislada.ValorHoraAlMomentoDeLaReserva`) — confirmar el
+    aumento tiene que actualizarla a la tarifa nueva, porque el
+    servicio se presta a ese precio. Una del mes anterior (ya cerrado)
+    no se toca."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Lo Veci")
+    id_reserva_del_periodo, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=consultorio,
+        fecha=f"{PERIODO}-20", hora_inicio=9, hora_fin=10,
+    )
+    id_reserva_mes_anterior, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=consultorio,
+        fecha="2026-07-28", hora_inicio=9, hora_fin=10, periodo_imputado=PERIODO,
+    )
+
+    confirmar_aumento(conn, porcentaje_general=10, periodo=PERIODO)  # 500 -> 550
+
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    assert repo.obtener(id_reserva_del_periodo)["ValorHoraAlMomentoDeLaReserva"] == pytest.approx(550)
+    assert repo.obtener(id_reserva_mes_anterior)["ValorHoraAlMomentoDeLaReserva"] == pytest.approx(VALOR_AISLADA)
 
 
 def test_confirmar_aumento_actualiza_esquema_descuentos(conn, consultorio):

@@ -2282,3 +2282,67 @@ pendiente en negrita/rojo con "Nuevo saldo anterior" debajo, y el mismo
 profesional después de cancelarlo con un pago imputado al período
 anterior, volviendo al formato normal.
 
+## Horas aisladas: bug real — una reserva agendada con anticipación no actualizaba su tarifa congelada al aplicar un aumento
+
+Pedido de la clienta:
+
+> "Cuando pase de un mes a otro, por las reservas que tenía agendadas,
+> las aisladas, los mensajes quedaron grabados con el importe del mes
+> anterior, en diciembre los cambié, al cambiarme me tendría que haber
+> actualizado eso."
+
+Investigado antes de tocar código: `ReservaAislada.ValorHoraAlMomento
+DeLaReserva` (`crear_reserva_aislada`, `app/negocio/reservas.py`)
+congela la tarifa del consultorio vigente AL MOMENTO DE CREAR la
+reserva — pedido explícito de una ronda anterior, para que una aislada
+tomada a fin de mes pero liquidada el mes siguiente use la tarifa de
+cuando se tomó, no la del mes en que se liquida. Confirmado con la
+clienta (`AskUserQuestion`) que el escenario reportado es el inverso de
+ese: una aislada agendada CON ANTICIPACIÓN (ej. tomada en noviembre
+para una fecha de diciembre) congela la tarifa de noviembre al crearla,
+y si diciembre trae un aumento DESPUÉS de tomada pero ANTES de que la
+reserva ocurra, esa tarifa queda vieja para siempre — el mensaje (y la
+liquidación) de diciembre debería reflejar la tarifa de diciembre,
+porque el servicio se presta en diciembre a ese precio.
+
+Las dos reglas no se contradicen: la tarifa que corresponde es siempre
+la vigente EN LA FECHA REAL de la reserva, nunca la del momento en que
+se la creó ni la del momento en que se la liquida — coincide con la
+tarifa de creación en el caso de siempre (se toma y se usa en el mismo
+mes, sin aumento de por medio) y con la congelada de la ronda anterior
+(aislada de fin de mes, liquidada el siguiente, sin aumento NUEVO
+después de tomada) pero no con una agendada con anticipación que sí
+sufre un aumento antes de ocurrir.
+
+Confirmado con la clienta (`AskUserQuestion`) el remedio: recalcular
+sola al confirmar un aumento (no dejar de congelar al crear la
+reserva, que reabriría el bug ya resuelto).
+
+**Fix:** `recalcular_valor_aisladas_agendadas(conn, *, id_consultorio,
+periodo, valor_hora_aislada)` nueva en `app/negocio/reservas.py` —
+actualiza `ValorHoraAlMomentoDeLaReserva` a la tarifa nueva para toda
+reserva CONFIRMADA de ese consultorio con `Fecha` dentro de `periodo` o
+en un mes posterior (nunca una de un mes YA CERRADO, anterior a
+`periodo` — esa sigue reflejando la tarifa vigente cuando efectivamente
+ocurrió). `confirmar_aumento` (`app/negocio/aumentos.py`) la llama por
+cada consultorio actualizado, justo después de grabar su `ValorHora
+AisladaActual` nuevo, pasándole ese mismo valor y el `periodo` del
+aumento.
+
+Tests nuevos: `tests/test_reservas.py`
+(`test_recalcular_valor_aisladas_agendadas_actualiza_las_del_periodo_
+en_adelante` — una aislada de diciembre se actualiza, una de noviembre
+imputada a diciembre no se toca; `test_recalcular_valor_aisladas_
+agendadas_no_toca_canceladas_ni_otro_consultorio`); `tests/test_
+aumentos.py` (`test_confirmar_aumento_actualiza_la_tarifa_congelada_
+de_aisladas_agendadas`, extremo a extremo: confirma el aumento y
+verifica la reserva del período afectado actualizada, la del mes
+anterior sin tocar). pyflakes limpio en `app/negocio/reservas.py`,
+`app/negocio/aumentos.py` y los dos archivos de test. Suite de `test_
+aumentos.py`: 32 passed. Suite de `test_reservas.py` (subconjunto
+nuevo): 2 passed. Suite conjunta más amplia (`test_aumentos.py`/`test_
+reservas.py`/`test_mensajes.py`/`test_liquidaciones.py`/`test_gui_
+aumentos.py`/`test_gui_reservas.py`) corriendo en background al cierre
+de esta sección — se confirma sin fallos nuevos en la próxima entrada
+si aparece algo para corregir.
+

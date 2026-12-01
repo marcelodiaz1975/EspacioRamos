@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from app.negocio.dias import fecha_actual, periodo_actual
 from app.negocio.estadisticas import generar_snapshot_operacion_importante
 from app.negocio.liquidaciones import emitir_liquidacion
+from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -280,6 +281,15 @@ def confirmar_aumento(
             campos["ValorHoraRegularAnterior"] = fila.valor_regular_actual
             campos["ValorHoraAisladaAnterior"] = fila.valor_aislada_actual
         repo_consultorio.actualizar(fila.id_consultorio, **campos)
+        # Bug real reportado por la clienta: una reserva aislada agendada
+        # con anticipación (tomada antes del aumento, para una fecha
+        # dentro de `periodo` o posterior) congelaba la tarifa vieja para
+        # siempre (`ReservaAislada.ValorHoraAlMomentoDeLaReserva`, ver
+        # `crear_reserva_aislada`) — hay que actualizarla a la tarifa
+        # nueva, porque el servicio se presta en `periodo` a ese precio.
+        recalcular_valor_aisladas_agendadas(
+            conn, id_consultorio=fila.id_consultorio, periodo=periodo, valor_hora_aislada=fila.valor_aislada_nuevo,
+        )
 
     esquema_nuevos_ids = None
     esquema_anteriores_ids = None

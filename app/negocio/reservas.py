@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from app.negocio.ausencias import esta_ausente
-from app.negocio.dias import fecha_a_dia_semana, parsear_periodo, periodo_anterior, ultimo_dia_mes
+from app.negocio.dias import fecha_a_dia_semana, parsear_periodo, periodo_anterior, primer_dia_mes, ultimo_dia_mes
 from app.negocio.dias import fecha_actual as _fecha_actual_sistema
 from app.negocio.feriados import es_feriado_relevante
 from app.negocio.licencias import tiene_licencia
@@ -707,6 +707,40 @@ def crear_reserva_aislada(
     )
     advertencias = [c.mensaje for c in conflictos if not c.bloqueante]
     return id_reserva, advertencias
+
+
+def recalcular_valor_aisladas_agendadas(
+    conn: sqlite3.Connection, *, id_consultorio: int, periodo: str, valor_hora_aislada: float,
+) -> int:
+    """Llamada desde `app.negocio.aumentos.confirmar_aumento` al
+    actualizar la tarifa aislada de un consultorio. Bug real reportado
+    por la clienta: una reserva aislada agendada con anticipación (ej.
+    tomada en noviembre para una fecha de diciembre) congela `ValorHora
+    AlMomentoDeLaReserva` con la tarifa vigente al CREARLA (ver `crear_
+    reserva_aislada`) — si diciembre trae un aumento antes de que la
+    reserva ocurra, esa tarifa queda vieja para siempre, aunque el
+    servicio se preste en diciembre a precio de diciembre.
+
+    Toda reserva CONFIRMADA de este consultorio con `Fecha` dentro de
+    `periodo` o en un mes posterior se actualiza a `valor_hora_aislada`
+    (la tarifa nueva) — nunca una de un mes YA CERRADO (anterior a
+    `periodo`): esa sigue reflejando la tarifa vigente cuando
+    efectivamente ocurrió, mismo criterio ya resuelto para "aislada
+    tomada a fin de mes, liquidada el mes siguiente" (comentario en
+    `crear_reserva_aislada`) — no hay que deshacer ese fix para
+    resolver este, son las dos caras de la misma regla: la tarifa que
+    aplica es siempre la vigente EN LA FECHA de la reserva, no la del
+    momento en que se la creó ni la del momento en que se la liquida.
+    Devuelve la cantidad de filas actualizadas."""
+    anio, mes = parsear_periodo(periodo)
+    desde = primer_dia_mes(anio, mes).isoformat()
+    cursor = conn.execute(
+        "UPDATE ReservaAislada SET ValorHoraAlMomentoDeLaReserva = ? "
+        "WHERE IdConsultorio = ? AND Estado = 'Confirmada' AND Fecha >= ?",
+        (valor_hora_aislada, id_consultorio, desde),
+    )
+    conn.commit()
+    return cursor.rowcount
 
 
 def cancelar_reserva_aislada(

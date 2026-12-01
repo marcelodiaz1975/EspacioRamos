@@ -16,6 +16,7 @@ from app.negocio.reservas import (
     finalizar_reserva_regular,
     modificar_reserva_aislada,
     modificar_reserva_regular,
+    recalcular_valor_aisladas_agendadas,
 )
 from app.repositorio.registro import obtener_repositorio
 
@@ -982,6 +983,74 @@ def test_crear_reserva_aislada_congela_el_valor_hora_del_consultorio(conn, profe
 
     reserva = obtener_repositorio(conn, "ReservaAislada").obtener(id_reserva)
     assert reserva["ValorHoraAlMomentoDeLaReserva"] == 1000.0
+
+
+def test_recalcular_valor_aisladas_agendadas_actualiza_las_del_periodo_en_adelante(
+    conn, profesional_factory,
+):
+    """Bug real reportado por la clienta: una reserva aislada agendada
+    con anticipación (tomada en noviembre para una fecha de diciembre)
+    quedaba con la tarifa de noviembre congelada para siempre, aunque
+    diciembre trajera un aumento antes de que la reserva ocurriera —
+    `recalcular_valor_aisladas_agendadas` (llamada desde `confirmar_
+    aumento`) la actualiza a la tarifa nueva."""
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraAisladaActual=1000.0,
+    )
+    id_prof = profesional_factory("Lo Veci")
+    id_reserva_diciembre, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_consultorio,
+        fecha="2026-12-10", hora_inicio=9, hora_fin=10,
+    )
+    id_reserva_noviembre, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_consultorio,
+        fecha="2026-11-28", hora_inicio=9, hora_fin=10, periodo_imputado="2026-12",
+    )
+
+    filas = recalcular_valor_aisladas_agendadas(
+        conn, id_consultorio=id_consultorio, periodo="2026-12", valor_hora_aislada=2000.0,
+    )
+
+    assert filas == 1
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    assert repo.obtener(id_reserva_diciembre)["ValorHoraAlMomentoDeLaReserva"] == 2000.0
+    # La de noviembre (mes ya cerrado respecto al período del aumento)
+    # no se toca: sigue reflejando la tarifa vigente cuando ocurrió.
+    assert repo.obtener(id_reserva_noviembre)["ValorHoraAlMomentoDeLaReserva"] == 1000.0
+
+
+def test_recalcular_valor_aisladas_agendadas_no_toca_canceladas_ni_otro_consultorio(
+    conn, profesional_factory,
+):
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraAisladaActual=1000.0,
+    )
+    id_otro_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=2, ValorHoraAisladaActual=1000.0,
+    )
+    id_prof = profesional_factory("Lo Veci")
+    id_cancelada, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_consultorio,
+        fecha="2026-12-10", hora_inicio=9, hora_fin=10,
+    )
+    cancelar_reserva_aislada(conn, id_cancelada, fecha_actual="2026-11-01")
+    id_otro, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_otro_consultorio,
+        fecha="2026-12-10", hora_inicio=9, hora_fin=10,
+    )
+
+    filas = recalcular_valor_aisladas_agendadas(
+        conn, id_consultorio=id_consultorio, periodo="2026-12", valor_hora_aislada=2000.0,
+    )
+
+    assert filas == 0
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    assert repo.obtener(id_cancelada)["ValorHoraAlMomentoDeLaReserva"] == 1000.0
+    assert repo.obtener(id_otro)["ValorHoraAlMomentoDeLaReserva"] == 1000.0
 
 
 def test_modificar_reserva_aislada_edita_horario_y_recargo_sin_cancelarla(conn, consultorio, profesional_factory):
