@@ -872,6 +872,45 @@ def _aisladas_periodo(
 
 # ------------------------------------------------------------------------------ cálculo
 
+def plazo_extendido_vigente(conn: sqlite3.Connection, profesional: sqlite3.Row, periodo: str) -> bool:
+    """¿Tiene este profesional un plazo de pago extendido vigente (hoy
+    operativo <= la fecha límite) para `periodo`? Dos fuentes posibles,
+    cualquiera de las dos alcanza (no hace falta que las dos coincidan):
+
+    - `PlazoPagoExtendido` ya materializado (cargado a mano desde Centro
+      de mensajería, o por `_aplicar_plazos_extendidos_automaticos` al
+      avanzar de mes) — se usa tal cual.
+    - `DiaPlazoExtendidoAutomatico` de la ficha, resuelto DIRECTO contra
+      el día del `periodo` consultado (no el de cuando se materializó
+      `PlazoPagoExtendido` la última vez): bug real confirmado contra la
+      base de la clienta — R38/R54 tenían el día configurado en la
+      ficha pero `PlazoPagoExtendido` seguía en NULL para el período
+      vigente (el campo configurado después del último avance de mes, o
+      nunca materializado por algún motivo, no llega a tiempo si solo se
+      mira el campo materializado).
+
+    Extraída de `calcular_liquidacion` (que la usaba solo inline) para
+    que `app.negocio.mensajeria.color_profesional` (color violeta)
+    comparta exactamente el mismo criterio — antes solo miraba
+    `PlazoPagoExtendido`, así que un R con el día automático configurado
+    pero sin ese campo materializado nunca se veía violeta en Centro de
+    mensajería aunque `calcular_liquidacion` ya lo tratara como vigente."""
+    anio, mes = parsear_periodo(periodo)
+    hoy = fecha_actual(conn)
+    plazo_extendido = profesional["PlazoPagoExtendido"]
+    if plazo_extendido:
+        try:
+            if date.fromisoformat(plazo_extendido) >= hoy:
+                return True
+        except ValueError:
+            pass
+    dia_automatico = profesional["DiaPlazoExtendidoAutomatico"]
+    if dia_automatico:
+        dia_limite_automatico = date(anio, mes, min(int(dia_automatico), ultimo_dia_mes(anio, mes).day))
+        return dia_limite_automatico >= hoy
+    return False
+
+
 def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, periodo: str) -> Liquidacion:
     """Calcula (sin persistir) la liquidación mensual de un profesional R
     para el período `periodo` (formato 'AAAA-MM'). Consolida automática-
@@ -939,18 +978,7 @@ def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, perio
     # (`mensajeria.py`) sigue limpiando `PlazoPagoExtendido` solo al
     # vencer o regularizarse el saldo, sin tocar — es un mecanismo
     # aparte, para la coloración del Centro de mensajería.
-    plazo_vigente = False
-    plazo_extendido = profesional["PlazoPagoExtendido"]
-    if plazo_extendido:
-        try:
-            plazo_vigente = date.fromisoformat(plazo_extendido) >= fecha_actual(conn)
-        except ValueError:
-            plazo_vigente = False
-    dia_automatico = profesional["DiaPlazoExtendidoAutomatico"]
-    if not plazo_vigente and dia_automatico:
-        dia_limite_automatico = date(anio, mes, min(int(dia_automatico), ultimo_dia_mes(anio, mes).day))
-        plazo_vigente = dia_limite_automatico >= fecha_actual(conn)
-    if plazo_vigente:
+    if plazo_extendido_vigente(conn, profesional, periodo):
         saldo_sigue_atrasado = False
     pierde_descuento = saldo_sigue_atrasado or profesional["DescuentoSuspendidoPeriodo"] == periodo
     # Ajuste por saldo atrasado (DC-06 §5.2): se evalúa en vivo sobre el

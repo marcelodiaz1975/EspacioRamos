@@ -559,6 +559,51 @@ def test_ingresar_copia_actualiza_total_y_disponibles(qtbot, conn, monkeypatch):
     assert pantalla.tabla_tipos.item(0, 5).text() == "3"
 
 
+def test_asignar_con_filtro_de_movimientos_activo_precarga_ese_profesional(qtbot, conn):
+    """Pedido explícito de la clienta: si la tabla de abajo ("Movimientos
+    de llaves") está filtrada por un profesional puntual, abrir "Asignar"
+    tiene que arrancar con ese mismo profesional ya elegido en el
+    diálogo."""
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    pantalla.combo_filtro_movimientos.setCurrentIndex(pantalla.combo_filtro_movimientos.findData(id_profesional))
+
+    dialogo = _DialogoAsignar(
+        pantalla.conn, pantalla._tipo_seleccionado(), 1, pantalla,
+        id_profesional_default=pantalla.combo_filtro_movimientos.currentData(),
+    )
+    qtbot.addWidget(dialogo)
+
+    assert dialogo.combo_profesional.currentData() == id_profesional
+
+
+def test_asignar_sin_filtro_de_movimientos_no_precarga_ningun_profesional(qtbot, conn):
+    """Sin filtro activo ("Todos los profesionales"), el diálogo se
+    queda con su comportamiento de siempre — el default de `_opciones_
+    profesional` (jerarquía de categoría), sin forzar ninguno."""
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    assert pantalla.combo_filtro_movimientos.currentData() is None
+
+    dialogo_sin_default = _DialogoAsignar(pantalla.conn, pantalla._tipo_seleccionado(), 1, pantalla)
+    qtbot.addWidget(dialogo_sin_default)
+    indice_primero = dialogo_sin_default.combo_profesional.currentIndex()
+
+    dialogo_con_none = _DialogoAsignar(
+        pantalla.conn, pantalla._tipo_seleccionado(), 1, pantalla, id_profesional_default=None,
+    )
+    qtbot.addWidget(dialogo_con_none)
+    assert dialogo_con_none.combo_profesional.currentIndex() == indice_primero
+
+
 def test_asignar_sin_disponibles_avisa_y_no_hace_nada(qtbot, conn):
     crear_llave(conn)
     conn.commit()

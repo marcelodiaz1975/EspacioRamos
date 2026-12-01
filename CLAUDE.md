@@ -2655,3 +2655,147 @@ calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
 contenedor" más arriba), confirmado reproduciendo igual con `git
 stash` (sin ningún cambio de esta ronda), ajeno a esta ronda.
 
+## Centro de mensajería: dos bugs reales (violeta con plazo automático, R sin reservas vigentes) + default de profesional filtrado en Llaves
+
+Tres pedidos de la clienta en un mismo mensaje, con una base real adjunta
+para investigar los dos primeros:
+
+> "Veo a R110 Palumbo en grilla de mensajería con importe en cero, la
+> nueva profesional toma horarios a partir de febrero, los cambios los
+> impacté en diciembre, no tendría que aparecer en la grilla hasta ese
+> entonces. Verificar comportamiento.
+>
+> Si en el cuadro de la tabla de abajo filtro un profesional, quiero que
+> al abrir el cuadro de diálogo por algún movimiento ponga por defecto a
+> ese profesional filtrado.
+>
+> [sobre "violeta — plazo de pago extendido vigente Y saldo anterior >
+> tolerancia"] Caso testigo, R26 Amato, plazo extendido por 7 días, pero
+> sigue en color naranja."
+
+Y, en el mismo hilo, un mensaje posterior:
+
+> "Aparte de R26 Amato analizá los casos de R38 y R54, que tienen plazos
+> extendidos por defecto y tampoco toman el color que tienen que tomar
+> en el centro de mensajería."
+
+### 1. Violeta: bug real — el plazo extendido automático (`DiaPlazoExtendidoAutomatico`) no se tenía en cuenta
+
+Investigado contra la base real: R38/R54 (`DiaPlazoExtendidoAutomatico
+= 15`, `PlazoPagoExtendido = NULL`) son exactamente el mismo caso ya
+resuelto para el CÁLCULO de la liquidación en la ronda "Liquidaciones:
+bug real — el plazo de pago extendido no frenaba el recargo..." —
+`calcular_liquidacion` ya contempla las dos fuentes posibles (el campo
+materializado O el día automático resuelto contra el período), pero
+ese doble chequeo vivía SOLO inline dentro de `calcular_liquidacion`
+— `color_profesional` (`app/negocio/mensajeria.py`, el que decide
+violeta en Centro de mensajería) seguía usando su propio `_plazo_
+vigente`, que solo mira `PlazoPagoExtendido` materializado. Mismo
+patrón de bug que ya se vio antes en este sistema (una corrección que
+no se propaga a un segundo lugar que comparte el mismo concepto) —
+acá el segundo lugar es la coloración de mensajería, no otro cálculo de
+negocio.
+
+**R26 Amato, caso aparte:** en la base real adjunta, `PlazoPagoExtendido`
+Y `DiaPlazoExtendidoAutomatico` están los dos en `NULL` — sin ninguna de
+las dos fuentes cargada, el naranja que ve la clienta es el color
+correcto para esos datos tal cual están en la copia que mandó (puede ser
+que la carga en la ficha se haya hecho después de generar esa copia, o
+que no haya llegado a guardarse — no hay forma de confirmar cuál de las
+dos sin una copia más nueva). Si vuelve a pasar con una base actualizada,
+conviene revisarlo de nuevo.
+
+**Fix:** `plazo_extendido_vigente(conn, profesional, periodo)` nueva en
+`app/negocio/liquidaciones.py` — extrae el bloque que antes vivía
+inline en `calcular_liquidacion` (sin cambiarle la lógica, mismo
+criterio exacto) para que `mensajeria.color_profesional` pueda
+compartirlo. `color_profesional` pasa a llamarla para la condición de
+violeta, en vez de su propio `_plazo_vigente` (que se deja intacto y
+sigue usándose solo en `limpiar_plazos_vencidos_o_regularizados`, que
+correctamente solo le interesa el campo MATERIALIZADO — es el que hay
+que borrar cuando vence, no tiene sentido "borrar" un día automático
+que vive en la ficha permanentemente).
+
+Tests nuevos en `tests/test_mensajeria_negocio.py`:
+`test_dia_plazo_extendido_automatico_con_deuda_es_violeta` (el caso
+real de R38/R54: solo `DiaPlazoExtendidoAutomatico` configurado, hoy
+operativo dentro del plazo, confirma violeta), `test_dia_plazo_
+extendido_automatico_vencido_no_es_violeta` (mismo profesional, hoy ya
+pasado el día configurado, vuelve a naranja).
+
+### 2. Centro de mensajería: bug real — un R con reserva regular que todavía no arrancó igual aparecía en la lista
+
+Investigado contra la base real: R110 Palumbo (`ReservaRegular.
+VigenciaInicio = '2027-02-01'`, cargada en diciembre de 2026 para
+arrancar en febrero) tenía además una `LiquidacionEmitida` del período
+2026-12 con `MontoGenerado = 0.0`, `EstadoEnvio = 'No enviada'` — por
+eso aparecía en verde con $0. La causa real está en `_tiene_regulares_
+vigentes` (`app/gui/pantallas/mensajeria.py`, decide si un R se
+"depura" de la lista por no tener nada agendado): el chequeo `Vigencia
+Fin IS NULL OR VigenciaFin >= primer_dia_mes_real` nunca miraba
+`VigenciaInicio` — el comentario de esa misma función hasta esta ronda
+daba por sentado que esto estaba bien ("ya cubre... una que todavía no
+empezó"), pero la clienta confirmó que es justo al revés: una
+profesional que recién arranca en un mes futuro no tiene que figurar
+todavía.
+
+**Fix:** se suma `AND VigenciaInicio <= ultimo_dia_mes_real` a la
+consulta — la reserva tiene que haber arrancado dentro del mes real en
+curso o antes para contar como "vigente"; una que arranca en cualquier
+mes posterior (el mes que viene incluido) no hace vigente al
+profesional todavía, sin importar que no tenga fecha de fin. Import
+nuevo de `ultimo_dia_mes` (`app.negocio.dias`, ya usado en otro lado de
+este mismo archivo para el recordatorio bordó).
+
+Tests nuevos en `tests/test_gui_mensajeria.py`:
+`test_centro_mensajeria_regular_con_vigencia_inicio_futura_no_se_
+muestra` (el caso real exacto de R110: `VigenciaInicio` dos meses
+adelante, confirma que no aparece), `test_centro_mensajeria_regular_
+con_vigencia_inicio_dentro_del_mes_real_se_muestra` (caso borde
+opuesto: arranca dentro del mes real en curso, sigue apareciendo —
+confirma que el fix no le pisa nada al caso normal).
+
+### 3. Llaves: Asignar precarga el profesional filtrado en "Movimientos de llaves"
+
+`_DialogoAsignar` (`app/gui/pantallas/llaves.py`) suma el parámetro
+`id_profesional_default` — si viene con un id, el combo "Profesional"
+arranca en ESE profesional (en vez de en el primero de la jerarquía de
+categorías de siempre). `_PanelLlaves._asignar` se lo pasa desde
+`self.combo_filtro_movimientos.currentData()` — con el filtro en "Todos
+los profesionales" (`None`), el diálogo se comporta exactamente igual
+que antes.
+
+Tests nuevos en `tests/test_gui_llaves.py`:
+`test_asignar_con_filtro_de_movimientos_activo_precarga_ese_
+profesional`, `test_asignar_sin_filtro_de_movimientos_no_precarga_
+ningun_profesional` (confirma que sin filtro, o pasando `None` a
+propósito, el combo queda igual que sin el parámetro nuevo).
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/negocio/
+mensajeria.py`, `app/gui/pantallas/mensajeria.py`, `app/gui/pantallas/
+llaves.py` y los tres archivos de test tocados. Suite conjunta de
+`test_liquidaciones.py`/`test_mensajeria_negocio.py`/`test_gui_
+mensajeria.py`/`test_gui_llaves.py`/`test_llaves.py`/`test_liquidacion_
+simulada.py`/`test_avance_mes.py`: 342 passed, 3 failed — los 3 son los
+ya documentados de `test_avance_mes.py` por el reloj real del sandbox
+(ver "Fallos conocidos del sandbox/contenedor" más arriba), confirmado
+reproduciéndolos igual con `git stash`, ajenos a esta ronda.
+
+**Pendiente de confirmar con la clienta, sin tocar todavía:** el resto
+del pedido sobre colores de mensajería (reordenar naranja/violeta —
+investigado: el orden actual, `_ORDEN_COLOR` en `app/gui/pantallas/
+mensajeria.py`, YA tiene naranja antes de rojo y violeta entre rojo y
+celeste/azul, así que estos dos puntuales ya están resueltos sin
+cambios de código; rojo/naranja compartiendo el mismo texto de
+portapapeles que verde/amarillo SÍ es un cambio real pendiente —
+`_texto_para_boton` hoy les da `mensaje_situacion_1`/`mensaje_
+situacion_5`, distintos de `mensaje_envio_liquidacion`; el mensaje
+nuevo de violeta con la plantilla "MENSAJE AUTOMATICO"; y el estado
+nuevo "marrón para R con plazo extendido vencido sin regularizar,
+arriba de todo en la lista") queda sin implementar — necesita
+confirmar con la clienta de dónde sale "{cantidad de días extensión}"
+(¿el día del mes de la fecha límite, ej. "hasta el día 15" = "15
+días"?) y el mecanismo exacto de cuándo arranca/termina ese estado
+marrón nuevo antes de tocar código, dado que es un estado nuevo sin
+precedente para categoría R (hasta ahora marrón era exclusivo de X).
+

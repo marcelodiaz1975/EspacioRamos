@@ -986,7 +986,10 @@ class _PanelLlaves(QWidget):
         if disponibles <= 0:
             QMessageBox.warning(self, "Asignar", f"No hay copias disponibles de {tipo['Nombre']} para asignar.")
             return
-        dialogo = _DialogoAsignar(self.conn, tipo, disponibles, self)
+        dialogo = _DialogoAsignar(
+            self.conn, tipo, disponibles, self,
+            id_profesional_default=self.combo_filtro_movimientos.currentData(),
+        )
         if dialogo.exec() != QDialog.DialogCode.Accepted:
             return
         valores = dialogo.valores()
@@ -1296,7 +1299,10 @@ class _DialogoIngreso(QDialog):
 
 
 class _DialogoAsignar(QDialog):
-    def __init__(self, conn: sqlite3.Connection, tipo: sqlite3.Row, disponibles: int, parent=None):
+    def __init__(
+        self, conn: sqlite3.Connection, tipo: sqlite3.Row, disponibles: int, parent=None,
+        *, id_profesional_default: int | None = None,
+    ):
         super().__init__(parent)
         self.conn = conn
         self.setWindowTitle("Asignar")
@@ -1309,6 +1315,16 @@ class _DialogoAsignar(QDialog):
             self.combo_profesional.addItem(etiqueta, id_)
         habilitar_busqueda_profesional(self.combo_profesional)
         layout.addRow("Profesional", self.combo_profesional)
+        # Pedido explícito de la clienta: si la tabla "Movimientos de
+        # llaves" está filtrada por un profesional puntual
+        # (`combo_filtro_movimientos`), el diálogo de Asignar arranca con
+        # ESE mismo profesional ya elegido — el caso de uso típico es dar
+        # de alta una llave más al profesional que se está mirando
+        # filtrado, sin tener que volver a buscarlo en este combo.
+        if id_profesional_default is not None:
+            indice_default = self.combo_profesional.findData(id_profesional_default)
+            if indice_default >= 0:
+                self.combo_profesional.setCurrentIndex(indice_default)
 
         self.campo_fecha = _fecha_edit()
         layout.addRow("Fecha", self.campo_fecha)

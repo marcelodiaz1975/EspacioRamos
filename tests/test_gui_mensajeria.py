@@ -167,6 +167,48 @@ def test_centro_mensajeria_regular_con_reserva_finalizada_no_se_muestra(qtbot, c
     assert pantalla.tabla.rowCount() == 0
 
 
+def test_centro_mensajeria_regular_con_vigencia_inicio_futura_no_se_muestra(qtbot, conn):
+    """Bug real reportado por la clienta (caso testigo R110 Palumbo, con
+    base real adjunta): un R con una reserva regular nueva, cargada con
+    anticipación pero cuya `VigenciaInicio` todavía no llegó (ej. una
+    profesional nueva que arranca en febrero, cargada en diciembre), no
+    tiene que figurar en Centro de mensajería hasta que de verdad
+    empiece a trabajar — antes contaba como "vigente" igual, apareciendo
+    en verde con $0 meses antes de tiempo."""
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-12-01' WHERE IdConfiguracion = 1"
+    )
+    id_prof = _crear_profesional(conn, apellido="Palumbo", con_reserva_regular=False)
+    id_consultorio = _crear_consultorio(conn)
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Miércoles",
+        HoraInicio=14, HoraFin=18, VigenciaInicio="2027-02-01", VigenciaFin=None,
+    )
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert pantalla.tabla.rowCount() == 0
+
+
+def test_centro_mensajeria_regular_con_vigencia_inicio_dentro_del_mes_real_se_muestra(qtbot, conn):
+    """Caso borde opuesto: una reserva que ya arrancó (o arranca) dentro
+    del mes real en curso sigue contando como vigente — el fix de arriba
+    no le pisa nada al caso normal."""
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-12-01' WHERE IdConfiguracion = 1"
+    )
+    id_prof = _crear_profesional(conn, apellido="EmpiezaEsteMes", con_reserva_regular=False)
+    id_consultorio = _crear_consultorio(conn)
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Miércoles",
+        HoraInicio=14, HoraFin=18, VigenciaInicio="2026-12-15", VigenciaFin=None,
+    )
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert pantalla.tabla.rowCount() == 1
+
+
 def test_centro_mensajeria_regular_con_reserva_consolidada_de_un_e_se_muestra(qtbot, conn):
     """La depuración de un R considera también las reservas de un E
     consolidado en su equipo (`ids_consolidados`), aunque el R mismo no

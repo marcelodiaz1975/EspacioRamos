@@ -201,6 +201,29 @@ def test_plazo_extendido_vigente_con_deuda_es_violeta(conn):
     assert color_profesional(conn, p, PERIODO) == "violeta"
 
 
+def test_dia_plazo_extendido_automatico_con_deuda_es_violeta(conn):
+    """Bug real reportado por la clienta, casos testigo R26 Amato/R38/R54:
+    `_plazo_vigente` (ahora `plazo_extendido_vigente`, compartida con
+    `calcular_liquidacion`) solo miraba `PlazoPagoExtendido`
+    materializado — un profesional con `DiaPlazoExtendidoAutomatico`
+    configurado en la ficha (día 15, "hoy operativo" 2026-08-05, dentro
+    del plazo) pero sin ese campo materializado para el período vigente
+    seguía viéndose naranja en vez de violeta."""
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(p["IdProfesional"], DiaPlazoExtendidoAutomatico=15)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    _fijar_fecha(conn, "2026-08-05")
+    assert color_profesional(conn, p, PERIODO) == "violeta"
+
+
+def test_dia_plazo_extendido_automatico_vencido_no_es_violeta(conn):
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(p["IdProfesional"], DiaPlazoExtendidoAutomatico=15)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    _fijar_fecha(conn, "2026-08-20")
+    assert color_profesional(conn, p, PERIODO) == "naranja"
+
+
 def test_plazo_extendido_con_saldo_regularizado_no_es_violeta(conn):
     p = _crear_r(conn, saldo_anterior=0)
     obtener_repositorio(conn, "Profesional").actualizar(

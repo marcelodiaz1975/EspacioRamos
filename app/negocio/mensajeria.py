@@ -63,6 +63,7 @@ import sqlite3
 from datetime import date
 
 from app.negocio.dias import fecha_actual, parsear_periodo, ultimo_dia_mes
+from app.negocio.liquidaciones import plazo_extendido_vigente
 from app.negocio.mensajes import liquidacion_del_periodo, plan_activo
 from app.repositorio.registro import obtener_repositorio
 
@@ -243,7 +244,13 @@ def color_profesional(conn: sqlite3.Connection, profesional: sqlite3.Row, period
     tolerancia = _tolerancia(conn)
     saldo_anterior = profesional["SaldoCuentaAnterior"] or 0.0
 
-    if _plazo_vigente(profesional, hoy) and saldo_anterior > tolerancia:
+    # Bug real reportado por la clienta (casos testigo R26 Amato, R38,
+    # R54): `_plazo_vigente` solo mira `PlazoPagoExtendido` materializado
+    # — un profesional con `DiaPlazoExtendidoAutomatico` configurado pero
+    # sin ese campo materializado para el período vigente nunca se veía
+    # violeta acá, aunque `calcular_liquidacion` (vía `plazo_extendido_
+    # vigente`, mismo criterio) ya lo tratara como con plazo vigente.
+    if plazo_extendido_vigente(conn, profesional, periodo) and saldo_anterior > tolerancia:
         return "violeta"
 
     liquidacion = liquidacion_del_periodo(conn, id_profesional, periodo)

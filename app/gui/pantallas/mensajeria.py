@@ -63,7 +63,7 @@ from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.orden_tabla import clave_orden_codigo
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
 from app.negocio.archivos_generados import carpeta_base, carpeta_profesional
-from app.negocio.dias import fecha_actual, fecha_real, periodo_actual
+from app.negocio.dias import fecha_actual, fecha_real, periodo_actual, ultimo_dia_mes
 from app.negocio.formato import formatear_moneda
 from app.negocio.liquidaciones import emitir_liquidacion, ids_consolidados, marcar_estado_envio
 from app.negocio.mensajeria import (
@@ -541,17 +541,28 @@ class _PanelCentroMensajeria(QWidget):
         alcanza con que la vigencia de ALGUNA reserva (propia o de un E
         consolidado en su equipo, `ids_consolidados`) siga abierta o
         termine en el mes real en curso o después — `VigenciaFin IS NULL
-        OR VigenciaFin >= primer_dia_mes_real` ya cubre tanto una reserva
-        en curso como una que todavía no empezó (su `VigenciaInicio`,
-        y por lo tanto su `VigenciaFin` si lo tiene, no puede ser anterior
-        a su propio inicio)."""
-        primer_dia_mes_real = fecha_real(self.conn).replace(day=1).isoformat()
+        OR VigenciaFin >= primer_dia_mes_real`.
+
+        Bug real reportado por la clienta (caso testigo R110 Palumbo, con
+        base real adjunta): una reserva cuya `VigenciaInicio` recién
+        arranca en un mes FUTURO (ej. cargada en diciembre para empezar
+        en febrero) contaba igual como "vigente" acá — el chequeo de
+        arriba nunca miraba `VigenciaInicio`, solo `VigenciaFin` — así que
+        la profesional aparecía en Centro de mensajería (en verde, con
+        $0) meses antes de empezar a trabajar de verdad. Se suma
+        `VigenciaInicio <= ultimo_dia_mes_real`: la reserva tiene que
+        haber arrancado dentro del mes real en curso o antes para que
+        cuente — una que arranca en cualquier mes posterior no hace
+        "vigente" a la reserva todavía, por más que no tenga fecha de
+        fin."""
+        primer_dia_mes_real = fecha_real(self.conn).replace(day=1)
+        ultimo_dia_mes_real = ultimo_dia_mes(primer_dia_mes_real.year, primer_dia_mes_real.month).isoformat()
         ids = ids_consolidados(self.conn, id_profesional)
         placeholders = ", ".join("?" for _ in ids)
         fila = self.conn.execute(
             f"SELECT 1 FROM ReservaRegular WHERE IdProfesional IN ({placeholders}) "
-            "AND (VigenciaFin IS NULL OR VigenciaFin >= ?) LIMIT 1",
-            (*ids, primer_dia_mes_real),
+            "AND (VigenciaFin IS NULL OR VigenciaFin >= ?) AND VigenciaInicio <= ? LIMIT 1",
+            (*ids, primer_dia_mes_real.isoformat(), ultimo_dia_mes_real),
         ).fetchone()
         return fila is not None
 
