@@ -2342,7 +2342,111 @@ anterior sin tocar). pyflakes limpio en `app/negocio/reservas.py`,
 aumentos.py`: 32 passed. Suite de `test_reservas.py` (subconjunto
 nuevo): 2 passed. Suite conjunta más amplia (`test_aumentos.py`/`test_
 reservas.py`/`test_mensajes.py`/`test_liquidaciones.py`/`test_gui_
-aumentos.py`/`test_gui_reservas.py`) corriendo en background al cierre
-de esta sección — se confirma sin fallos nuevos en la próxima entrada
-si aparece algo para corregir.
+aumentos.py`/`test_gui_reservas.py`): 507 passed, 2 failed — los 2 son
+los ya documentados de calibración de fuentes del sandbox (`test_gui_
+reservas.py`, alto de botón 23 vs. 22, ver "Fallos conocidos del
+sandbox/contenedor" más arriba), ajenos a esta ronda (confirmado
+reproduciéndolos también contra el código ya en el commit, sin ningún
+cambio de esta ronda relacionado a botones/estilos).
+
+## Horas aisladas: migración de reparación retroactiva para aumentos ya aplicados antes del fix anterior
+
+Seguimiento inmediato del punto anterior. La clienta adjuntó una BD
+real para verificar el fix recién cerrado:
+
+> "Caso testigo puntual, sigo viendo a profesional A14 con la reserva
+> de diciembre y el valor de noviembre"
+
+Investigado contra la base real: el fix anterior (`confirmar_aumento`
+llama a `recalcular_valor_aisladas_agendadas` en el momento de aplicar
+un aumento) protege cualquier aumento que se confirme DE ACÁ EN
+ADELANTE, pero no corrige, por sí solo, un aumento que YA se había
+confirmado antes de que ese fix existiera — exactamente el caso de A14:
+`AumentoAplicado` tenía una corrida para el período 2026-11 (consultorio
+2, de $5273 a $5484), y la `ReservaAislada` de A14 del 1/12 seguía con
+`ValorHoraAlMomentoDeLaReserva=5273` (la vieja), nunca actualizada
+porque esa corrida pasó antes del fix. Un escaneo más amplio de la
+misma base mostró 118 reservas de noviembre/diciembre en la misma
+situación (sobre 18 consultorios aumentados) — no era solo A14.
+
+**Fix:** `_recalcular_valor_aislada_de_aumentos_ya_aplicados` (nueva en
+`app/db/migraciones.py`, mismo patrón que `_inicializar_valor_aislada_
+al_momento_de_la_reserva` — corre en cada arranque, sin ninguna
+bandera de "ya corrí", desde `aplicar_migraciones`): repite, para cada
+`AumentoAplicadoDetalle` histórico (del más viejo al más nuevo — orden
+importante, ver abajo), el mismo cálculo que `confirmar_aumento` ya
+hace en vivo para un aumento nuevo, llamando a `recalcular_valor_
+aisladas_agendadas` (`app.negocio.reservas`, ya existente del fix
+anterior).
+
+La tarifa "nueva" que aplicó cada aumento histórico no quedó guardada
+directo (`AumentoAplicadoDetalle` solo guarda el valor PREVIO, para
+poder deshacer el aumento con `deshacer_ultimo_aumento`) — se
+reconstruye como el `ValorAisladaActualPrevio` del PRÓXIMO aumento que
+tocó ese mismo consultorio (si hubo uno después: ES, por definición, la
+tarifa que dejó el aumento anterior), o si no la `ValorHoraAisladaActual`
+vigente HOY del consultorio (este fue el último aumento que lo tocó).
+El orden del más viejo al más nuevo importa porque la llamada de un
+aumento más viejo (`Fecha >= su propio período`) también alcanza fechas
+posteriores al período del aumento siguiente — si se aplicara después,
+pisaría con la tarifa vieja un rango que el aumento más nuevo ya había
+corregido bien; procesando en orden cronológico, el más nuevo corre
+último y su rango (más angosto, Fecha >= su propio período) termina
+ganando sin que el más viejo lo vuelva a tocar después.
+
+Idempotente por diseño, no por bandera: una vez que una reserva ya
+tiene el valor correcto (por este backfill, o porque `confirmar_
+aumento` ya la cubrió en vivo con el fix anterior), repetir el cálculo
+da el mismo resultado — confirmado corriendo `aplicar_migraciones` dos
+veces seguidas contra la base real sin que cambie nada en la segunda.
+
+Confirmado contra la base real adjunta: antes del fix, 118 reservas de
+noviembre/diciembre con la tarifa desactualizada (incluida la de A14,
+$5273 en vez de $5484); después, 0 — y las 14 reservas de OCTUBRE
+(anteriores al período del aumento, 2026-11) quedaron sin tocar, como
+corresponde.
+
+Tests nuevos en `tests/test_migraciones.py`:
+`test_aplicar_migraciones_recalcula_valor_aislada_de_un_aumento_ya_
+aplicado` (el caso real de A14: una reserva de diciembre se actualiza a
+la tarifa nueva, una de octubre —anterior al período del aumento— no se
+toca), `test_aplicar_migraciones_con_dos_aumentos_usa_la_tarifa_
+intermedia_correcta` (dos aumentos consecutivos sobre el mismo
+consultorio, confirma que una reserva fechada ENTRE los dos queda con
+la tarifa que dejó el primero, no con la del segundo ni con la actual
+de hoy), `test_aplicar_migraciones_recalcula_valor_aislada_es_
+idempotente`. pyflakes limpio en `app/db/migraciones.py`,
+`app/negocio/reservas.py` (sin cambios de código, solo el import nuevo)
+y el archivo de test. Suite de `test_migraciones.py`: 47 passed. Suite
+conjunta de `test_migraciones.py`/`test_reservas.py`/`test_aumentos.py`/
+`test_mensajes.py`/`test_liquidaciones.py`: 296 passed, sin fallos
+nuevos.
+
+**Seguimiento inmediato, mismo hilo:** mientras se cerraba lo de
+arriba, la clienta reportó el mismo síntoma por otra vía:
+
+> "Otro bug, para los profesionales R a los cuales les agendé reservas
+> aisladas para diciembre, como R2 Portillo, también incluye en el PDF
+> de la liquidación la reserva aislada con el valor anterior."
+
+Investigado contra la misma base real: R2 Portillo tenía el mismo
+patrón exacto que A14 (tres reservas de noviembre/diciembre con
+`ValorHoraAlMomentoDeLaReserva` desactualizado). Es la MISMA causa raíz,
+no un bug aparte — `calcular_liquidacion` (`app/negocio/liquidaciones.
+py`) lee ese campo con el mismo `COALESCE(ra.ValorHoraAlMomentoDeLa
+Reserva, c.ValorHoraAisladaActual)` que ya usa `mensaje_detalle_reserva_
+aislada`, así que la migración de arriba (que corrige la columna en la
+tabla, sin filtrar por categoría de profesional) ya corrige el PDF de
+un R igual que el mensaje de un A — confirmado corriendo la migración
+contra una copia fresca de la base real: las 3 reservas de R2 Portillo
+pasaron de sus valores viejos (4111/5278/4329) a los nuevos (4276/
+5490/4503) sin tocar nada de código aparte.
+
+Test nuevo en `tests/test_migraciones.py`:
+`test_aplicar_migraciones_corrige_tambien_el_monto_de_la_liquidacion_
+de_un_r` (profesional R con reserva regular + una aislada agendada con
+tarifa vieja, confirma que `calcular_liquidacion(...).total_aisladas_
+mes_en_curso` refleja la tarifa nueva después de `aplicar_migraciones`,
+sin ningún cambio en `liquidaciones.py`). Suite de `test_migraciones.
+py`: 48 passed.
 

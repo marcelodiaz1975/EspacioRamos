@@ -106,6 +106,219 @@ def test_aplicar_migraciones_backfillea_valor_aislada_con_el_del_consultorio_hoy
     conn.close()
 
 
+def test_aplicar_migraciones_recalcula_valor_aislada_de_un_aumento_ya_aplicado(tmp_path):
+    """Bug real reportado por la clienta (caso testigo A14, ver CLAUDE.md
+    "Horas aisladas: bug real — una reserva agendada con anticipación
+    no actualizaba su tarifa congelada al aplicar un aumento"): antes de
+    que `confirmar_aumento` llamara a `recalcular_valor_aisladas_
+    agendadas` en el momento, un aumento ya confirmado dejaba sus
+    reservas aisladas agendadas con la tarifa vieja para siempre. Esta
+    migración reconstruye la tarifa nueva (acá, como este es el ÚLTIMO
+    aumento del consultorio, es la `ValorHoraAisladaActual` vigente HOY)
+    y la aplica a toda reserva confirmada dentro del período del
+    aumento o posterior."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_edificio = conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Ramos 1')").lastrowid
+    id_unidad = conn.execute(
+        "INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,)
+    ).lastrowid
+    id_consultorio = conn.execute(
+        "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraAisladaActual) VALUES (?, 1, 5484)",
+        (id_unidad,),
+    ).lastrowid
+    id_profesional = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('A', 'Suelves')"
+    ).lastrowid
+    # la reserva quedó con la tarifa VIEJA (la que tenía el consultorio
+    # antes del aumento) congelada al crearla, antes de este fix
+    id_reserva_diciembre = conn.execute(
+        "INSERT INTO ReservaAislada (IdProfesional, IdConsultorio, Fecha, HoraInicio, HoraFin, "
+        "ValorHoraAlMomentoDeLaReserva) VALUES (?, ?, '2026-12-01', 9, 11, 5273)",
+        (id_profesional, id_consultorio),
+    ).lastrowid
+    id_reserva_octubre = conn.execute(
+        "INSERT INTO ReservaAislada (IdProfesional, IdConsultorio, Fecha, HoraInicio, HoraFin, "
+        "ValorHoraAlMomentoDeLaReserva) VALUES (?, ?, '2026-10-15', 9, 11, 5000)",
+        (id_profesional, id_consultorio),
+    ).lastrowid
+    id_aumento = conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral) VALUES ('2026-11', 4)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO AumentoAplicadoDetalle "
+        "(IdAumento, IdConsultorio, ValorRegularActualPrevio, ValorRegularAnteriorPrevio, "
+        "ValorAisladaActualPrevio, ValorAisladaAnteriorPrevio) VALUES (?, ?, 5273, 0, 5273, 0)",
+        (id_aumento, id_consultorio),
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    reserva_diciembre = conn.execute(
+        "SELECT * FROM ReservaAislada WHERE IdReservaAislada = ?", (id_reserva_diciembre,)
+    ).fetchone()
+    assert reserva_diciembre["ValorHoraAlMomentoDeLaReserva"] == 5484.0
+    # la de octubre es anterior al período del aumento (2026-11) — sigue
+    # reflejando la tarifa vigente cuando efectivamente ocurrió
+    reserva_octubre = conn.execute(
+        "SELECT * FROM ReservaAislada WHERE IdReservaAislada = ?", (id_reserva_octubre,)
+    ).fetchone()
+    assert reserva_octubre["ValorHoraAlMomentoDeLaReserva"] == 5000.0
+    conn.close()
+
+
+def test_aplicar_migraciones_corrige_tambien_el_monto_de_la_liquidacion_de_un_r(tmp_path):
+    """Bug real reportado por la clienta (caso testigo R2 Portillo, mismo
+    hilo que A14): el PDF de la liquidación de un profesional R con
+    reservas aisladas agendadas sufría EL MISMO bug — `calcular_
+    liquidacion` lee el mismo `ValorHoraAlMomentoDeLaReserva` que
+    `mensaje_detalle_reserva_aislada` (ambos vía `COALESCE(...,
+    Consultorio.ValorHoraAisladaActual)`), así que una vez que la
+    migración corrige esa columna, el monto de la liquidación también
+    queda bien — no hace falta ningún cambio aparte en `liquidaciones.
+    py`."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-12-15' WHERE IdConfiguracion = 1"
+    )
+    id_edificio = conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Ramos 1')").lastrowid
+    id_unidad = conn.execute(
+        "INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,)
+    ).lastrowid
+    id_consultorio = conn.execute(
+        "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraAisladaActual) VALUES (?, 1, 600)",
+        (id_unidad,),
+    ).lastrowid
+    id_profesional = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('R', 'Portillo')"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO ReservaRegular (IdProfesional, IdConsultorio, DiaSemana, HoraInicio, HoraFin, VigenciaInicio) "
+        "VALUES (?, ?, 'Lunes', 9, 11, '2026-01-01')",
+        (id_profesional, id_consultorio),
+    )
+    conn.execute(
+        "INSERT INTO ReservaAislada (IdProfesional, IdConsultorio, Fecha, HoraInicio, HoraFin, "
+        "ValorHoraAlMomentoDeLaReserva) VALUES (?, ?, '2026-12-05', 9, 11, 500)",
+        (id_profesional, id_consultorio),
+    )
+    id_aumento = conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral) VALUES ('2026-12', 20)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO AumentoAplicadoDetalle "
+        "(IdAumento, IdConsultorio, ValorRegularActualPrevio, ValorRegularAnteriorPrevio, "
+        "ValorAisladaActualPrevio, ValorAisladaAnteriorPrevio) VALUES (?, ?, 500, 0, 500, 0)",
+        (id_aumento, id_consultorio),
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    from app.negocio.liquidaciones import calcular_liquidacion
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_profesional, periodo="2026-12")
+    assert liquidacion.total_aisladas_mes_en_curso == pytest.approx(2 * 600)
+    conn.close()
+
+
+def test_aplicar_migraciones_con_dos_aumentos_usa_la_tarifa_intermedia_correcta(tmp_path):
+    """Si hubo DOS aumentos sobre el mismo consultorio, una reserva
+    fechada entre el primero y el segundo tiene que quedar con la
+    tarifa que dejó el PRIMERO (no la del segundo, que todavía no
+    estaba vigente en esa fecha) — se reconstruye a partir del `Valor
+    AisladaActualPrevio` que guardó el segundo aumento (la tarifa que
+    tenía el consultorio justo antes de aplicarse)."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_edificio = conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Ramos 1')").lastrowid
+    id_unidad = conn.execute(
+        "INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,)
+    ).lastrowid
+    id_consultorio = conn.execute(
+        "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraAisladaActual) VALUES (?, 1, 600)",
+        (id_unidad,),
+    ).lastrowid
+    id_profesional = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('A', 'Testigo')"
+    ).lastrowid
+    # la reserva de noviembre (entre el aumento de octubre y el de
+    # diciembre) quedó congelada con 500 (la tarifa de antes de ambos)
+    id_reserva_noviembre = conn.execute(
+        "INSERT INTO ReservaAislada (IdProfesional, IdConsultorio, Fecha, HoraInicio, HoraFin, "
+        "ValorHoraAlMomentoDeLaReserva) VALUES (?, ?, '2026-11-15', 9, 11, 500)",
+        (id_profesional, id_consultorio),
+    ).lastrowid
+    id_aumento_octubre = conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral) VALUES ('2026-10', 10)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO AumentoAplicadoDetalle "
+        "(IdAumento, IdConsultorio, ValorRegularActualPrevio, ValorRegularAnteriorPrevio, "
+        "ValorAisladaActualPrevio, ValorAisladaAnteriorPrevio) VALUES (?, ?, 500, 0, 500, 0)",
+        (id_aumento_octubre, id_consultorio),
+    )
+    id_aumento_diciembre = conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral) VALUES ('2026-12', 10)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO AumentoAplicadoDetalle "
+        "(IdAumento, IdConsultorio, ValorRegularActualPrevio, ValorRegularAnteriorPrevio, "
+        "ValorAisladaActualPrevio, ValorAisladaAnteriorPrevio) VALUES (?, ?, 550, 500, 550, 500)",
+        (id_aumento_diciembre, id_consultorio),
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    reserva = conn.execute(
+        "SELECT * FROM ReservaAislada WHERE IdReservaAislada = ?", (id_reserva_noviembre,)
+    ).fetchone()
+    # la tarifa que dejó el aumento de octubre es 550 (el "previo" del
+    # aumento de diciembre) — no 600 (la actual, de después de diciembre)
+    assert reserva["ValorHoraAlMomentoDeLaReserva"] == 550.0
+    conn.close()
+
+
+def test_aplicar_migraciones_recalcula_valor_aislada_es_idempotente(tmp_path):
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_edificio = conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Ramos 1')").lastrowid
+    id_unidad = conn.execute(
+        "INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,)
+    ).lastrowid
+    id_consultorio = conn.execute(
+        "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraAisladaActual) VALUES (?, 1, 5484)",
+        (id_unidad,),
+    ).lastrowid
+    id_profesional = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('A', 'Suelves')"
+    ).lastrowid
+    id_reserva = conn.execute(
+        "INSERT INTO ReservaAislada (IdProfesional, IdConsultorio, Fecha, HoraInicio, HoraFin, "
+        "ValorHoraAlMomentoDeLaReserva) VALUES (?, ?, '2026-12-01', 9, 11, 5273)",
+        (id_profesional, id_consultorio),
+    ).lastrowid
+    id_aumento = conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral) VALUES ('2026-11', 4)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO AumentoAplicadoDetalle "
+        "(IdAumento, IdConsultorio, ValorRegularActualPrevio, ValorRegularAnteriorPrevio, "
+        "ValorAisladaActualPrevio, ValorAisladaAnteriorPrevio) VALUES (?, ?, 5273, 0, 5273, 0)",
+        (id_aumento, id_consultorio),
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+    aplicar_migraciones(conn)
+
+    reserva = conn.execute("SELECT * FROM ReservaAislada WHERE IdReservaAislada = ?", (id_reserva,)).fetchone()
+    assert reserva["ValorHoraAlMomentoDeLaReserva"] == 5484.0
+    conn.close()
+
+
 def test_aplicar_migraciones_no_backfillea_de_nuevo_un_pago_ya_migrado(tmp_path):
     """Idempotente: una fila que YA tiene sus columnas de impacto
     cargadas (ej. porque se creó después del fix, con un reparto real

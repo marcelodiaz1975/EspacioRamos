@@ -19,6 +19,7 @@ import sqlite3
 from datetime import datetime
 
 from app.negocio.dias import periodo_actual
+from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
 # (tabla, columna, definición SQL de la columna — tipo + constraints)
 _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
@@ -675,6 +676,76 @@ def _inicializar_valor_aislada_al_momento_de_la_reserva(conn: sqlite3.Connection
     )
 
 
+def _recalcular_valor_aislada_de_aumentos_ya_aplicados(conn: sqlite3.Connection) -> None:
+    """Bug real reportado por la clienta (caso testigo A14, ver CLAUDE.md
+    "Horas aisladas: bug real — una reserva agendada con anticipación no
+    actualizaba su tarifa congelada al aplicar un aumento"): antes de que
+    `confirmar_aumento` (`app.negocio.aumentos`) llamara a `recalcular_
+    valor_aisladas_agendadas` (`app.negocio.reservas`) en el momento de
+    aplicarse, cualquier aumento YA confirmado dejaba sus reservas
+    aisladas agendadas con anticipación con la tarifa vieja congelada
+    para siempre, sin ninguna forma de corregirse sola después. Confirmado
+    contra la base real: el aumento del período 2026-11 de esa instalación
+    dejó 118 reservas de noviembre/diciembre con la tarifa previa en vez
+    de la nueva.
+
+    Repite, para cada `AumentoAplicadoDetalle` histórico (del más viejo al
+    más nuevo — importa el orden: un aumento posterior sobre el MISMO
+    consultorio tiene que terminar ganando sobre las fechas que le
+    corresponden a él), el mismo cálculo que `confirmar_aumento` ya hace
+    en el momento para un aumento nuevo. La tarifa "nueva" que aplicó
+    cada aumento histórico no quedó guardada directo (`AumentoAplicado
+    Detalle` solo guarda el valor PREVIO, para poder deshacer el
+    aumento) — se reconstruye como el `ValorAisladaActualPrevio` del
+    PRÓXIMO aumento que tocó ese mismo consultorio (si hubo uno después:
+    ES la tarifa que dejó este aumento, por definición), o si no la
+    `ValorHoraAisladaActual` vigente HOY del consultorio (este fue el
+    último aumento que lo tocó, así que su tarifa nueva es la de hoy).
+
+    Idempotente, sin ninguna bandera de "ya corrí" — corre en cada
+    arranque: una vez que una reserva ya quedó con el valor correcto
+    (por este backfill o porque `confirmar_aumento` ya la cubrió en vivo,
+    con el fix de esta misma ronda), recalcularla de nuevo da el mismo
+    resultado, sin romper nada."""
+    existe_tabla = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'AumentoAplicadoDetalle'"
+    ).fetchone()
+    if not existe_tabla:
+        return
+    detalles = conn.execute(
+        """
+        SELECT d.IdConsultorio, a.Periodo, a.IdAumento
+        FROM AumentoAplicadoDetalle d JOIN AumentoAplicado a ON a.IdAumento = d.IdAumento
+        ORDER BY a.IdAumento
+        """
+    ).fetchall()
+    for detalle in detalles:
+        siguiente = conn.execute(
+            """
+            SELECT d2.ValorAisladaActualPrevio FROM AumentoAplicadoDetalle d2
+            JOIN AumentoAplicado a2 ON a2.IdAumento = d2.IdAumento
+            WHERE d2.IdConsultorio = ? AND a2.IdAumento > ?
+            ORDER BY a2.IdAumento LIMIT 1
+            """,
+            (detalle["IdConsultorio"], detalle["IdAumento"]),
+        ).fetchone()
+        if siguiente is not None:
+            valor_nuevo = siguiente["ValorAisladaActualPrevio"]
+        else:
+            consultorio = conn.execute(
+                "SELECT ValorHoraAisladaActual FROM Consultorio WHERE IdConsultorio = ?",
+                (detalle["IdConsultorio"],),
+            ).fetchone()
+            if consultorio is None:
+                continue
+            valor_nuevo = consultorio["ValorHoraAisladaActual"]
+        if valor_nuevo is None:
+            continue
+        recalcular_valor_aisladas_agendadas(
+            conn, id_consultorio=detalle["IdConsultorio"], periodo=detalle["Periodo"], valor_hora_aislada=valor_nuevo,
+        )
+
+
 # Pedido explícito de la clienta: el nombre de la persona primero
 # ("Celeste"/"Marcelo"), después qué es — mismos valores nuevos que
 # `app.db.seed.LISTAS_EDITABLES` para una base recién creada.
@@ -856,6 +927,7 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _invertir_formato_dia_profesion_a_dd_mm(conn)
     _inicializar_impacto_historial_pagos(conn)
     _inicializar_valor_aislada_al_momento_de_la_reserva(conn)
+    _recalcular_valor_aislada_de_aumentos_ya_aplicados(conn)
     _renombrar_medio_pago_y_cuenta_receptora(conn)
     _precargar_listas_control_pagos(conn)
     _revertir_correccion_saldos_cruzados(conn)
