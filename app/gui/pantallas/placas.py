@@ -80,7 +80,9 @@ from app.negocio.placas import (
     asignar_placa,
     liberar_posicion,
     listar_placas,
+    nombre_estandar,
     nombre_grabado,
+    placa_existente_en_unidad,
     placa_se_podria_liberar,
     posiciones_libres,
     texto_para_imprimir,
@@ -621,6 +623,40 @@ class _PanelPlacasOperativas(QWidget):
         self.boton_reasignar.setEnabled(hay_seleccion)
         self.boton_liberar.setEnabled(hay_seleccion and placa["IdPlaca"] is not None)
 
+    def _confirmar_sin_duplicado_en_unidad(
+        self, *, titulo: str, id_unidad: int, id_profesional: int, excluir_posicion: int,
+    ) -> bool:
+        """Bug real reportado por la clienta (caso testigo R108: placas 25
+        y 29 del mismo tablero, las dos a su nombre): avisa antes de
+        asignar/reasignar si el profesional elegido ya tiene otra placa
+        en esta misma unidad — más de una placa a la vez es válido ENTRE
+        unidades distintas (ej. una estándar en una y una personalizada en
+        otra), pero nunca tuvo sentido DENTRO de la misma. Devuelve True
+        si está en condiciones de seguir (no había duplicado, o el
+        operador eligió liberar la vieja), False si canceló."""
+        duplicada = placa_existente_en_unidad(
+            self.conn, id_unidad=id_unidad, id_profesional=id_profesional, excluir_posicion=excluir_posicion,
+        )
+        if duplicada is None:
+            return True
+        profesional = obtener_repositorio(self.conn, "Profesional").obtener(id_profesional)
+        cuadro = QMessageBox(self)
+        cuadro.setWindowTitle(titulo)
+        cuadro.setText(
+            f"{nombre_estandar(profesional)} ya tiene otra placa en esta misma unidad "
+            f"(posición {duplicada['PosicionTablero']}).\n\n"
+            "Un profesional no debería tener dos placas en el mismo tablero — "
+            "¿liberás esa otra posición para seguir?"
+        )
+        boton_liberar = cuadro.addButton("Liberar la otra posición y continuar", QMessageBox.ButtonRole.AcceptRole)
+        boton_cancelar = cuadro.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        cuadro.setDefaultButton(boton_cancelar)
+        cuadro.exec()
+        if cuadro.clickedButton() is boton_liberar:
+            liberar_posicion(self.conn, duplicada["IdPlaca"])
+            return True
+        return False
+
     def _asignar_nueva(self) -> None:
         dialogo = _DialogoPlaca(self.conn, parent=self)
         if dialogo.exec() != QDialog.DialogCode.Accepted:
@@ -638,6 +674,11 @@ class _PanelPlacasOperativas(QWidget):
                 "la posición de otro profesional (botón \"Reasignar posición de placa\").",
             )
             return
+        if not self._confirmar_sin_duplicado_en_unidad(
+            titulo="Asignar placa nueva", id_unidad=valores["id_unidad"], id_profesional=valores["id_profesional"],
+            excluir_posicion=valores["posicion"],
+        ):
+            return
         try:
             asignar_placa(self.conn, **valores)
         except ValueError as error:
@@ -653,8 +694,14 @@ class _PanelPlacasOperativas(QWidget):
         dialogo = _DialogoPlaca(self.conn, placa_existente=placa, parent=self)
         if dialogo.exec() != QDialog.DialogCode.Accepted:
             return
+        valores = dialogo.valores()
+        if not self._confirmar_sin_duplicado_en_unidad(
+            titulo="Reasignar", id_unidad=valores["id_unidad"], id_profesional=valores["id_profesional"],
+            excluir_posicion=valores["posicion"],
+        ):
+            return
         try:
-            asignar_placa(self.conn, **dialogo.valores())
+            asignar_placa(self.conn, **valores)
         except ValueError as error:
             QMessageBox.warning(self, "Reasignar", str(error))
             return

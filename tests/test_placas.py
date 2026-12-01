@@ -11,6 +11,7 @@ from app.negocio.placas import (
     nombre_estandar,
     nombre_grabado,
     personalizacion_del_profesional,
+    placa_existente_en_unidad,
     placa_faltante_para_reserva,
     placa_se_podria_liberar,
     posiciones_libres,
@@ -203,6 +204,47 @@ def test_reasignar_sin_personalizar_borra_el_nombre_personalizado_anterior(conn)
     placa = obtener_repositorio(conn, "Placa").listar(IdUnidad=id_unidad)[0]
     assert placa["EsPersonalizada"] == 0
     assert placa["NombreGrabado"] is None
+
+
+def test_placa_existente_en_unidad_detecta_otra_posicion_del_mismo_profesional(conn):
+    """Bug real reportado por la clienta (caso testigo R108: placas 25 y
+    29 del mismo tablero, las dos a su nombre) — tener dos placas en la
+    MISMA unidad nunca tuvo sentido (a diferencia de en unidades
+    distintas, que sí es un caso válido)."""
+    _, id_unidad = _crear_unidad(conn)
+    id_profesional = _crear_profesional(conn)
+    asignar_placa(conn, id_unidad=id_unidad, posicion=1, id_profesional=id_profesional)
+
+    duplicada = placa_existente_en_unidad(
+        conn, id_unidad=id_unidad, id_profesional=id_profesional, excluir_posicion=2,
+    )
+    assert duplicada is not None
+    assert duplicada["PosicionTablero"] == 1
+
+
+def test_placa_existente_en_unidad_excluye_la_propia_posicion(conn):
+    """Al reasignar la MISMA posición al mismo profesional (sin cambiar
+    nada), no cuenta como duplicado."""
+    _, id_unidad = _crear_unidad(conn)
+    id_profesional = _crear_profesional(conn)
+    asignar_placa(conn, id_unidad=id_unidad, posicion=1, id_profesional=id_profesional)
+
+    assert placa_existente_en_unidad(
+        conn, id_unidad=id_unidad, id_profesional=id_profesional, excluir_posicion=1,
+    ) is None
+
+
+def test_placa_existente_en_unidad_no_cuenta_otra_unidad(conn):
+    """Dos placas en unidades DISTINTAS sigue siendo válido (ej. una
+    estándar en una y una personalizada en otra) — no se avisa por eso."""
+    _, id_unidad_1 = _crear_unidad(conn, departamento="1ro A")
+    _, id_unidad_2 = _crear_unidad(conn, departamento="2do B")
+    id_profesional = _crear_profesional(conn)
+    asignar_placa(conn, id_unidad=id_unidad_1, posicion=1, id_profesional=id_profesional)
+
+    assert placa_existente_en_unidad(
+        conn, id_unidad=id_unidad_2, id_profesional=id_profesional, excluir_posicion=1,
+    ) is None
 
 
 def test_posiciones_libres_excluye_las_ocupadas(conn):

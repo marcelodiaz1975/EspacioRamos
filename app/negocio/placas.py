@@ -136,6 +136,28 @@ def listar_placas(
     return conn.execute(sql, parametros).fetchall()
 
 
+def placa_existente_en_unidad(
+    conn: sqlite3.Connection, *, id_unidad: int, id_profesional: int, excluir_posicion: int | None = None,
+) -> sqlite3.Row | None:
+    """¿El profesional ya tiene otra placa en esta misma unidad (una
+    posición distinta de la que se está asignando/reasignando ahora)?
+    Bug real reportado por la clienta (caso testigo R108, placas 25 y
+    29 del mismo tablero): tener más de una placa asignada a la vez es
+    válido ENTRE unidades distintas (ej. una estándar en una y una
+    personalizada en otra, pedido explícito de otra ronda), pero nunca
+    tuvo sentido DENTRO de la misma unidad — nadie necesita dos
+    placas propias en el mismo tablero. `asignar_placa` nunca liberaba
+    sola ninguna posición vieja del mismo profesional en esa unidad al
+    asignarle una nueva, así que podía terminar con dos activas a la
+    vez sin ningún aviso. Se usa para avisar ANTES de asignar/
+    reasignar (`app/gui/pantallas/placas.py`), nunca para bloquear
+    solo ni para tocar nada sola."""
+    for fila in listar_placas(conn, ids_unidad=[id_unidad], id_profesional=id_profesional):
+        if fila["PosicionTablero"] != excluir_posicion:
+            return fila
+    return None
+
+
 def posiciones_libres(conn: sqlite3.Connection, id_unidad: int) -> list[int]:
     """Posiciones del tablero de `id_unidad` que todavía no tienen placa
     — para ofrecerlas al armar una placa nueva (a diferencia de

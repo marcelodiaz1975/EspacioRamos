@@ -2069,3 +2069,58 @@ real del sandbox (3 de `test_avance_mes.py`, 3 de `test_gui_
 mensajeria.py` cerca de fin de mes, ver "Fallos conocidos del sandbox/
 contenedor" más arriba), ajenos a esta ronda.
 
+## Placas: bug real — un profesional podía terminar con dos placas activas en el mismo tablero sin ningún aviso
+
+Bug real reportado por la clienta, con su base real adjunta para investigar:
+
+> "Busco profesional R108, me ofrece para imprimir la que corresponde
+> (29 del 15 'H') y aparte una placa personalizada de otro profesional
+> (25 del 15 'H')."
+
+Investigado contra la base real: las placas 25 y 29 de esa unidad
+("15 'H'", edificio Imperio) tenían las DOS `IdProfesional` = R108
+(María Lara Gallelli) — ninguna era de otro profesional; la 25 es
+personalizada con su propio nombre ("Lic. M. Lara Gallelli", una
+variante abreviada). Confirmado con la clienta (`AskUserQuestion`)
+antes de tocar código: lo que hacía falta no era ningún cambio de
+datos puntual, sino un guardarraíl — `asignar_placa` nunca liberaba
+sola ninguna posición vieja del mismo profesional en la MISMA unidad
+al asignarle una nueva, así que podía terminar con dos placas activas
+a la vez en el mismo tablero sin ningún aviso. Tener más de una placa
+a la vez SÍ es válido (y está documentado así) entre unidades
+DISTINTAS (ej. una estándar en una y una personalizada en otra), pero
+nunca tuvo sentido dentro de la misma unidad.
+
+**Fix:** `placa_existente_en_unidad(conn, *, id_unidad, id_profesional,
+excluir_posicion)` nueva en `app/negocio/placas.py` — ¿el profesional
+ya tiene otra placa en esta misma unidad (una posición distinta de la
+que se está asignando/reasignando ahora)? `_confirmar_sin_duplicado_en_
+unidad` (`app/gui/pantallas/placas.py`), llamada desde `_asignar_nueva`
+y `_reasignar` antes de `asignar_placa`: si encuentra una, abre un
+`QMessageBox` con dos botones propios — "Liberar la otra posición y
+continuar" (llama a `liberar_posicion` sobre la vieja y sigue) o
+"Cancelar" (default, no asigna nada) — en vez de dejarlo pasar en
+silencio como hasta ahora.
+
+Tests nuevos en `tests/test_placas.py`: `test_placa_existente_en_
+unidad_detecta_otra_posicion_del_mismo_profesional`, `test_placa_
+existente_en_unidad_excluye_la_propia_posicion` (reasignar la MISMA
+posición al mismo profesional no cuenta como duplicado), `test_placa_
+existente_en_unidad_no_cuenta_otra_unidad` (el caso válido entre
+unidades distintas sigue sin avisar). `tests/test_gui_placas.py`
+(reusa el recurso `_simular_click` ya probado en `test_gui_dialogos.
+py` para clickear un botón de `QMessageBox` sin abrir el loop modal
+real de `exec()`): `test_asignar_nueva_avisa_y_libera_si_el_
+profesional_ya_tiene_otra_placa_en_la_unidad` (caso real exacto de
+R108: confirma que la vieja se libera sola y la nueva queda asignada),
+`test_asignar_nueva_cancela_si_se_elige_cancelar_en_el_aviso_de_
+duplicado`, `test_reasignar_avisa_si_el_profesional_ya_tiene_otra_
+placa_en_la_unidad`.
+
+pyflakes limpio en `app/negocio/placas.py`, `app/gui/pantallas/placas.
+py` y los dos archivos de test. Suite de `test_gui_placas.py`/`test_
+placas.py`: 112 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
+contenedor" más arriba), ajenos a esta ronda. Suite conjunta de `test_
+gui_placas_para_timbres.py`/`test_pdf_placas.py`: 23 passed.
+

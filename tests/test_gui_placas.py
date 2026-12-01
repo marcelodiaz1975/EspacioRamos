@@ -24,6 +24,20 @@ def _sin_dialogos_modales(monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
 
 
+def _simular_click(texto_boton: str):
+    """Mismo recurso que `test_gui_dialogos.py` (`preguntar_si_no`): arma
+    los botones a mano y los clickea de verdad sin abrir el loop modal
+    de `exec()` — `.click()` dispara igual la conexión interna de
+    `QMessageBox` que fija `clickedButton()`."""
+    def _exec(self):
+        for boton in self.buttons():
+            if boton.text() == texto_boton:
+                boton.click()
+                return 0
+        raise AssertionError(f"No se encontró el botón {texto_boton!r} entre {[b.text() for b in self.buttons()]}")
+    return _exec
+
+
 def _id_localidad(conn, nombre: str | None) -> int | None:
     if nombre is None:
         return None
@@ -665,6 +679,80 @@ def test_asignar_reasignar_y_liberar_muestran_alerta_de_exito(qtbot, conn, monke
     pantalla._liberar()
     assert mensajes
     assert obtener_repositorio(conn, "Placa").listar(IdUnidad=id_unidad) == []
+
+
+def test_asignar_nueva_avisa_y_libera_si_el_profesional_ya_tiene_otra_placa_en_la_unidad(qtbot, conn, monkeypatch):
+    """Bug real reportado por la clienta (caso testigo R108: placas 25 y
+    29 del mismo tablero, las dos a su nombre, sin ningún aviso de por
+    medio)."""
+    _, id_unidad = _crear_unidad(conn, limite_placas=3)
+    id_profesional = _crear_profesional(conn)
+    id_placa_vieja = asignar_placa(conn, id_unidad=id_unidad, posicion=1, id_profesional=id_profesional)
+    pantalla = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(pantalla)
+
+    def _aceptar(self, *a, **k):
+        self.combo_unidad.setCurrentIndex(self.combo_unidad.findData(id_unidad))
+        self.combo_profesional.setCurrentIndex(self.combo_profesional.findData(id_profesional))
+        self.combo_posicion.setCurrentIndex(self.combo_posicion.findData(2))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPlaca, "exec", _aceptar)
+    monkeypatch.setattr(QMessageBox, "exec", _simular_click("Liberar la otra posición y continuar"))
+    pantalla._asignar_nueva()
+
+    assert obtener_repositorio(conn, "Placa").obtener(id_placa_vieja) is None  # se liberó sola
+    placas = obtener_repositorio(conn, "Placa").listar(IdUnidad=id_unidad)
+    assert len(placas) == 1
+    assert placas[0]["PosicionTablero"] == 2
+    assert placas[0]["IdProfesional"] == id_profesional
+
+
+def test_asignar_nueva_cancela_si_se_elige_cancelar_en_el_aviso_de_duplicado(qtbot, conn, monkeypatch):
+    _, id_unidad = _crear_unidad(conn, limite_placas=3)
+    id_profesional = _crear_profesional(conn)
+    id_placa_vieja = asignar_placa(conn, id_unidad=id_unidad, posicion=1, id_profesional=id_profesional)
+    pantalla = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(pantalla)
+
+    def _aceptar(self, *a, **k):
+        self.combo_unidad.setCurrentIndex(self.combo_unidad.findData(id_unidad))
+        self.combo_profesional.setCurrentIndex(self.combo_profesional.findData(id_profesional))
+        self.combo_posicion.setCurrentIndex(self.combo_posicion.findData(2))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPlaca, "exec", _aceptar)
+    monkeypatch.setattr(QMessageBox, "exec", _simular_click("Cancelar"))
+    pantalla._asignar_nueva()
+
+    placas = obtener_repositorio(conn, "Placa").listar(IdUnidad=id_unidad)
+    assert len(placas) == 1  # no se creó la nueva
+    assert placas[0]["IdPlaca"] == id_placa_vieja  # la vieja sigue intacta
+
+
+def test_reasignar_avisa_si_el_profesional_ya_tiene_otra_placa_en_la_unidad(qtbot, conn, monkeypatch):
+    _, id_unidad = _crear_unidad(conn, limite_placas=3)
+    id_profesional = _crear_profesional(conn)
+    id_otro = _crear_profesional(conn, apellido="Otro")
+    id_placa_propia = asignar_placa(conn, id_unidad=id_unidad, posicion=1, id_profesional=id_profesional)
+    asignar_placa(conn, id_unidad=id_unidad, posicion=2, id_profesional=id_otro)
+    pantalla = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla.selectRow(1)  # posición 2, de "Otro"
+
+    def _aceptar(self, *a, **k):
+        self.combo_profesional.setCurrentIndex(self.combo_profesional.findData(id_profesional))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPlaca, "exec", _aceptar)
+    monkeypatch.setattr(QMessageBox, "exec", _simular_click("Liberar la otra posición y continuar"))
+    pantalla._reasignar()
+
+    assert obtener_repositorio(conn, "Placa").obtener(id_placa_propia) is None  # se liberó sola
+    placas = obtener_repositorio(conn, "Placa").listar(IdUnidad=id_unidad)
+    assert len(placas) == 1
+    assert placas[0]["PosicionTablero"] == 2
+    assert placas[0]["IdProfesional"] == id_profesional
 
 
 def test_dialogo_nueva_ofrece_solo_posiciones_libres(qtbot, conn):
