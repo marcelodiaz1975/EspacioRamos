@@ -1717,10 +1717,17 @@ def test_eliminar_pago_mes_anterior_regenera_liquidacion_del_mes_en_curso(qtbot,
         IdProfesional=id_profesional, Periodo="2026-08",
     )
     # 1) la original, 2) la que ya regeneró el propio _registrar al imputar
-    # al mes anterior, 3) la que regenera _eliminar al revertir ese efecto
-    # (ya no es "Regenerada no enviada" porque lo que reemplaza no estaba
-    # "Enviada" — pero tiene que seguir sin quedar marcada como enviada).
-    assert len(emisiones) == 3
+    # al mes anterior. `_eliminar` revierte el pago y recalcula de nuevo —
+    # con ningún otro movimiento en este profesional, eso vuelve a dejar
+    # `monto_generado` en $0 (igual que la emisión 2) y el saldo anterior
+    # otra vez en $0, así que `regenerar_si_corresponde` (`omitir_si_cero`)
+    # no persiste una tercera fila idéntica a esa — nada cambió de
+    # verdad ("que las liquidaciones que dan cero no se generen"). La
+    # garantía real que pide este test (la liquidación del mes en curso
+    # queda marcada como no enviada, no se perdió ese estado al revertir
+    # el pago) ya la cumple la emisión 2, que nunca llegó a marcarse
+    # Enviada.
+    assert len(emisiones) == 2
     ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
     assert ultima["EstadoEnvio"] != "Enviada"
 
@@ -1748,7 +1755,14 @@ def test_deshacer_ultimo_mes_anterior_regenera_liquidacion_del_mes_en_curso(qtbo
     emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(
         IdProfesional=id_profesional, Periodo="2026-08",
     )
-    assert len(emisiones) == 3
+    # Mismo criterio que `test_eliminar_pago_mes_anterior_regenera_
+    # liquidacion_del_mes_en_curso`: "Deshacer último" revierte el pago y
+    # vuelve a dejar a este profesional en $0 (igual que la emisión 2, sin
+    # ningún otro movimiento de por medio) — no se persiste una tercera
+    # fila que no cambia nada ("que las liquidaciones que dan cero no se
+    # generen"); la emisión 2 ya deja la liquidación marcada como no
+    # enviada, que es la garantía real de este test.
+    assert len(emisiones) == 2
     ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
     assert ultima["EstadoEnvio"] != "Enviada"
 

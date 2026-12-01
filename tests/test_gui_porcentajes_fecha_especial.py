@@ -81,6 +81,11 @@ def test_guardar_sin_cambios_no_regenera_liquidaciones(qtbot, conn):
 
 def test_guardar_con_cambios_regenera_liquidaciones_ya_emitidas(qtbot, conn):
     id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    # Una reserva real (saldo_anterior/monto_generado > 0) — sin esto la
+    # liquidación da $0 antes y después de guardar el % nuevo, y
+    # `emitir_liquidacion` ya no persiste una regeneración que no cambia
+    # nada ("que las liquidaciones que dan cero no se generen").
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=5000)
     periodo = periodo_actual(conn)
     emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
     marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)

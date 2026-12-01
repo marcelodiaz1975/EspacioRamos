@@ -354,7 +354,9 @@ def regenerar_si_corresponde(conn: sqlite3.Connection, *, id_profesional: int, p
     if id_r is None:
         return
     try:
-        id_liquidacion, liquidacion = emitir_liquidacion(conn, id_profesional=id_r, periodo=periodo)
+        id_liquidacion, liquidacion = emitir_liquidacion(
+            conn, id_profesional=id_r, periodo=periodo, omitir_si_cero=True,
+        )
     except ValueError:
         return
     if carpeta_base(conn) is None:
@@ -1096,15 +1098,56 @@ def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, perio
     return liquidacion
 
 
+class LiquidacionCeroError(ValueError):
+    """Señala que la liquidación calculada da $0 (nada que facturar ni
+    saldo pendiente) — `emitir_liquidacion` no persiste ninguna fila
+    nueva en ese caso. Subclase de `ValueError` a propósito: todo
+    llamador que ya atrapaba `ValueError` alrededor de `emitir_
+    liquidacion` (`regenerar_si_corresponde`, Centro de mensajería) sigue
+    manejando este caso sin ningún cambio adicional."""
+
+
 def emitir_liquidacion(
     conn: sqlite3.Connection, *, id_profesional: int, periodo: str, fecha_emision: str | None = None,
-    nombre_archivo: str | None = None,
+    nombre_archivo: str | None = None, omitir_si_cero: bool = False,
 ) -> tuple[int, Liquidacion]:
     """Calcula la liquidación, la persiste en LiquidacionEmitida y acredita
     lo generado a SaldoCuentaActual. No toca SaldoCuentaAnterior (eso es
     responsabilidad del avance de mes). Si ya había una emisión previa para
     el mismo período, se acredita solo el DELTA contra esa emisión, para no
     perder pagos ya registrados contra el mes en curso mientras tanto.
+
+    Pedido explícito de la clienta ("que las liquidaciones que dan cero no
+    se generen"): caso testigo Luisina Romano — una profesional categoría R
+    sin reservas ni saldo quedaba con liquidaciones en $0 generándose una y
+    otra vez, cada vez que algún disparador SILENCIOSO "regenera todas las
+    ya emitidas del período" (aumentos, cambios de configuración que
+    afectan el saldo) volvía a tocarla, sin que hubiera ninguna forma de
+    que el sistema "dejara de generarle" mientras siguiera categorizada R.
+
+    `omitir_si_cero=True` (default `False`, no cambia nada para ningún
+    llamador existente que no lo pase): si `liquidacion.total` (el mismo
+    importe de "Liquidación a abonar" del PDF, ya con el redondeo aplicado)
+    da $0, no se crea ninguna fila nueva en `LiquidacionEmitida` ni se
+    acredita nada a `SaldoCuentaActual` — se levanta `LiquidacionCeroError`
+    en su lugar. Puntual a propósito: solo lo pasan los disparadores
+    SILENCIOSOS/en lote que re-tocan a TODO profesional con una emisión
+    previa sin que el operador haya pedido nada puntual para ese
+    profesional (`regenerar_si_corresponde`, y por extensión cualquier
+    pantalla que lo use para una regeneración en cadena — Configuración
+    general, Porcentajes de días especiales — más los dos barridos de
+    `confirmar_aumento`/`deshacer_ultimo_aumento`). Una acción EXPLÍCITA
+    del operador sobre un profesional puntual ("Emitir liquidaciones",
+    tildar "Enviada" en Centro de mensajería) NUNCA pasa este parámetro —
+    un profesional "verde" (al día, $0) tiene que poder marcarse Enviada
+    igual que cualquier otro, para pasar a gris; bloquear esa emisión
+    rompería ese flujo real, confirmado con la suite de tests existente
+    (`test_marcar_enviada_emite_liquidacion_genera_pdf_y_baja_a_gris` y
+    análogos, todos con un profesional "verde" en $0 real). Un profesional
+    con saldo pendiente real (aunque no haya generado nada este mes) sigue
+    emitiéndose normalmente en cualquier caso — el chequeo es sobre el
+    TOTAL a abonar, no sobre lo generado en el período, para no ocultar
+    una deuda real arrastrada.
 
     EsReemision y EstadoEnvio se derivan solos de si ya existía una emisión
     previa para este período (DC-09 §2.1/2.2): si la última ya estaba
@@ -1164,6 +1207,20 @@ def emitir_liquidacion(
             estado_envio = "Regenerada no enviada"
 
     liquidacion = calcular_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
+
+    # El chequeo exige TAMBIÉN que el delta a acreditar sea $0 (no solo el
+    # total): si `monto_generado` cambió de verdad contra la emisión
+    # anterior (ej. de $5000 a $0 porque se dio de baja la reserva), saltear
+    # la emisión dejaría `SaldoCuentaActual` desactualizado para siempre —
+    # saltear tiene que ser inofensivo, nunca esconder un cambio real.
+    if (
+        omitir_si_cero
+        and round(liquidacion.total, 2) == 0
+        and round(liquidacion.monto_generado - monto_generado_anterior, 2) == 0
+    ):
+        raise LiquidacionCeroError(
+            f"La liquidación de {periodo} da $0 (nada que facturar ni saldo pendiente) — no se generó."
+        )
 
     id_liquidacion = repo_liq.crear(
         IdProfesional=id_profesional, Periodo=periodo, FechaEmision=fecha_emision,

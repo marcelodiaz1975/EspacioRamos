@@ -3226,3 +3226,103 @@ Ningún test nuevo hizo falta para este caso (el test que ya prueba este
 mecanismo, mencionado arriba, ya cubre exactamente este escenario) —
 cierra solo con la verificación empírica contra la base real.
 
+## Liquidaciones: que las que dan $0 no se generen (seguimiento directo de Luisina Romano)
+
+Pedido explícito de la clienta, seguimiento directo del caso Luisina
+Romano investigado en la ronda anterior:
+
+> "Si podes agregar que las liquidaciones que dan cero no se generen
+> genial."
+
+`emitir_liquidacion` (`app/negocio/liquidaciones.py`) suma el parámetro
+`omitir_si_cero: bool = False` (default que no cambia nada para ningún
+llamador existente que no lo pase explícitamente). Con `True`: si
+`liquidacion.total` (el mismo importe de "Liquidación a abonar" del PDF,
+ya redondeado) da $0 Y el delta a acreditar contra la emisión anterior
+TAMBIÉN es $0 (`monto_generado - monto_generado_anterior == 0`), no se
+persiste ninguna fila nueva en `LiquidacionEmitida` ni se toca
+`SaldoCuentaActual` — se levanta `LiquidacionCeroError` (subclase de
+`ValueError`) en su lugar. Las DOS condiciones son necesarias, no solo
+el total: si `monto_generado` cambió de verdad contra la emisión
+anterior (ej. de $5000 a $0 porque se dio de baja la reserva), saltear
+la emisión dejaría `SaldoCuentaActual` desactualizado para siempre —
+el guardarraíl tiene que ser inofensivo (un no-op real), nunca esconder
+un cambio real. Tampoco alcanza con que `monto_generado` sea $0 solo:
+un profesional sin actividad este mes pero con un saldo anterior
+pendiente real sigue emitiéndose siempre (el chequeo es sobre el TOTAL
+a abonar, no sobre lo generado en el período, para no ocultar una
+deuda arrastrada).
+
+**Acotado a propósito a los disparadores SILENCIOSOS/en lote** —
+`regenerar_si_corresponde` (y, por extensión, cualquier pantalla que lo
+use para una regeneración en cadena: Configuración general,
+Porcentajes de días especiales) y los dos barridos de `confirmar_
+aumento`/`deshacer_ultimo_aumento` (`app/negocio/aumentos.py`) son los
+únicos que pasan `omitir_si_cero=True` — son justo el mecanismo que
+re-tocaba a Luisina Romano (y a cualquier R sin actividad) cada vez que
+CUALQUIER cosa ajena a ella cambiaba (un aumento, un cambio de
+configuración), generando una fila nueva en $0 sin que nada hubiera
+cambiado de verdad para ese profesional en particular.
+
+Una acción EXPLÍCITA del operador sobre un profesional puntual nunca
+pasa este parámetro — ni el botón "Emitir liquidaciones" (`app/gui/
+pantallas/liquidacion.py`) ni tildar "Enviada" en Centro de mensajería
+(`app/gui/pantallas/mensajeria.py`). Confirmado con la suite de tests
+existente que esto es necesario, no solo una decisión de alcance:
+varios tests (`test_marcar_enviada_emite_liquidacion_genera_pdf_y_
+baja_a_gris` y análogos) ejercitan exactamente el caso de un
+profesional "verde" (al día, $0 real) que necesita poder marcarse
+Enviada para pasar a gris — bloquear esa emisión rompería ese flujo
+real y ya probado, que no tiene nada que ver con el desperdicio que
+reportó la clienta.
+
+### Ajustes a tests preexistentes por el nuevo guardarraíl
+
+Tres tests que usaban un profesional "de utilería" (sin ninguna
+reserva/saldo, puro $0 todo el tiempo) para ejercitar la MECÁNICA de
+una regeneración en lote, sin que el cambio bajo prueba tuviera ningún
+efecto real sobre ese profesional en particular, necesitaron ajuste —
+no porque el fix esté mal, sino porque esos fixtures representaban
+justo el caso que ahora se omite a propósito:
+
+- `tests/test_aumentos.py::test_cantidad_liquidaciones_a_regenerar_
+  coincide_con_lo_que_confirmar_aumento_regenera`: los dos profesionales
+  de utilería pasan a tener una reserva real en el consultorio
+  aumentado, para que el aumento tenga un efecto real sobre ellos (antes
+  el aumento no les cambiaba nada: $0 antes y después).
+- `tests/test_gui_porcentajes_fecha_especial.py::test_guardar_con_
+  cambios_regenera_liquidaciones_ya_emitidas`: el profesional pasa a
+  tener un saldo anterior real (`SaldoCuentaAnterior=5000`), mismo
+  motivo.
+- `tests/test_gui_pagos.py::test_eliminar_pago_mes_anterior_regenera_
+  liquidacion_del_mes_en_curso`/`test_deshacer_ultimo_mes_anterior_
+  regenera_liquidacion_del_mes_en_curso`: revertir el pago de "Período
+  anterior" devuelve a este profesional a $0 real (sin ningún otro
+  movimiento) — la tercera emisión que estos tests esperaban ya no se
+  genera (sería idéntica a la segunda, un no-op real), pero la garantía
+  real que prueban (la liquidación del mes en curso queda marcada como
+  no enviada) la sigue cumpliendo la segunda emisión, que nunca llegó a
+  marcarse Enviada — se ajustó el `assert len(emisiones)` de 3 a 2, sin
+  tocar el resto de cada test.
+
+Tests nuevos en `tests/test_liquidaciones.py`: `test_emitir_
+liquidacion_con_omitir_si_cero_no_persiste_si_da_cero` (caso testigo
+Luisina Romano exacto), `test_emitir_liquidacion_sin_omitir_si_cero_
+persiste_igual_si_da_cero` (el default sigue sin tocar nada),
+`test_emitir_liquidacion_con_omitir_si_cero_no_omite_si_hay_saldo_
+pendiente_real`, `test_emitir_liquidacion_con_omitir_si_cero_no_omite_
+si_el_delta_es_real` (confirma que `SaldoCuentaActual` no queda
+desactualizado), `test_regenerar_si_corresponde_no_regenera_si_sigue_
+dando_cero` (a nivel del disparador silencioso real).
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/negocio/
+aumentos.py` y los cuatro archivos de test tocados. Suite conjunta de
+`test_liquidaciones.py`/`test_aumentos.py`/`test_gui_liquidacion.py`/
+`test_gui_aumentos.py`/`test_mensajeria_negocio.py`/`test_gui_
+mensajeria.py`/`test_profesionales.py`/`test_gui_configuracion.py`/
+`test_gui_porcentajes_fecha_especial.py`/`test_reservas.py`/`test_
+migraciones.py`/`test_gui_reservas.py`/`test_pagos.py`/`test_gui_
+pagos.py`/`test_balance.py`/`test_panel_control.py`/`test_gui_panel_
+control.py`: 1086 passed, 3 failed — los 3 son los ya documentados de
+calibración de fuentes del sandbox, ajenos a esta ronda.
+

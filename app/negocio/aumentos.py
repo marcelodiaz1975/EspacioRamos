@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 
 from app.negocio.dias import fecha_actual, periodo_actual
 from app.negocio.estadisticas import generar_snapshot_operacion_importante
-from app.negocio.liquidaciones import emitir_liquidacion
+from app.negocio.liquidaciones import LiquidacionCeroError, emitir_liquidacion
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 from app.repositorio.registro import obtener_repositorio
 
@@ -302,7 +302,17 @@ def confirmar_aumento(
     ids_profesional = _ids_profesional_con_liquidacion_emitida(conn, periodo)
     liquidaciones_regeneradas = []
     for id_profesional in ids_profesional:
-        emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo, fecha_emision=hoy)
+        # Pedido explícito de la clienta ("que las liquidaciones que dan
+        # cero no se generen"): si tras el aumento la liquidación de este
+        # profesional da $0, `emitir_liquidacion` no crea ninguna fila
+        # nueva — no entra a `liquidaciones_regeneradas` (nada que
+        # deshacer después tampoco, ver `deshacer_ultimo_aumento`).
+        try:
+            emitir_liquidacion(
+                conn, id_profesional=id_profesional, periodo=periodo, fecha_emision=hoy, omitir_si_cero=True,
+            )
+        except LiquidacionCeroError:
+            continue
         liquidaciones_regeneradas.append(id_profesional)
 
     obtener_repositorio(conn, "AumentoAplicado").actualizar(
@@ -354,7 +364,18 @@ def deshacer_ultimo_aumento(conn: sqlite3.Connection) -> ResumenDeshacer:
     hoy = fecha_actual(conn).isoformat()
     liquidaciones_regeneradas = json.loads(ultimo["LiquidacionesRegeneradasJson"] or "[]")
     for id_profesional in liquidaciones_regeneradas:
-        emitir_liquidacion(conn, id_profesional=id_profesional, periodo=ultimo["Periodo"], fecha_emision=hoy)
+        # Mismo criterio que en `confirmar_aumento`: si al revertir los
+        # valores la liquidación de este profesional pasa a dar $0, no
+        # hay nada que re-emitir — la corrida vieja queda sin reemplazo,
+        # que es lo correcto (nada que facturar con los valores ya
+        # revertidos).
+        try:
+            emitir_liquidacion(
+                conn, id_profesional=id_profesional, periodo=ultimo["Periodo"], fecha_emision=hoy,
+                omitir_si_cero=True,
+            )
+        except LiquidacionCeroError:
+            continue
 
     repo_aumento_detalle = obtener_repositorio(conn, "AumentoAplicadoDetalle")
     for detalle in detalles:

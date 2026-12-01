@@ -179,6 +179,16 @@ def test_cantidad_liquidaciones_a_regenerar_cuenta_profesionales_distintos(conn,
 def test_cantidad_liquidaciones_a_regenerar_coincide_con_lo_que_confirmar_aumento_regenera(conn, consultorio):
     id_prof_1 = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Uno")
     id_prof_2 = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Dos")
+    # Reserva real en el consultorio afectado por el aumento — sin esto el
+    # monto_generado de los dos queda en $0 antes y después del aumento
+    # (delta $0), y `emitir_liquidacion` ya no persiste una regeneración
+    # que no cambia nada ("que las liquidaciones que dan cero no se
+    # generen").
+    for id_prof in (id_prof_1, id_prof_2):
+        obtener_repositorio(conn, "ReservaRegular").crear(
+            IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana="Lunes",
+            HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01",
+        )
     emitir_liquidacion(conn, id_profesional=id_prof_1, periodo=PERIODO, fecha_emision="2026-08-01")
     emitir_liquidacion(conn, id_profesional=id_prof_2, periodo=PERIODO, fecha_emision="2026-08-01")
 

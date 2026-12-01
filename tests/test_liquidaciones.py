@@ -1005,6 +1005,88 @@ def test_id_profesional_liquidable_devuelve_al_r_para_un_e_consolidado(conn, con
     assert id_profesional_liquidable(conn, id_b) is None
 
 
+def test_emitir_liquidacion_con_omitir_si_cero_no_persiste_si_da_cero(conn):
+    """Pedido explícito de la clienta ("que las liquidaciones que dan
+    cero no se generen"), caso testigo Luisina Romano: un R sin ninguna
+    reserva ni saldo da $0 siempre — con `omitir_si_cero=True` no se crea
+    ninguna fila nueva en `LiquidacionEmitida`."""
+    from app.negocio.liquidaciones import LiquidacionCeroError
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Romano")
+    with pytest.raises(LiquidacionCeroError):
+        emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, omitir_si_cero=True)
+    assert obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_prof) == []
+
+
+def test_emitir_liquidacion_sin_omitir_si_cero_persiste_igual_si_da_cero(conn):
+    """`omitir_si_cero` tiene que ser opt-in: una acción EXPLÍCITA del
+    operador (el botón "Emitir liquidaciones", tildar "Enviada" en
+    Centro de mensajería) nunca lo pasa — un profesional "verde" al día
+    en $0 real tiene que poder emitirse/enviarse igual que cualquier
+    otro, sin este guardarraíl."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Romano")
+    id_liq, liquidacion = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    assert liquidacion.total == 0
+    assert obtener_repositorio(conn, "LiquidacionEmitida").obtener(id_liq) is not None
+
+
+def test_emitir_liquidacion_con_omitir_si_cero_no_omite_si_hay_saldo_pendiente_real(conn):
+    """El chequeo es sobre el TOTAL a abonar (saldo anterior + lo
+    generado), no sobre lo generado en el período solo: un profesional
+    sin actividad este mes pero con una deuda real arrastrada tiene que
+    seguir emitiéndose, nunca ocultarse."""
+    from app.negocio.liquidaciones import LiquidacionCeroError
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Con deuda", SaldoCuentaAnterior=5000,
+    )
+    try:
+        id_liq, liquidacion = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, omitir_si_cero=True)
+    except LiquidacionCeroError:
+        pytest.fail("No tenía que omitirse: hay un saldo anterior pendiente real.")
+    assert liquidacion.total > 0
+    assert obtener_repositorio(conn, "LiquidacionEmitida").obtener(id_liq) is not None
+
+
+def test_emitir_liquidacion_con_omitir_si_cero_no_omite_si_el_delta_es_real(conn, consultorio):
+    """Si `monto_generado` cambió de verdad contra la emisión anterior
+    (ej. se dio de baja la reserva y ahora da $0), saltear la emisión
+    dejaría `SaldoCuentaActual` desactualizado para siempre — el
+    guardarraíl nunca esconde un cambio real, solo evita repetir un
+    no-op."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    id_liq_1, liquidacion_1 = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    assert liquidacion_1.monto_generado > 0
+
+    obtener_repositorio(conn, "ReservaRegular").eliminar(
+        obtener_repositorio(conn, "ReservaRegular").listar(IdProfesional=id_prof)[0]["IdReservaRegular"]
+    )
+    id_liq_2, liquidacion_2 = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, omitir_si_cero=True)
+    assert liquidacion_2.total == 0
+    assert id_liq_2 != id_liq_1
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    assert profesional["SaldoCuentaActual"] == 0
+
+
+def test_regenerar_si_corresponde_no_regenera_si_sigue_dando_cero(conn):
+    """Caso testigo Luisina Romano a nivel de `regenerar_si_corresponde`
+    (el disparador silencioso que usan las regeneraciones en lote de
+    Configuración general/Aumentos): un R sin reservas ni saldo que ya
+    tiene una liquidación en $0 de antes no vuelve a generar una fila
+    nueva cada vez que se lo vuelve a tocar."""
+    from app.negocio.liquidaciones import regenerar_si_corresponde
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Romano")
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    cantidad_antes = len(obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_prof))
+
+    regenerar_si_corresponde(conn, id_profesional=id_prof, periodo=PERIODO)
+
+    cantidad_despues = len(obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_prof))
+    assert cantidad_despues == cantidad_antes
+
+
 def test_regenerar_si_corresponde_marca_no_enviada_la_liquidacion_del_r(conn, consultorio):
     """DC-08 §3.7/§4.6/§5.4: la regeneración automática se dispara para el
     R aunque el cambio venga de un E consolidado en su equipo, y no rompe
