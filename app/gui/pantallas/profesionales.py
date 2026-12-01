@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.gui.crud_generico import Campo, PantallaCRUD, campos_libres
+from app.gui.crud_generico import _FECHA_SIN_DATO, Campo, PantallaCRUD, campos_libres
 from app.gui.pantallas import catalogos
 from app.gui.pantallas.imagenes import _pixmap_primera_pagina_pdf
 from app.gui.pantallas.reservas import _opciones_profesional as _opciones_profesional_canonico
@@ -439,6 +439,17 @@ def _al_abrir_dialogo(dialogo) -> None:
         campo_saldo_actual.setText(str(saldo_actual_mostrado(conn, dialogo.registro)))
     else:
         campo_saldo_actual.setText(str(0.0))
+
+    # Pedido explícito de la clienta: el selector de "Plazo de pago
+    # extendido" arranca en el día 7 del mes/año del período OPERATIVO
+    # vigente (no el 1900 de "(sin fecha)") — mientras el campo esté
+    # vacío (tanto en un alta nueva como al editar un profesional que
+    # nunca tuvo este plazo cargado); un profesional que YA tiene una
+    # fecha real guardada la conserva tal cual, sin pisarla.
+    entrada_plazo = dialogo._entradas["PlazoPagoExtendido"]
+    if entrada_plazo.date() == _FECHA_SIN_DATO:
+        anio, mes = (int(p) for p in periodo_actual(conn).split("-"))
+        entrada_plazo.setDate(QDate(anio, mes, 7))
 
 
 def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: sqlite3.Connection) -> dict | None:

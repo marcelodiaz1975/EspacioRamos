@@ -2997,3 +2997,232 @@ de `test_avance_mes.py`, ver "Fallos conocidos del sandbox/contenedor"
 más arriba), confirmados reproduciéndolos igual con `git stash`,
 ajenos a esta ronda.
 
+## General: versión "SistemaDF v.2026.12" + selectores en cascada que empujan contenido hacia abajo
+
+Pedido explícito de la clienta:
+
+> "Nombre de la nueva versión del programa 'SistemaDF v.2026.12'. Hay
+> algunos selectores en cascada que corren los elementos para abajo
+> cuando se depliegan, por ejemplo en 'Búsqueda y asignación de placas'
+> al tocar los botones de localidades, edificio y unidades. No se si
+> hay que hacer un barrido general consumiendo muchos recursos o te los
+> voy diciendo a medida que los voy encontrando, avisame que conviene."
+
+`app/version.py`: `VERSION = "v.2026.11"` → `"v.2026.12"` — único lugar
+que define `NOMBRE_Y_VERSION` (título de ventana, pantalla de carga).
+Ningún test asertaba el literal viejo (`tests/test_gui_pantalla_carga.py`
+solo chequea que exista/no esté vacío).
+
+**Filtros en cascada que empujan contenido (Placas, y las otras 3
+pantallas que comparten el mismo widget):** investigado antes de
+responder. El botón de Localidad/Edificio/Unidad en Placas (y en Grilla
+operativa, Lista de espera, Oferta de consultorios) es
+`_FiltroColapsable` (`app/gui/widgets/grilla_operativa.py`) — un botón
+más una `QListWidget` que se hace visible/oculta DENTRO del mismo
+`QVBoxLayout` de la columna de filtros, no un popup flotante — por
+diseño, al desplegarse empuja hacia abajo lo que esté debajo suyo en esa
+misma columna. Es el mismo mecanismo, confirmado y aprobado por la
+clienta en una ronda anterior (no un bug nuevo) — un fix real (que el
+desplegable flote por encima en vez de empujar) implicaría volver a
+diseñar el widget como un popup/overlay, no un ajuste de layout
+puntual.
+
+Respuesta dada en el chat, tal como pidió la clienta ("avisame qué
+conviene"): no conviene un barrido general de las 4 pantallas de una
+sola vez — mismo criterio que toda la metodología de esta revisión
+("uno por uno", sin barridos completos salvo pedido explícito, ver
+"Metodología de trabajo" más abajo). Mejor seguir el mismo criterio de
+siempre: si en algún caso puntual el empuje molesta de verdad (tapa un
+botón, hace perder de vista algo importante), avisar esa pantalla
+puntual y se evalúa un rediseño acotado a ese caso — no uno genérico
+para las 4 a la vez.
+
+## Profesionales: selector de "Plazo de pago extendido" arranca en el día 7 del período operativo
+
+Pedido explícito de la clienta:
+
+> "Que el selector de fecha del plazo extendido arranque a los 7 días
+> del mes y año donde estoy parado, es decir, si estoy en diciembre,
+> que arranque el 7/12."
+
+Seguimiento directo de la ronda anterior ("Profesionales:
+PlazoPagoExtendido pasa a QDateEdit"), que dejó el campo arrancando en
+el sentinel "(sin fecha)" (`_FECHA_SIN_DATO`) para cualquier
+profesional sin un plazo ya cargado. `_al_abrir_dialogo`
+(`app/gui/pantallas/profesionales.py`) suma, al final (después del
+bloque de `campo_saldo_actual`): si `dialogo._entradas
+["PlazoPagoExtendido"].date() == _FECHA_SIN_DATO` (campo vacío, sea
+alta nueva o edición de un profesional que nunca tuvo este plazo
+cargado), lo setea a `QDate(año, mes, 7)` con año/mes de `periodo_
+actual(conn)` (el período OPERATIVO vigente, no la fecha real del
+sistema) — un profesional que YA tiene una fecha real guardada la
+conserva tal cual, sin pisarla (el chequeo es sobre el sentinel, no
+incondicional).
+
+Test existente `test_plazo_pago_extendido_es_un_selector_de_fecha_sin_
+valor_por_defecto` renombrado a `..._es_un_selector_de_fecha` (ya no
+aplica el "sin valor por defecto" — el sentinel como tal sigue
+existiendo para un profesional editado que de verdad no tiene plazo,
+pero `_al_abrir_dialogo` ya no lo deja ahí en el alta). Test nuevo:
+`test_plazo_pago_extendido_arranca_en_el_dia_7_del_periodo_operativo`.
+pyflakes limpio. Suite de `test_profesionales.py`: 87 passed, 1 failed
+— el ya documentado de calibración de fuentes del sandbox, ajeno a
+esta ronda.
+
+## Liquidaciones: tres casos testigo de la clienta — Luisina Romano, R90 Coltro, R81 Matesanz
+
+Tres pedidos de la clienta en un mismo mensaje, cada uno con su propia
+base real/PDFs adjuntos para investigar:
+
+> "Caso testigo, a la profesional Luisina Romano, que la tengo como
+> categoría R aún a pesar de que no tiene mas horas en el espacio, se
+> le estan generando liquidaciones en cero, corregir eso.
+>
+> Revisame el caso de R90 Coltro, adjunto liquidación, me incluyó horas
+> agregadas a la reserva regular en el mes pasado, esas horas creo que
+> las había seteado para corregir la liquidación del mes de noviembre,
+> creo que con eso estaba, puede que haya algún error humano de mi
+> parte, pero verificalo con la BD y el archivo generado en este mes
+> por favor.
+>
+> Revisame el caso R81 Matesanz, yo le cargué unas horas aisladas del
+> 11-11 a imputar en el mes de diciembre, y eso me regeneró una
+> liquidación. Yo le había mandado una liquidación a la profesional,
+> ella abonó por eso, y luego quedo una deuda mayor ya que imputó al
+> mismo período esas horas aisladas. Adjunto el archivo que se le envió
+> a ella y el que me regeneró el sistema a mi sin darme cuenta."
+
+### Luisina Romano: no es un bug — es una decisión de datos pendiente
+
+Investigado contra la base real: Luisina Romano sigue cargada como
+categoría R (`CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)`) sin
+`ReservaRegular` activa ni saldo — cualquier liquidación calculada para
+ella da $0, correctamente (no hay ningún cálculo erróneo). El problema
+real es otro: una vez que existe AL MENOS UNA fila en
+`LiquidacionEmitida` para ella en algún período (de cuando sí tenía
+horas), cualquier disparador que "regenera todas las liquidaciones ya
+emitidas del período" (ej. `_regenerar_liquidaciones_si_corresponde` en
+`configuracion.py`, o el de `porcentajes_fecha_especial.py`) la vuelve
+a tocar para siempre, generando una fila nueva en $0 cada vez — no hay
+forma de que el sistema "deje de generarle liquidaciones" mientras
+siga categorizada R, porque esa categorización es justamente la que
+dispara el mecanismo.
+
+**No es un cambio de código que corresponda hacer de este lado**: la
+corrección real es una decisión sobre SUS datos (recategorizarla a B/X
+según corresponda, desde la ficha en Profesionales, una vez
+confirmado que no va a volver a tomar horas) — no algo que deba
+tocarse por código sin que la clienta decida el nuevo estado real de
+la profesional. Comunicado en el chat, sin cambios de código.
+
+### R90 Coltro: bug real confirmado — `VigenciaInicio` no distingue "cuándo se cargó" de "qué fecha dice"
+
+Investigado contra la base real y los dos PDFs adjuntos (liquidación de
+noviembre vs. la generada este mes): confirmado que a Coltro se le
+incluyeron de más, en la liquidación de diciembre, horas que YA habían
+sido cobradas en la de noviembre — una reserva regular nueva, cargada
+DESPUÉS de emitir y enviar la liquidación de noviembre pero con
+`VigenciaInicio` fechada unos días ANTES de ese envío (la clienta la
+había cargado, según su propia sospecha, "para corregir la liquidación
+de noviembre" — confirmado: es exactamente lo que pasó).
+
+**Causa raíz:** `_ids_reservas_tardias`/`_calcular_horas_regulares_
+agregadas` (`app/negocio/liquidaciones.py`) decidían si una
+`ReservaRegular` era "tardía" (cargada después de emitir/enviar la
+liquidación del mes, así que sus horas se excluyen del bruto de ESE mes
+y se agregan aparte al mes SIGUIENTE) comparando `VigenciaInicio`
+(la fecha que el operador tipeó como inicio de vigencia) contra
+`fecha_corte` (la `FechaEmision` de la liquidación Enviada) — pero
+`VigenciaInicio` es la fecha que la reserva DICE que empieza a regir,
+no la fecha en la que efectivamente se cargó en el sistema. Una reserva
+cargada el 5 de diciembre con `VigenciaInicio` puesta unos días ANTES
+del envío de noviembre (ej. para que "ya estuviera corrigiendo
+noviembre") queda, con ese criterio, calificada como "no tardía" para
+noviembre (su VigenciaInicio no supera `fecha_corte` de noviembre) —
+PERO el mes siguiente (diciembre), al recorrer el rango de fechas con
+el mismo criterio, su VigenciaInicio SÍ queda del lado "agregada" (la
+comparación original era `VigenciaInicio > fecha_corte_del_mes_
+siguiente`, que cae del lado equivocado para una fecha vieja) — el
+resultado neto es que esas horas terminan contándose DOS VECES: una
+vez (correctamente) en el bruto normal de diciembre por rango de
+fechas, y otra vez como "Horas regulares agregadas" del mes anterior
+que se suman aparte.
+
+**Fix:** columna nueva `ReservaRegular.FechaCarga` (`TEXT`, nullable —
+`schema.sql` + `_COLUMNAS_NUEVAS` en `migraciones.py`), que separa
+"cuándo se cargó el registro" de "qué fecha dice que empieza" — mismo
+patrón ya probado en este sistema para el mismo tipo exacto de bug
+(`FeriadoTrabajado.FechaCarga`, usado para decidir si un feriado trabajado
+entra en la liquidación del mes del feriado o se traslada al siguiente,
+según cuándo se cargó, no la fecha del feriado en sí). `crear_reserva_
+regular` (`app/negocio/reservas.py`) graba `FechaCarga=fecha_actual
+(conn).isoformat()` al crear. `_ids_reservas_tardias`/`_calcular_horas_
+regulares_agregadas` pasan a filtrar por `FechaCarga IS NOT NULL AND
+FechaCarga > fecha_corte` (ya no por `VigenciaInicio`) — una reserva sin
+`FechaCarga` (cualquiera de antes de esta ronda, migrada con `NULL`)
+nunca se considera tardía, preservando el comportamiento de siempre
+para todo lo ya cargado en el sistema.
+
+Tests nuevos en `tests/test_liquidaciones.py` (`_crear_reserva` suma
+parámetro `fecha_carga=None`, default `vigencia_inicio` — preserva el
+comportamiento de los tests existentes que no les importa esta
+distinción): `test_reserva_cargada_con_anticipacion_y_luego_enviada_
+no_se_duplica_el_mes_siguiente`, `test_reserva_cargada_antes_de_
+enviar_pero_con_vigencia_futura_no_se_duplica` (reproduce el caso exacto
+de Coltro: cargada ANTES de enviar la liquidación del mes, pero con
+`VigenciaInicio` posterior a esa `FechaEmision` — la combinación que
+rompía con el criterio viejo). pyflakes limpio en `app/db/schema.sql`,
+`app/db/migraciones.py`, `app/negocio/reservas.py`, `app/negocio/
+liquidaciones.py` y el archivo de test. Suite conjunta de `test_
+liquidaciones.py`/`test_reservas.py`/`test_migraciones.py`/`test_gui_
+reservas.py`: 398 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox (`test_gui_reservas.py`, alto de
+botón 23 vs. 22), confirmados ajenos a esta ronda.
+
+### R81 Matesanz: ya estaba resuelto en el código — overcharge histórico en la BD de la clienta, corrección manual pendiente
+
+Investigado contra la base real y los tres PDFs adjuntos (liquidación
+de noviembre enviada a la profesional, la que el sistema regeneró sola,
+y la de diciembre actual): la `ReservaAislada` en cuestión (Fecha
+2026-11-11, 8hs) tiene `PeriodoImputado='2026-12'` correctamente
+guardado en la base — tal como la clienta dice haberlo cargado. La
+liquidación de noviembre, sin embargo, SÍ quedó regenerada y reenviada
+el mismo día (11-11) con un monto $42.224 más alto, exactamente el
+valor de esa aislada a la tarifa de noviembre — y la de diciembre
+VUELVE a incluirla (correctamente, como "Horas aisladas trabajada en
+noviembre", ya a la tarifa actualizada de diciembre, $43.920) — es
+decir, en los documentos reales que tiene la clienta, esa reserva
+quedó cobrada DOS VECES.
+
+**Confirmado que el código ACTUAL ya lo resuelve bien**, sin necesidad
+de ningún cambio: existe ya un fix de una ronda anterior (caso testigo
+R51 Laura Garrido, `_aisladas_periodo` en `app/negocio/liquidaciones.py`)
+que excluye del cálculo de un período cualquier aislada con
+`PeriodoImputado` explícito a OTRO período, aunque esa liquidación se
+recalcule después de cargada — ya cubierto por el test existente
+`test_aislada_imputada_al_periodo_siguiente_no_se_cuenta_en_el_mes_de_
+su_fecha`. Recalculando la liquidación de noviembre de Matesanz con el
+código de HOY contra la copia de su base real (`calcular_liquidacion`,
+migraciones aplicadas): `aisladas_mes_en_curso` da vacío — la aislada
+queda correctamente excluida de noviembre. La duplicación que ve la
+clienta en sus PDFs reales tuvo que generarse con una versión del
+sistema ANTERIOR a que ese fix (de una ronda previa a esta) llegara a
+su instalación — no es algo que el código de hoy vuelva a producir.
+
+**Lo que sí queda pendiente, y no es un cambio de código sino una
+corrección puntual de datos**: la liquidación de noviembre YA enviada
+y YA cobrada de más quedó con un saldo $42.224 más alto del que
+correspondía, y ese excedente se trasladó como deuda al período
+siguiente (diciembre) en el traspaso de saldos del avance de mes.
+Comunicado en el chat: para corregirlo hace falta un ajuste manual
+puntual del saldo de Matesanz por ese mismo importe (mismo mecanismo ya
+existente, "Profesionales: campo 'Saldo cuenta actual' edita el
+combinado... alerta antes de guardar ajuste manual") — no algo que
+pueda resolverse solo actualizando el sistema, porque el dinero de más
+ya quedó facturado y cobrado en un documento real que la profesional
+pagó.
+
+Ningún test nuevo hizo falta para este caso (el test que ya prueba este
+mecanismo, mencionado arriba, ya cubre exactamente este escenario) —
+cierra solo con la verificación empírica contra la base real.
+

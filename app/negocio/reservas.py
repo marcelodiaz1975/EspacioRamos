@@ -461,6 +461,7 @@ def crear_reserva_regular(
         IdProfesional=id_profesional, IdConsultorio=id_consultorio, DiaSemana=dia_semana,
         HoraInicio=hora_inicio, HoraFin=hora_fin, VigenciaInicio=vigencia_inicio,
         VigenciaFin=vigencia_fin, EsExcepcion=int(es_excepcion), Observacion=observacion,
+        FechaCarga=_fecha_actual_sistema(conn).isoformat(),
     )
     advertencias = (
         [c.mensaje for c in conflictos if not c.bloqueante]

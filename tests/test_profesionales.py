@@ -934,7 +934,7 @@ def test_editar_plazo_pago_extendido_regenera_liquidacion_enviada(qtbot, conn, m
     assert ultima["EstadoEnvio"] == "Regenerada no enviada"
 
 
-def test_plazo_pago_extendido_es_un_selector_de_fecha_sin_valor_por_defecto(qtbot, conn):
+def test_plazo_pago_extendido_es_un_selector_de_fecha(qtbot, conn):
     """Bug real reportado por la clienta (caso R26 Amato): el campo era
     texto libre — tipear "7" (pensando en "7 días") no hacía match con
     ninguna fecha real (`date.fromisoformat` tiraba `ValueError`), nunca
@@ -943,16 +943,28 @@ def test_plazo_pago_extendido_es_un_selector_de_fecha_sin_valor_por_defecto(qtbo
     como "hay que borrar el plazo") lo vaciaba solo — daba la sensación
     de que el campo "se borraba sin motivo". Ahora es un `QDateEdit`
     (mismo widget que "Fecha de contacto") — ya no se puede cargar nada
-    que no sea una fecha real. Sin `default_hoy` (no tiene sentido que
-    un profesional nuevo arranque con un plazo extendido "hasta hoy"),
-    así que arranca en "(sin fecha)" y guarda `None`."""
+    que no sea una fecha real. El sentinel "(sin fecha)" sigue
+    disponible (se puede volver a él a mano, ver test siguiente) aunque
+    `_al_abrir_dialogo` ya no deje el campo ahí por defecto (pedido
+    posterior de la clienta: arranca en el día 7 del período operativo,
+    ver `test_plazo_pago_extendido_arranca_en_el_dia_7_del_periodo_
+    operativo`)."""
     from PySide6.QtWidgets import QDateEdit
 
     dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
     entrada = dialogo._entradas["PlazoPagoExtendido"]
     assert isinstance(entrada, QDateEdit)
     assert entrada.specialValueText() == "(sin fecha)"
-    assert dialogo.valores()["PlazoPagoExtendido"] is None
+
+
+def test_plazo_pago_extendido_arranca_en_el_dia_7_del_periodo_operativo(qtbot, conn):
+    """Pedido explícito de la clienta: "que el selector de fecha del
+    plazo extendido arranque a los 7 días del mes y año donde estoy
+    parado" — mientras el campo no tenga ya una fecha real cargada
+    (`_al_abrir_dialogo`)."""
+    anio, mes = (int(p) for p in periodo_actual(conn).split("-"))
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    assert dialogo.valores()["PlazoPagoExtendido"] == f"{anio:04d}-{mes:02d}-07"
 
 
 def test_plazo_pago_extendido_guarda_la_fecha_elegida(qtbot, conn):

@@ -110,6 +110,7 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("FechasEspeciales", "PorcentajeOverride", "REAL"),
     ("LlaveMovimiento", "AjusteSinCobro", "INTEGER NOT NULL DEFAULT 0"),
     ("EstadoMensajeriaPeriodo", "FueVioletaEstePeriodo", "INTEGER NOT NULL DEFAULT 0"),
+    ("ReservaRegular", "FechaCarga", "TEXT"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja

@@ -304,6 +304,29 @@ CREATE TABLE IF NOT EXISTS Placa (
 );
 
 -- 3.9 ReservaRegular --------------------------------------------------------------
+-- FechaCarga: cuándo se cargó el registro en el sistema (no la fecha en
+-- la que la reserva arranca, VigenciaInicio) — mismo criterio exacto que
+-- FeriadoTrabajado.FechaCarga: decide si una reserva nueva, cargada con
+-- Vigencia desde DENTRO de un mes ya emitido y ENVIADO, entra en el
+-- bruto de ESE mes (cargada antes de esa emisión) o se traslada como
+-- "horas regulares agregadas" al mes siguiente (cargada después). Antes
+-- de esta columna, `_ids_reservas_tardias`/`_calcular_horas_regulares_
+-- agregadas` comparaban `VigenciaInicio` contra la fecha de esa emisión
+-- — bug real confirmado contra la base real de la clienta (caso R90
+-- Coltro): una reserva cargada el 3/11 con Vigencia desde 9/11 (unos
+-- días por delante, a propósito) ya quedaba incluida en el bruto de
+-- noviembre en el momento de cargarla (todavía no había ninguna emisión
+-- de noviembre ENVIADA, así que no había nada que excluir) — pero el
+-- mes siguiente volvía a sumarla como "agregada", comparando contra la
+-- fecha de la emisión de noviembre que SÍ se terminó enviando (después,
+-- ya con la reserva nueva adentro): el 9/11 (VigenciaInicio) quedaba
+-- DESPUÉS de esa fecha de envío, así que el sistema la daba por "no
+-- cobrada todavía" y la cobraba una segunda vez en diciembre. Con
+-- FechaCarga (3/11, anterior a cualquier envío de noviembre) el
+-- resultado es el correcto: ya estaba cargada a tiempo, no se vuelve a
+-- cobrar. Nullable (no se migra a las filas viejas, ya existentes antes
+-- de esta columna): `NULL` se trata como "siempre existió, nunca
+-- tardía" en ambas funciones — no reabre nada de lo ya liquidado.
 CREATE TABLE IF NOT EXISTS ReservaRegular (
     IdReservaRegular INTEGER PRIMARY KEY AUTOINCREMENT,
     IdProfesional INTEGER NOT NULL REFERENCES Profesional(IdProfesional),
@@ -314,7 +337,8 @@ CREATE TABLE IF NOT EXISTS ReservaRegular (
     VigenciaInicio TEXT NOT NULL,
     VigenciaFin TEXT,
     EsExcepcion INTEGER NOT NULL DEFAULT 0,
-    Observacion TEXT
+    Observacion TEXT,
+    FechaCarga TEXT
 );
 
 -- 3.10 ReservaAislada ---------------------------------------------------------------

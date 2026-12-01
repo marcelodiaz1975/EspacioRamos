@@ -444,12 +444,26 @@ def _fecha_emision_enviada_periodo(conn: sqlite3.Connection, id_profesional: int
 def _ids_reservas_tardias(
     conn: sqlite3.Connection, ids: list[int], anio: int, mes: int, fecha_corte: str | None,
 ) -> frozenset[int]:
-    """Reservas que empezaron dentro de (anio, mes) después de `fecha_corte`
-    (la emisión YA ENVIADA de la liquidación de ese mismo mes, ver
-    `_fecha_emision_enviada_periodo`): sus ocurrencias de ese mes quedan
-    afuera del bruto y pasan como "horas regulares agregadas" al mes
-    siguiente. Vacío si el mes no fue emitido, o si se emitió pero
-    todavía no se envió: no hay nada que trasladar."""
+    """Reservas con Vigencia desde dentro de (anio, mes) CARGADAS después de
+    `fecha_corte` (la emisión YA ENVIADA de la liquidación de ese mismo
+    mes, ver `_fecha_emision_enviada_periodo`): sus ocurrencias de ese mes
+    quedan afuera del bruto y pasan como "horas regulares agregadas" al
+    mes siguiente. Vacío si el mes no fue emitido, o si se emitió pero
+    todavía no se envió: no hay nada que trasladar.
+
+    Usa `FechaCarga` (cuándo se cargó el registro) para la comparación
+    contra `fecha_corte` — NO `VigenciaInicio` (cuándo arranca la
+    reserva), que es lo que usaba antes de esta ronda: bug real
+    confirmado contra la base real de la clienta (caso R90 Coltro, ver
+    comentario de la columna en `schema.sql`) — una reserva cargada CON
+    ANTICIPACIÓN (Vigencia desde unos días después de cargarla) ya
+    entraba en el bruto del mes en el momento de cargarla (todavía no
+    había ninguna emisión ENVIADA que excluirla), pero el mes siguiente
+    la volvía a sumar como "agregada" porque su Vigencia desde, por sí
+    sola, quedaba después de la fecha en que esa emisión terminó
+    enviándose — quedaba cobrada dos veces. `VigenciaInicio BETWEEN`
+    sigue decidiendo si la reserva arrancó DENTRO de ese mes (sin
+    cambios); la columna que no se mezcla con `FechaCarga` acá."""
     if fecha_corte is None:
         return frozenset()
     placeholders = ", ".join("?" for _ in ids)
@@ -457,8 +471,8 @@ def _ids_reservas_tardias(
     ultimo = ultimo_dia_mes(anio, mes).isoformat()
     filas = conn.execute(
         f"SELECT IdReservaRegular FROM ReservaRegular WHERE IdProfesional IN ({placeholders}) "
-        "AND VigenciaInicio > ? AND VigenciaInicio BETWEEN ? AND ?",
-        (*ids, fecha_corte, primer, ultimo),
+        "AND VigenciaInicio BETWEEN ? AND ? AND FechaCarga IS NOT NULL AND FechaCarga > ?",
+        (*ids, primer, ultimo, fecha_corte),
     ).fetchall()
     return frozenset(f["IdReservaRegular"] for f in filas)
 
@@ -585,14 +599,20 @@ def _calcular_feriados_pendientes(
 def _calcular_horas_regulares_agregadas(
     conn: sqlite3.Connection, ids: list[int], id_profesional: int, periodo: str, pierde_descuento: bool,
 ) -> list[ItemHorasAgregadas]:
-    """Reservas agregadas a mitad del mes anterior después de que su
-    liquidación YA ENVIADA (`_fecha_emision_enviada_periodo` — si todavía
-    estaba "No enviada", `calcular_liquidacion` del mes anterior ya las
-    cobró de una, ver `_ids_reservas_tardias`, y contarlas de nuevo acá
-    sería duplicarlas) se cobran ahora, con el mismo descuento por horas
-    semanales que tendrían si se hubieran cobrado a tiempo, por las
-    ocurrencias entre su VigenciaInicio y el fin de ese mes, sin contar
-    los feriados de ese mes."""
+    """Reservas con Vigencia desde dentro del mes anterior, CARGADAS
+    después de que su liquidación YA ENVIADA (`_fecha_emision_enviada_
+    periodo` — si todavía estaba "No enviada", `calcular_liquidacion` del
+    mes anterior ya las cobró de una, ver `_ids_reservas_tardias`, y
+    contarlas de nuevo acá sería duplicarlas) se cobran ahora, con el
+    mismo descuento por horas semanales que tendrían si se hubieran
+    cobrado a tiempo, por las ocurrencias entre su VigenciaInicio y el
+    fin de ese mes, sin contar los feriados de ese mes.
+
+    Usa `FechaCarga` para decidir "cargada antes o después" — no
+    `VigenciaInicio`, mismo motivo que `_ids_reservas_tardias` (ver su
+    docstring y el comentario de la columna en `schema.sql`): tienen que
+    usar el MISMO criterio para no duplicar ni perder horas entre el mes
+    que las excluye de su propio bruto y el que las vuelve a sumar acá."""
     periodo_anterior = calcular_periodo_anterior(periodo)
     fecha_corte = _fecha_emision_enviada_periodo(conn, id_profesional, periodo_anterior)
     if fecha_corte is None:
@@ -609,10 +629,11 @@ def _calcular_horas_regulares_agregadas(
                c.ValorHoraRegularActual
         FROM ReservaRegular rr
         JOIN Consultorio c ON c.IdConsultorio = rr.IdConsultorio
-        WHERE rr.IdProfesional IN ({placeholders}) AND rr.VigenciaInicio > ?
+        WHERE rr.IdProfesional IN ({placeholders})
           AND rr.VigenciaInicio BETWEEN ? AND ?
+          AND rr.FechaCarga IS NOT NULL AND rr.FechaCarga > ?
         """,
-        (*ids, fecha_corte, primer_dia_mes(anio_ant, mes_ant).isoformat(), ultimo_dia_ant.isoformat()),
+        (*ids, primer_dia_mes(anio_ant, mes_ant).isoformat(), ultimo_dia_ant.isoformat(), fecha_corte),
     ).fetchall()
 
     items = []

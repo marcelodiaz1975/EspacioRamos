@@ -52,10 +52,21 @@ def _crear_profesional(conn, categoria="R", cabeza_equipo=None):
 
 
 def _crear_reserva(conn, id_prof, consultorio, dia_semana="Lunes", horas=2, vigencia_inicio="2026-01-01",
-                    vigencia_fin=None):
+                    vigencia_fin=None, fecha_carga=None):
+    """`fecha_carga` (default `vigencia_inicio`, el caso más común: se
+    carga la reserva el mismo día en que arranca) decide si una reserva
+    agregada a mitad de mes se considera "cargada antes o después" de la
+    última emisión ya enviada de ese mes (`_ids_reservas_tardias`/
+    `_calcular_horas_regulares_agregadas`, `app/negocio/liquidaciones.
+    py`) — ya NO es `VigenciaInicio` (ver bug real R90 Coltro,
+    comentario de la columna en `schema.sql`): un test que necesite
+    reproducir ese caso (cargada CON ANTICIPACIÓN, antes de que la
+    liquidación de ese mes se termine de enviar) pasa un `fecha_carga`
+    explícito anterior a `vigencia_inicio`."""
     return obtener_repositorio(conn, "ReservaRegular").crear(
         IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana=dia_semana,
         HoraInicio=10, HoraFin=10 + horas, VigenciaInicio=vigencia_inicio, VigenciaFin=vigencia_fin,
+        FechaCarga=fecha_carga if fecha_carga is not None else vigencia_inicio,
     )
 
 
@@ -798,6 +809,76 @@ def test_reserva_agregada_luego_de_emitida_pero_no_enviada_se_cobra_ese_mismo_me
         lunes_en_agosto * 2 * VALOR_HORA_REGULAR + martes_desde_15_agosto * 2 * VALOR_HORA_REGULAR
     )
     assert liq_agosto.horas_regulares_agregadas == []
+
+    liq_septiembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-09")
+    assert liq_septiembre.horas_regulares_agregadas == []
+    assert id_reserva_nueva is not None
+
+
+def test_reserva_cargada_con_anticipacion_y_luego_enviada_no_se_duplica_el_mes_siguiente(conn, consultorio):
+    """Bug real confirmado contra la base real de la clienta (caso R90
+    Coltro, ver comentario de `ReservaRegular.FechaCarga` en
+    `schema.sql`): cargó la reserva nueva el 3/8 con Vigencia desde el
+    15/8 (unos días por delante, a propósito) — en ese momento agosto
+    todavía no tenía ninguna emisión Enviada, así que quedó incluida
+    directo en el bruto de agosto (mismo caso que el test anterior). La
+    liquidación de agosto, YA con esa reserva adentro, se terminó
+    marcando Enviada más tarde (18/8). Antes de esta ronda, el mes
+    siguiente la volvía a sumar como "horas regulares agregadas" porque
+    comparaba `VigenciaInicio` (15/8) contra la fecha de esa emisión
+    Enviada (18/8) — 15/8 no es posterior a 18/8, así que ni siquiera
+    debería haber disparado la vieja condición rota en este escenario
+    puntual; el bug real aparecía cuando la emisión Enviada quedaba
+    fechada ANTES del 15/8 (ej. el mismo 3/8, el día que se cargó) — ver
+    el próximo test, que sí reproduce esa combinación exacta."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, fecha_emision="2026-08-01")
+
+    id_reserva_nueva = _crear_reserva(
+        conn, id_prof, consultorio, "Martes", horas=2, vigencia_inicio="2026-08-15", fecha_carga="2026-08-03",
+    )
+    calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)  # recalcula con la reserva nueva adentro
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, fecha_emision="2026-08-18")
+    marcar_estado_envio(conn, id_profesional=id_prof, periodo=PERIODO, enviada=True)
+
+    liq_septiembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-09")
+    assert liq_septiembre.horas_regulares_agregadas == []
+    assert id_reserva_nueva is not None
+
+
+def test_reserva_cargada_antes_de_enviar_pero_con_vigencia_futura_no_se_duplica(conn, consultorio):
+    """Mismo bug real (R90 Coltro), reproduciendo la combinación EXACTA
+    que lo disparaba: la reserva se carga (`FechaCarga`) ANTES de que la
+    liquidación de ese mes termine enviándose, pero con una Vigencia
+    desde unos días DESPUÉS de esa fecha de envío — con el criterio
+    viejo (`VigenciaInicio > fecha_corte`) esto se leía como "llegó
+    tarde" y se cobraba otra vez el mes siguiente, aunque ya estuviera
+    adentro del bruto que el profesional recibió. Con `FechaCarga` en su
+    lugar, no se duplica."""
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, fecha_emision="2026-08-01")
+
+    # Cargada el 3/8 (antes de que agosto se envíe), con Vigencia desde
+    # el 15/8 — entra directo en el bruto de agosto en el momento de
+    # cargarla (nada que excluir todavía, agosto sigue "No enviada").
+    id_reserva_nueva = _crear_reserva(
+        conn, id_prof, consultorio, "Martes", horas=2, vigencia_inicio="2026-08-15", fecha_carga="2026-08-03",
+    )
+    liq_agosto = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    lunes_en_agosto = _cantidad_dia(2026, 8, "Lunes")
+    martes_desde_15_agosto = sum(
+        1 for d in range(15, 32) if fecha_a_dia_semana(date(2026, 8, d)) == "Martes"
+    )
+    assert liq_agosto.bruto == pytest.approx(
+        lunes_en_agosto * 2 * VALOR_HORA_REGULAR + martes_desde_15_agosto * 2 * VALOR_HORA_REGULAR
+    )
+    assert liq_agosto.horas_regulares_agregadas == []
+
+    # Agosto se envía recién el 10/8 — ANTERIOR a la Vigencia desde
+    # (15/8) de la reserva nueva, aunque esa reserva ya estaba cargada
+    # (y ya adentro del bruto) desde el 3/8.
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, fecha_emision="2026-08-10")
+    marcar_estado_envio(conn, id_profesional=id_prof, periodo=PERIODO, enviada=True)
 
     liq_septiembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-09")
     assert liq_septiembre.horas_regulares_agregadas == []
