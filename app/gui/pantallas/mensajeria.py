@@ -82,10 +82,9 @@ from app.negocio.mensajes import (
     mensaje_detalle_reserva_aislada,
     mensaje_envio_liquidacion,
     mensaje_grupal,
+    mensaje_plazo_extendido,
     mensaje_recordatorio_deuda_profesional_x,
     mensaje_recordatorio_fin_de_mes,
-    mensaje_situacion_1,
-    mensaje_situacion_5,
 )
 from app.pdf.liquidacion_pdf import generar_pdf_liquidacion
 from app.repositorio.registro import obtener_repositorio
@@ -103,10 +102,29 @@ _ORDEN_COLOR = {
         # otro color, ver docstring del módulo). Marrón (categoría X con
         # deuda) pedido explícito de la clienta: último color antes de
         # los grises, ya no primero (el viejo marrón de R, "deuda dentro
-        # de tolerancia", se unificó con amarillo).
+        # de tolerancia", se unificó con amarillo). El marrón NUEVO de R
+        # (plazo extendido resuelto, sin enviar) no entra acá — comparte
+        # el mismo nombre de color que el de X pero va arriba de todo
+        # ("se ubica arriba de todo en la lista", pedido explícito de la
+        # clienta) — ver `_orden_color` más abajo, que sí distingue por
+        # categoría.
         ("bordo", "verde", "amarillo", "naranja", "rojo", "violeta", "celeste", "azul", "marron", "gris")
     )
 }
+
+
+def _orden_color(categoria: str, color: str | None) -> int:
+    """Mismo `_ORDEN_COLOR`, salvo el marrón NUEVO de categoría R (plazo
+    extendido resuelto — plazo vencido o saldo regularizado — pero la
+    liquidación todavía no se marcó Enviada, pedido explícito de la
+    clienta a raíz del caso testigo R26 Amato): ese marrón se ubica
+    ARRIBA de todo, antes incluso que bordó — a diferencia del marrón de
+    categoría X (deuda de quien ya dejó el espacio, sin ninguna urgencia
+    de liquidación de por medio), que sigue yendo justo antes de los
+    grises, sin cambios."""
+    if categoria == "R" and color == "marron":
+        return -1
+    return _ORDEN_COLOR.get(color, 99)
 
 # Texto de la columna "Estado" (confirmado por el usuario) — el color de la
 # fila ya identifica visualmente cuál es cuál, esto es la descripción en
@@ -121,6 +139,7 @@ _ESTADO_TEXTO = {
     "azul": "Con aisladas y mensaje enviado",
     "bordo": "Liquidación enviada, recordatorio de fin de mes",
     "gris": "Liquidación enviada",
+    "marron": "Plazo extendido resuelto, pendiente de envío",
 }
 # Categoría X con deuda: mismos colores marrón/gris que R/A pero otro
 # significado (sin liquidación de por medio) — se consulta por categoría
@@ -145,7 +164,7 @@ _COLOR_TEXTO_CLARO = {"amarillo", "celeste"}  # el resto usa letra blanca
 # DC-03 "Resumen de asignaciones": check de envío solo disponible para estos colores.
 # Bordó se suma con el mismo criterio que gris (liquidación ya enviada, el
 # check sigue sirviendo para desmarcarla a mano si hiciera falta corregir).
-_COLORES_CON_CHECK = {"amarillo", "verde", "naranja", "rojo", "violeta", "bordo", "gris"}
+_COLORES_CON_CHECK = {"amarillo", "verde", "naranja", "rojo", "violeta", "marron", "bordo", "gris"}
 
 _FILTROS = [
     ("Todos", "todos"),
@@ -393,7 +412,7 @@ class _PanelCentroMensajeria(QWidget):
         # del orden (pedido de la clienta: "primero los grises de
         # siempre, al final los grises X, ordenados por código").
         self._profesionales.sort(key=lambda p: clave_orden_codigo(p["IdCodigo"]))
-        self._profesionales.sort(key=lambda p: _ORDEN_COLOR.get(colores[p["IdProfesional"]], 99))
+        self._profesionales.sort(key=lambda p: _orden_color(p["CategoriaProfesional"], colores[p["IdProfesional"]]))
         self._profesionales.sort(
             key=lambda p: p["CategoriaProfesional"] == "X" and colores[p["IdProfesional"]] == "gris"
         )
@@ -696,11 +715,14 @@ class _PanelCentroMensajeria(QWidget):
             marcar_recordatorio_deuda_x_generado(self.conn, id_profesional, fecha_actual(self.conn))
             return texto
 
-        hoy = fecha_actual(self.conn)
-        if color == "naranja":
-            return mensaje_situacion_1(self.conn, id_profesional, hoy)
-        if color == "rojo":
-            return mensaje_situacion_5(self.conn, id_profesional, periodo)
+        # Violeta tiene su propio mensaje ("plazo extendido acordado hasta
+        # el día...", pedido explícito de la clienta a raíz del caso
+        # testigo R26 Amato) — antes compartía el mismo texto que verde/
+        # amarillo/gris (`mensaje_envio_liquidacion`), que no tenía ningún
+        # sentido para un profesional cuya liquidación todavía se está
+        # RETENIENDO, no enviando.
+        if color == "violeta":
+            return mensaje_plazo_extendido(self.conn, id_profesional, periodo)
         if color == "bordo":
             texto = mensaje_recordatorio_fin_de_mes(self.conn, id_profesional, periodo)
             marcar_recordatorio_mensajeria_generado(self.conn, id_profesional, periodo)
@@ -711,7 +733,19 @@ class _PanelCentroMensajeria(QWidget):
             # saldos vigentes al momento del reenvío), no el de envío de
             # liquidación que usa el resto de los grises.
             return mensaje_recordatorio_fin_de_mes(self.conn, id_profesional, periodo)
-        if color in ("verde", "amarillo", "violeta", "gris"):
+        # Pedido explícito de la clienta: naranja y rojo pasan a compartir
+        # el mismo texto que verde/amarillo/gris — antes usaban
+        # `mensaje_situacion_1`/`mensaje_situacion_5` (DC-02 §5, un texto
+        # más largo explicando la retención del saldo), que ya no se
+        # llaman desde ningún lado de este archivo.
+        # Marrón de R (plazo extendido ya resuelto, sin enviar) comparte
+        # el mismo mensaje que verde/amarillo — pedido explícito de la
+        # clienta ("cuando se pasa a marrón el mensaje es el mismo que
+        # los verdes y los amarillos"). No hace ninguna transición de
+        # estado propia al generarlo (a diferencia de celeste/bordó/
+        # marrón de X): queda marrón hasta que se tilde "Enviada", igual
+        # que cualquier otro color pendiente de envío.
+        if color in ("verde", "amarillo", "naranja", "rojo", "marron", "gris"):
             return mensaje_envio_liquidacion(self.conn, id_profesional, periodo)
         return ""
 

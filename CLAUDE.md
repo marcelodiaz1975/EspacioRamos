@@ -2781,21 +2781,219 @@ ya documentados de `test_avance_mes.py` por el reloj real del sandbox
 (ver "Fallos conocidos del sandbox/contenedor" más arriba), confirmado
 reproduciéndolos igual con `git stash`, ajenos a esta ronda.
 
-**Pendiente de confirmar con la clienta, sin tocar todavía:** el resto
-del pedido sobre colores de mensajería (reordenar naranja/violeta —
-investigado: el orden actual, `_ORDEN_COLOR` en `app/gui/pantallas/
-mensajeria.py`, YA tiene naranja antes de rojo y violeta entre rojo y
-celeste/azul, así que estos dos puntuales ya están resueltos sin
-cambios de código; rojo/naranja compartiendo el mismo texto de
-portapapeles que verde/amarillo SÍ es un cambio real pendiente —
-`_texto_para_boton` hoy les da `mensaje_situacion_1`/`mensaje_
-situacion_5`, distintos de `mensaje_envio_liquidacion`; el mensaje
-nuevo de violeta con la plantilla "MENSAJE AUTOMATICO"; y el estado
-nuevo "marrón para R con plazo extendido vencido sin regularizar,
-arriba de todo en la lista") queda sin implementar — necesita
-confirmar con la clienta de dónde sale "{cantidad de días extensión}"
-(¿el día del mes de la fecha límite, ej. "hasta el día 15" = "15
-días"?) y el mecanismo exacto de cuándo arranca/termina ese estado
-marrón nuevo antes de tocar código, dado que es un estado nuevo sin
-precedente para categoría R (hasta ahora marrón era exclusivo de X).
+## Centro de mensajería: bug real — plazo de pago extendido en texto libre + mensaje de violeta + naranja/rojo unificados + nuevo marrón para R
+
+Cuatro pedidos de la clienta, todos sobre el seguimiento de la ronda
+anterior ("Centro de mensajería: dos bugs reales... + default de
+profesional filtrado en Llaves"), caso testigo R26 Amato:
+
+> "Cargo el plazo a R26 Amato, lo seteo en 7, confirma el movimiento,
+> vuelvo a ingresar, lo veo en 7, voy al centro de mensajería, no está
+> en violeta, vuelvo a ingresar a la ficha del profesional y el 7 no
+> está mas en el campo, está en blanco."
+
+Y, en el mismo hilo, el mensaje final de violeta, y la respuesta a
+cuándo pasa a marrón:
+
+> "Este es el mensaje para los violetas: *MENSAJE AUTOMATICO*
+> _(no es necesario responder)_ * Se retiene el envío de la liquidación
+> correspondiente al mes de *DICIEMBRE 2026* por plazo extendido
+> acordado hasta el día {dddd dd/mm}. * La misma se emitirá incluyendo
+> los pagos realizados desde ahora y hasta ese momento. * El saldo
+> pendiente a regularizar por el mes de {mes anterior} es de $ {saldo
+> anterior}. * Por cualquier duda comunicarse con el administrador."
+>
+> "Cuando el plazo vence o cuando la situación se regulariza, es decir
+> el saldo anterior se encuentre dentro de los rango de tolerancia
+> setados. Solo para los profesionales que estaban en violeta, es
+> decir con algún plazo extendido acordado, ya sea permanente o
+> excepcional. De paso recuerdo que el plazo extendido en forma
+> excepcional debe borrarse cuando la categoría pasa de violeta a
+> marrón. En cambio el estado de extensión de plazo permanente no se
+> borra nunca, salvo que lo haga yo fehacientemente. [...] no es solo
+> plazo extendido vencido sin regularizar, es cuando ya tengo la
+> liquidación lista para enviar, a algunos porque ya pagaron y
+> regularizaron, y a otros porque se les venció el plazo, es decir no
+> necesariamente a todos al mismo momento se les va a cambiar el
+> color"
+
+### 1. Bug real: "Plazo de pago extendido" era texto libre — tipear "7" se guardaba y se autodestruía
+
+Investigado antes de tocar código: `Campo("PlazoPagoExtendido", ...)`
+en `_campos_profesional` (`app/gui/pantallas/profesionales.py`) no
+tenía `tipo="fecha"` — a diferencia de todos los demás campos de fecha
+del sistema, era un `QLineEdit` plano. El sistema SÍ guarda una fecha
+ISO real en este campo cada vez que lo escribe él mismo (Centro de
+mensajería, `_aplicar_plazos_extendidos_automaticos` al avanzar de
+mes) — pero nada impedía que la clienta tipeara, a mano desde la
+ficha, cualquier texto. Confirmado el bug exacto: tipeó "7" (pensando
+en "7 días", no una fecha) → `date.fromisoformat("7")` tira
+`ValueError` en `_plazo_vigente`/`plazo_extendido_vigente` (atrapado,
+tratado como "no vigente" — por eso nunca se vio violeta) → el próximo
+refresco de Centro de mensajería corre `limpiar_plazos_vencidos_o_
+regularizados`, que trata "no vigente" como "hay que borrar el plazo"
+y lo vacía solo — de ahí la sensación de "el campo se borró sin
+motivo" al volver a entrar a la ficha.
+
+**Fix:** `Campo("PlazoPagoExtendido", "Plazo de pago extendido (hasta
+qué día)", tipo="fecha", formato_fecha="dd-MM-yyyy")` — mismo
+`QDateEdit` que "Fecha de contacto", sin `default_hoy` (campo
+opcional, arranca en "(sin fecha)" como cualquier fecha no obligatoria
+de este sistema). Ya no se puede cargar nada que no sea una fecha
+real — el bug queda estructuralmente imposible, no solo parcheado.
+
+Tests: `tests/test_profesionales.py`
+(`test_plazo_pago_extendido_es_un_selector_de_fecha_sin_valor_por_
+defecto`, `test_plazo_pago_extendido_guarda_la_fecha_elegida`, `test_
+editar_profesional_con_plazo_pago_extendido_cargado_lo_muestra`); el
+test preexistente `test_editar_plazo_pago_extendido_regenera_
+liquidacion_enviada` actualizado (`.setText("2026-12-31")` →
+`.setDate(QDate(2026, 12, 31))`, mismo patrón que el resto de los
+campos `tipo="fecha"` de este archivo).
+
+### 2. Mensaje final de violeta (reemplaza el borrador anterior)
+
+El borrador de la ronda anterior ("cantidad de días de extensión") se
+descarta — el texto final no necesita esa variable, usa la fecha
+límite real en su lugar. `DEFAULT_PLAZO_EXTENDIDO` nuevo en
+`app/negocio/plantillas_texto.py` (sumado a `MENSAJES_EDITABLES`,
+clave `mensaje_plazo_extendido`, editable desde Textos del sistema
+como cualquier otro). `mensaje_plazo_extendido(conn, id_profesional,
+periodo)` nueva en `app/negocio/mensajes.py`: `{mes}` igual que
+`mensaje_envio_liquidacion` ("DICIEMBRE 2026"); `{fecha_limite}` = día
+de semana en minúscula + `dd/mm` de la fecha límite EFECTIVA, resuelta
+con `fecha_limite_plazo_extendido` (nueva en `app/negocio/
+liquidaciones.py`, extraída de `plazo_extendido_vigente` — mismas dos
+fuentes, materializada o automática, cualquiera que esté vigente);
+`{mes_anterior}`/`{saldo_anterior}` con el mismo criterio que
+`mensaje_situacion_5`. `_texto_para_boton` (`app/gui/pantallas/
+mensajeria.py`) saca violeta del bucket compartido con verde/amarillo/
+gris (no tenía sentido ese mensaje para alguien cuya liquidación se
+está RETENIENDO, no enviando) y lo manda a esta función nueva.
+
+Tests: `tests/test_mensajes.py` (`test_mensaje_plazo_extendido_usa_la_
+fecha_materializada` — caso real R26 Amato con saldo $44.122;
+`test_mensaje_plazo_extendido_usa_el_dia_automatico_si_no_hay_
+materializado`; `test_mensaje_plazo_extendido_rechaza_categoria_no_r`);
+`tests/test_gui_mensajeria.py`
+(`test_generar_texto_violeta_usa_el_mensaje_de_plazo_extendido`).
+
+### 3. Naranja y rojo pasan a compartir el texto de verde/amarillo
+
+Pedido explícito, sin relación con el orden (ya resuelto en la ronda
+anterior, `_ORDEN_COLOR` ya tenía naranja antes de rojo y violeta
+entre rojo y celeste/azul). `_texto_para_boton` dejaba naranja en
+`mensaje_situacion_1` y rojo en `mensaje_situacion_5` (DC-02 §5, textos
+largos explicando la retención del saldo) — pasan al mismo bucket que
+verde/amarillo/gris (`mensaje_envio_liquidacion`). Las dos funciones
+viejas (`mensaje_situacion_1`/`mensaje_situacion_5`) se quedan en
+`mensajes.py` sin ningún llamador desde este archivo — sus tests
+unitarios en `tests/test_mensajes.py` siguen pasando igual, ejercitan
+la función directo, no a través de la pantalla.
+
+Tests: `tests/test_gui_mensajeria.py`
+(`test_generar_texto_naranja_usa_el_mismo_mensaje_que_verde`, `test_
+generar_texto_rojo_usa_el_mismo_mensaje_que_verde`).
+
+### 4. Nuevo marrón para R: plazo resuelto (vencido o regularizado), liquidación sin enviar
+
+El pedido más grande de los cuatro — un estado nuevo, sin precedente
+para categoría R (marrón hasta ahora era exclusivo de X, con otro
+significado y otro orden). Confirmado con la respuesta de la clienta:
+dispara para cualquier R que haya estado en violeta este período
+(plazo acordado + deuda fuera de tolerancia) en el momento en que SU
+situación se resuelve — por vencimiento del plazo O por regularización
+del saldo, lo que ocurra primero, profesional por profesional (no un
+corte único para todos). Se ubica arriba de todo en la lista, incluso
+antes que bordó. El excepcional (`PlazoPagoExtendido`) se borra justo
+en esa transición (ya lo hacía `limpiar_plazos_vencidos_o_
+regularizados` de rondas anteriores); el permanente
+(`DiaPlazoExtendidoAutomatico`) nunca se borra solo.
+
+**Por qué hace falta una columna nueva** (la clienta pidió repensarlo
+en vez de volver a preguntar): la condición "estaba en violeta" tiene
+que sobrevivir aunque, en el momento de evaluar el color, ESA condición
+ya no se cumpla más (el plazo venció, o el saldo ya se regularizó) —
+sin memoria de que alguna vez fue violeta, `color_profesional` no tiene
+forma de distinguir "nunca tuvo ningún plazo acordado" (sigue
+naranja/rojo normal) de "tuvo un plazo acordado y se le resolvió"
+(tiene que pasar a marrón). El caso más claro: si el saldo se
+regulariza MIENTRAS el plazo todavía sigue vigente (antes de que
+venza), la condición de violeta (`vigente AND deuda > tolerancia`)
+deja de cumplirse por el lado del saldo — sin memoria, caería
+derecho a amarillo/verde, pero la clienta pidió explícitamente que
+también en ese caso pase por marrón ("ya pagaron y regularizaron" es
+uno de los dos caminos que mencionó, no una excepción).
+
+**Columna nueva:** `EstadoMensajeriaPeriodo.FueVioletaEstePeriodo`
+(`INTEGER NOT NULL DEFAULT 0`, `schema.sql` + `_COLUMNAS_NUEVAS` en
+`migraciones.py`) — por profesional y período, igual criterio que
+`RecordatorioMensajeriaGenerado`/`MensajeAisladaGenerado` ya existentes
+en esta misma tabla. `marcar_fue_violeta_este_periodo`/`fue_violeta_
+este_periodo` nuevas en `app/negocio/mensajeria.py`.
+
+**Dónde se marca:** `limpiar_plazos_vencidos_o_regularizados` (ya
+corre en cada refresco de Centro de mensajería, ya es la función de
+escritura que acompaña a `color_profesional`) pasa a iterar TODO R con
+`PlazoPagoExtendido` O `DiaPlazoExtendidoAutomatico` configurado (antes
+solo el primero, porque solo le interesaba borrarlo); por cada uno,
+calcula si está violeta AHORA (`plazo_extendido_vigente` + deuda fuera
+de tolerancia) y, si lo está, marca el flag (idempotente, nunca se
+desmarca solo dentro del mismo período). El borrado del excepcional
+sigue siendo el de siempre, mirando solo su propia vigencia individual
+(`_plazo_vigente`, sin mezclar con el automático) — no se tocó esa
+parte.
+
+**Dónde se lee:** `color_profesional` (`app/negocio/mensajeria.py`), un
+chequeo nuevo entre el de violeta y el de gris/bordó (si la liquidación
+YA está Enviada, siempre gana ese branch, marrón no aplica más) y antes
+de verde/amarillo/naranja/rojo: si `fue_violeta_este_periodo` y no está
+Enviada, es marrón.
+
+**Orden/visual:** `_orden_color(categoria, color)` nueva en `app/gui/
+pantallas/mensajeria.py` — mismo `_ORDEN_COLOR` de siempre, salvo el
+marrón de R, que devuelve `-1` (por encima de bordó, índice 0); el
+marrón de X (otro significado, "dejó el espacio con deuda pendiente")
+sigue en su lugar de siempre, justo antes de los grises, sin ningún
+cambio — la distinción es por categoría, no por el nombre del color
+(los dos comparten literal "marron", con otro orden y otro texto cada
+uno). `_ESTADO_TEXTO["marron"]` nuevo ("Plazo extendido resuelto,
+pendiente de envío" — `_texto_estado` ya resolvía por categoría,
+mirando `_ESTADO_TEXTO_X` primero para X). `_COLORES_CON_CHECK` suma
+"marron" (el chequeo de categoría=="X" en `_al_agregar_check_envio`
+sigue excluyendo a X igual que antes, así que agregarlo al set solo
+habilita el check para R). `_texto_para_boton` suma "marron" al mismo
+bucket de verde/amarillo/naranja/rojo/gris (mismo mensaje,
+`mensaje_envio_liquidacion`) — generar el texto no dispara ninguna
+transición propia (a diferencia de celeste/bordó/marrón de X): sigue
+marrón hasta que se tilde "Enviada" como cualquier otro color pendiente
+de envío, mismo mecanismo ya existente para todos los demás.
+
+Tests nuevos en `tests/test_mensajeria_negocio.py`
+(`test_marcar_fue_violeta_este_periodo_y_consultarlo`, `test_marron_r_
+cuando_el_plazo_vence_sin_regularizar` — caso real R26 Amato, `test_
+marron_r_cuando_el_saldo_se_regulariza_antes_de_vencer_el_plazo`, `test_
+dia_automatico_vencido_pasa_a_marron_sin_borrar_el_permanente`, `test_
+naranja_sin_haber_estado_nunca_en_violeta_no_pasa_a_marron`, `test_
+marron_r_vuelve_a_gris_al_marcar_enviada`); `tests/test_gui_
+mensajeria.py` (`test_check_enviada_habilitado_para_marron_r`, `test_
+orden_marron_r_queda_arriba_de_bordo`, `test_generar_texto_marron_r_
+usa_el_mismo_mensaje_que_verde` — docstring de `test_check_enviada_
+deshabilitado_para_marron_categoria_x` actualizado para aclarar la
+distinción por categoría); `tests/test_migraciones.py` (`test_aplicar_
+migraciones_agrega_fue_violeta_este_periodo_a_base_vieja`).
+
+pyflakes limpio en `app/gui/pantallas/profesionales.py`, `app/negocio/
+liquidaciones.py`, `app/negocio/mensajeria.py`, `app/negocio/
+mensajes.py`, `app/negocio/plantillas_texto.py`, `app/db/schema.sql`,
+`app/db/migraciones.py`, `app/gui/pantallas/mensajeria.py` y los seis
+archivos de test tocados. Suite conjunta de `test_migraciones.py`/
+`test_mensajeria_negocio.py`/`test_gui_mensajeria.py`/`test_mensajes.
+py`/`test_plantillas_texto.py`/`test_liquidaciones.py`/`test_
+profesionales.py`/`test_avance_mes.py`/`test_liquidacion_simulada.py`:
+436 passed, 4 failed — los 4 son los ya documentados del sandbox
+(calibración de fuentes en `test_profesionales.py` y reloj real en 3
+de `test_avance_mes.py`, ver "Fallos conocidos del sandbox/contenedor"
+más arriba), confirmados reproduciéndolos igual con `git stash`,
+ajenos a esta ronda.
 

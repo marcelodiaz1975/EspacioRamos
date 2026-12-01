@@ -378,6 +378,62 @@ def test_generar_texto_amarillo_usa_el_mismo_mensaje_que_verde(qtbot, conn):
     assert _color(conn, id_prof) == "amarillo"
 
 
+def test_generar_texto_naranja_usa_el_mismo_mensaje_que_verde(qtbot, conn):
+    """Pedido explícito de la clienta: naranja pasa a compartir el mismo
+    texto que verde/amarillo (antes `mensaje_situacion_1`, un texto
+    distinto explicando la retención del saldo)."""
+    id_prof = _crear_profesional(conn, saldo=200)  # > tolerancia (100), sin plan -> naranja
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "naranja"
+
+    fila = pantalla._profesionales.index(next(p for p in pantalla._profesionales if p["IdProfesional"] == id_prof))
+    pantalla.tabla.cellWidget(fila, 6).click()
+
+    assert "Se adjunta liquidación" in pantalla.texto_mensaje.toPlainText()
+    assert _color(conn, id_prof) == "naranja"
+
+
+def test_generar_texto_rojo_usa_el_mismo_mensaje_que_verde(qtbot, conn):
+    """Mismo pedido que naranja, para rojo (antes `mensaje_situacion_5`)."""
+    id_prof = _crear_profesional(conn, saldo=200)  # > tolerancia, con plan -> rojo
+    crear_plan_pago_historico(
+        conn, id_profesional=id_prof, monto_refinanciado=200, cantidad_cuotas=2, mes_ano_inicio=periodo_actual(conn),
+    )
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "rojo"
+
+    fila = pantalla._profesionales.index(next(p for p in pantalla._profesionales if p["IdProfesional"] == id_prof))
+    pantalla.tabla.cellWidget(fila, 6).click()
+
+    assert "Se adjunta liquidación" in pantalla.texto_mensaje.toPlainText()
+    assert _color(conn, id_prof) == "rojo"
+
+
+def test_generar_texto_violeta_usa_el_mensaje_de_plazo_extendido(qtbot, conn):
+    """Caso testigo R26 Amato: violeta ya no comparte el mensaje de
+    envío de liquidación (no tiene sentido mientras se está RETENIENDO
+    la liquidación) — usa `mensaje_plazo_extendido`, con su propio texto
+    final acordado con la clienta."""
+    id_prof = _crear_profesional(conn, saldo=200)  # > tolerancia
+    obtener_repositorio(conn, "Profesional").actualizar(id_prof, PlazoPagoExtendido="2099-01-01")
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "violeta"
+
+    fila = pantalla._profesionales.index(next(p for p in pantalla._profesionales if p["IdProfesional"] == id_prof))
+    pantalla.tabla.cellWidget(fila, 6).click()
+
+    texto = pantalla.texto_mensaje.toPlainText()
+    assert "plazo extendido acordado" in texto
+    assert "Se adjunta liquidación" not in texto
+    assert _color(conn, id_prof) == "violeta"
+
+
 def test_refrescar_reusa_el_boton_sin_duplicar_la_conexion(qtbot, conn):
     """Bug real: reemplazar el cellWidget de una fila que ya tenía uno
     (ej. al cambiar de filtro) podía dejar el botón viejo pintado por
@@ -510,8 +566,10 @@ def test_generar_texto_copia_al_portapapeles(qtbot, conn, monkeypatch):
 # --------------------------------------------------------------------- check "Enviada"
 
 def test_check_enviada_deshabilitado_para_marron_categoria_x(qtbot, conn):
-    """Marrón es ahora exclusivo de categoría X con deuda, y esta nunca
-    tiene liquidación que marcar como enviada."""
+    """Categoría X nunca tiene liquidación que marcar como enviada, sin
+    importar el color — a diferencia del marrón NUEVO de R (mismo nombre
+    de color, significado distinto: plazo extendido resuelto, pendiente
+    de envío), que SÍ habilita el check (ver test siguiente)."""
     _crear_profesional(conn, categoria="X", saldo=5000)
     pantalla = _PanelCentroMensajeria(conn)
     qtbot.addWidget(pantalla)
@@ -519,6 +577,42 @@ def test_check_enviada_deshabilitado_para_marron_categoria_x(qtbot, conn):
 
     item = pantalla.tabla.item(0, 5)
     assert not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+
+
+def test_check_enviada_habilitado_para_marron_r(qtbot, conn):
+    """Caso testigo R26 Amato: una vez en marrón (plazo vencido/saldo
+    regularizado, sin enviar), el check de "Enviada" tiene que seguir
+    disponible como para cualquier otro color pendiente de envío. Marrón
+    solo aparece si el profesional CALCULÓ violeta en algún refresco
+    anterior de este período — hace falta un primer refresco con el
+    plazo todavía vigente antes de hacerlo vencer."""
+    id_prof = _crear_profesional(conn, saldo=200)  # > tolerancia (100)
+    periodo = periodo_actual(conn)
+    anio, mes = (int(p) for p in periodo.split("-"))
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, PlazoPagoExtendido=date(anio, mes, 1).isoformat(),
+    )
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = ? WHERE IdConfiguracion = 1",
+        (date(anio, mes, 1).isoformat(),),
+    )
+    conn.commit()
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "violeta"
+
+    conn.execute(
+        "UPDATE Configuracion SET FechaFicticia = ? WHERE IdConfiguracion = 1", (date(anio, mes, 5).isoformat(),),
+    )
+    conn.commit()
+    pantalla.actualizar()
+    assert _color(conn, id_prof) == "marron"
+
+    fila = pantalla._profesionales.index(next(p for p in pantalla._profesionales if p["IdProfesional"] == id_prof))
+    item = pantalla.tabla.item(fila, 5)
+    assert item.flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert item.checkState() == Qt.CheckState.Unchecked
 
 
 def test_check_enviada_deshabilitado_para_aislada(qtbot, conn):
@@ -740,6 +834,86 @@ def test_orden_por_color_y_dentro_de_cada_color_por_codigo(qtbot, conn):
     # ascendente — corregido a pedido de la clienta, se había probado descendente).
     assert nombres.index("Verde") < nombres.index("RojoUno")
     assert nombres.index("RojoUno") < nombres.index("RojoDos")
+
+
+def test_orden_marron_r_queda_arriba_de_bordo(qtbot, conn):
+    """Pedido explícito de la clienta, caso testigo R26 Amato: el marrón
+    NUEVO de R (plazo resuelto, sin enviar) se ubica "arriba de todo en
+    la lista" — incluso antes que bordó, a diferencia del marrón de
+    categoría X (deuda de quien ya dejó el espacio), que sigue yendo
+    justo antes de los grises sin ningún cambio."""
+    id_marron = _crear_profesional(conn, apellido="Marron", saldo=200, codigo="R1")  # > tolerancia (100)
+    periodo = periodo_actual(conn)
+    anio, mes = (int(p) for p in periodo.split("-"))
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_marron, PlazoPagoExtendido=date(anio, mes, 1).isoformat(),
+    )
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = ? WHERE IdConfiguracion = 1",
+        (date(anio, mes, 1).isoformat(),),
+    )
+    conn.commit()
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_marron) == "violeta"
+
+    conn.execute(
+        "UPDATE Configuracion SET FechaFicticia = ? WHERE IdConfiguracion = 1", (date(anio, mes, 5).isoformat(),),
+    )
+    conn.commit()
+    _crear_profesional(conn, apellido="Bordo", saldo=0, codigo="R2")
+    id_consultorio_bordo = _crear_consultorio(conn)
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=obtener_repositorio(conn, "Profesional").listar(Apellido="Bordo")[0]["IdProfesional"],
+        IdConsultorio=id_consultorio_bordo, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2020-01-01", VigenciaFin=None,
+    )
+    id_bordo = obtener_repositorio(conn, "Profesional").listar(Apellido="Bordo")[0]["IdProfesional"]
+    emitir_liquidacion(conn, id_profesional=id_bordo, periodo=periodo)
+    marcar_estado_envio(conn, id_profesional=id_bordo, periodo=periodo, enviada=True)
+    conn.execute(
+        "UPDATE Configuracion SET FechaFicticia = ? WHERE IdConfiguracion = 1",
+        (ultimo_dia_mes(anio, mes).isoformat(),),
+    )
+    conn.commit()
+    assert _color(conn, id_marron) == "marron"
+    assert _color(conn, id_bordo) == "bordo"
+
+    pantalla.actualizar()
+    nombres = [pantalla.tabla.item(i, 1).text() for i in range(pantalla.tabla.rowCount())]
+    assert nombres.index("Marron") < nombres.index("Bordo")
+
+
+def test_generar_texto_marron_r_usa_el_mismo_mensaje_que_verde(qtbot, conn):
+    id_prof = _crear_profesional(conn, saldo=200, codigo="R1")  # > tolerancia (100)
+    periodo = periodo_actual(conn)
+    anio, mes = (int(p) for p in periodo.split("-"))
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, PlazoPagoExtendido=date(anio, mes, 1).isoformat(),
+    )
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = ? WHERE IdConfiguracion = 1",
+        (date(anio, mes, 1).isoformat(),),
+    )
+    conn.commit()
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "violeta"
+
+    conn.execute(
+        "UPDATE Configuracion SET FechaFicticia = ? WHERE IdConfiguracion = 1", (date(anio, mes, 5).isoformat(),),
+    )
+    conn.commit()
+    pantalla.actualizar()
+    assert _color(conn, id_prof) == "marron"
+
+    fila = pantalla._profesionales.index(next(p for p in pantalla._profesionales if p["IdProfesional"] == id_prof))
+    pantalla.tabla.cellWidget(fila, 6).click()
+
+    assert "Se adjunta liquidación" in pantalla.texto_mensaje.toPlainText()
+    assert _color(conn, id_prof) == "marron"  # generar texto no dispara ninguna transición propia
 
 
 def test_orden_codigo_natural_ascendente_r2_antes_de_r10(qtbot, conn):

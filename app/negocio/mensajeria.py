@@ -62,12 +62,12 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from app.negocio.dias import fecha_actual, parsear_periodo, ultimo_dia_mes
+from app.negocio.dias import fecha_actual, parsear_periodo, periodo_actual, ultimo_dia_mes
 from app.negocio.liquidaciones import plazo_extendido_vigente
 from app.negocio.mensajes import liquidacion_del_periodo, plan_activo
 from app.repositorio.registro import obtener_repositorio
 
-COLORES_R = ("verde", "amarillo", "naranja", "rojo", "violeta", "bordo", "gris")
+COLORES_R = ("verde", "amarillo", "naranja", "rojo", "violeta", "marron", "bordo", "gris")
 COLORES_A = ("celeste", "azul")
 COLORES_X = ("marron", "gris")
 COLORES_PENDIENTES_ENVIO = ("marron", "verde", "amarillo", "naranja", "rojo", "violeta", "celeste")
@@ -129,6 +129,34 @@ def recordatorio_mensajeria_ya_generado(conn: sqlite3.Connection, id_profesional
     reenvío manual no tiene que perder el tipo de mensaje."""
     estado = _estado_periodo(conn, id_profesional, periodo)
     return estado is not None and bool(estado["RecordatorioMensajeriaGenerado"])
+
+
+def marcar_fue_violeta_este_periodo(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> None:
+    """Violeta -> marrón (pedido explícito de la clienta a raíz del caso
+    testigo R26 Amato): se llama desde `limpiar_plazos_vencidos_o_
+    regularizados` cada vez que un R calcula violeta en el refresco de
+    Centro de mensajería — deja memoria de "este R tuvo un plazo de pago
+    extendido vigente con deuda real este período", aunque la condición
+    que lo hacía violeta (plazo vigente + deuda fuera de tolerancia) deje
+    de cumplirse más tarde en el mismo período, por cualquiera de las dos
+    vías que puede resolverse ("cuando el plazo vence o cuando la
+    situación se regulariza... no necesariamente a todos al mismo
+    momento"). Idempotente — no reescribe si ya estaba marcado."""
+    estado = _obtener_o_crear_estado_periodo(conn, id_profesional, periodo)
+    if not estado["FueVioletaEstePeriodo"]:
+        obtener_repositorio(conn, "EstadoMensajeriaPeriodo").actualizar(
+            estado["IdEstadoMensajeria"], FueVioletaEstePeriodo=1,
+        )
+
+
+def fue_violeta_este_periodo(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> bool:
+    """¿Este R calculó violeta al menos una vez en este período? Lo usa
+    `color_profesional` para decidir marrón: una vez marcado, se queda
+    marcado para el resto del período (el flag no se borra solo), así
+    que sigue valiendo aunque el profesional se desmarque/vuelva a
+    marcar "Enviada" varias veces dentro del mismo período."""
+    estado = _estado_periodo(conn, id_profesional, periodo)
+    return estado is not None and bool(estado["FueVioletaEstePeriodo"])
 
 
 def marcar_recordatorio_deuda_x_generado(conn: sqlite3.Connection, id_profesional: int, hoy: date) -> None:
@@ -200,19 +228,36 @@ def _limpiar_plazo_extendido(conn: sqlite3.Connection, id_profesional: int) -> N
 def limpiar_plazos_vencidos_o_regularizados(conn: sqlite3.Connection) -> None:
     """DC-02 §2.4: al vencer el plazo sin marcar enviado, o al regularizarse
     el saldo (confirmado por el usuario: "se pone en cero o entra en
-    tolerancia"), el plazo se borra solo y el profesional pasa al color que
-    corresponda según su deuda real. Se llama en cada refresco de la
-    pantalla — no hace falta un paso de avance de mes para esto."""
+    tolerancia"), el plazo EXCEPCIONAL (`PlazoPagoExtendido`) se borra
+    solo — el AUTOMÁTICO (`DiaPlazoExtendidoAutomatico`) nunca, pedido
+    explícito de la clienta ("el estado de extensión de plazo permanente
+    no se borra nunca, salvo que lo haga yo fehacientemente") — y el
+    profesional pasa al color que corresponda según su deuda real. Se
+    llama en cada refresco de la pantalla — no hace falta un paso de
+    avance de mes para esto.
+
+    De paso (mismo refresco, mismo criterio de "esta es la función de
+    escritura que acompaña a `color_profesional`"), marca `FueVioleta
+    EstePeriodo` para cualquier R que calcule violeta ahora mismo — es
+    la única forma de que, más tarde en el período, cuando el plazo
+    venza o el saldo se regularice, `color_profesional` pueda devolver
+    marrón en vez de caer directo a verde/amarillo/naranja/rojo como si
+    nunca hubiera estado en violeta (pedido explícito de la clienta,
+    caso testigo R26 Amato/R38/R54)."""
     hoy = fecha_actual(conn)
     tolerancia = _tolerancia(conn)
+    periodo = periodo_actual(conn)
     for p in obtener_repositorio(conn, "Profesional").listar(CategoriaProfesional="R"):
-        if not p["PlazoPagoExtendido"]:
+        if not p["PlazoPagoExtendido"] and not p["DiaPlazoExtendidoAutomatico"]:
             continue
         saldo_anterior = p["SaldoCuentaAnterior"] or 0.0
-        vigente = _plazo_vigente(p, hoy)
         dentro_tolerancia = saldo_anterior <= tolerancia
-        if not vigente or dentro_tolerancia:
-            _limpiar_plazo_extendido(conn, p["IdProfesional"])
+        if plazo_extendido_vigente(conn, p, periodo) and not dentro_tolerancia:
+            marcar_fue_violeta_este_periodo(conn, p["IdProfesional"], periodo)
+        if p["PlazoPagoExtendido"]:
+            vigente_excepcional = _plazo_vigente(p, hoy)
+            if not vigente_excepcional or dentro_tolerancia:
+                _limpiar_plazo_extendido(conn, p["IdProfesional"])
 
 
 def color_profesional(conn: sqlite3.Connection, profesional: sqlite3.Row, periodo: str) -> str | None:
@@ -258,6 +303,22 @@ def color_profesional(conn: sqlite3.Connection, profesional: sqlite3.Row, period
         if _debe_recordar_fin_de_mes(conn, id_profesional, periodo, hoy):
             return "bordo"
         return "gris"
+
+    # Marrón para R (pedido explícito de la clienta, caso testigo R26
+    # Amato/R38/R54): un R que CALCULÓ violeta en algún momento de este
+    # período (`FueVioletaEstePeriodo`, marcado por `limpiar_plazos_
+    # vencidos_o_regularizados`) y todavía no se marcó Enviada, pero cuya
+    # situación ya se resolvió (el `if plazo_extendido_vigente...` de
+    # arriba no devolvió violeta esta vez — venció el plazo, o el saldo
+    # se regularizó, lo que pase primero) pasa a marrón en vez de caer
+    # directo a verde/amarillo/naranja/rojo como si nunca hubiera estado
+    # en violeta: "ya tengo la liquidación lista para enviar". Se ordena
+    # por encima de bordó (ver `_ORDEN_COLOR` en la pantalla) — a
+    # diferencia del marrón de categoría X (mismo nombre de color, otro
+    # significado y otro orden), acá nunca compite con bordó/gris porque
+    # el chequeo de liquidación enviada ya devolvió arriba.
+    if fue_violeta_este_periodo(conn, id_profesional, periodo):
+        return "marron"
 
     if saldo_anterior <= 0:
         return "verde"

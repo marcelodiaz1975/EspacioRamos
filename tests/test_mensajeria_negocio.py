@@ -7,7 +7,9 @@ from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.liquidaciones import emitir_liquidacion, marcar_estado_envio
 from app.negocio.mensajeria import (
     color_profesional,
+    fue_violeta_este_periodo,
     limpiar_plazos_vencidos_o_regularizados,
+    marcar_fue_violeta_este_periodo,
     marcar_mensaje_aislada_generado,
     marcar_recordatorio_deuda_x_generado,
     marcar_recordatorio_mensajeria_generado,
@@ -263,6 +265,94 @@ def test_limpiar_plazos_no_toca_el_vigente_con_deuda(conn):
     limpiar_plazos_vencidos_o_regularizados(conn)
     p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
     assert p["PlazoPagoExtendido"] == "2026-09-01"
+
+
+def test_marcar_fue_violeta_este_periodo_y_consultarlo(conn):
+    p = _crear_r(conn)
+    assert fue_violeta_este_periodo(conn, p["IdProfesional"], PERIODO) is False
+    marcar_fue_violeta_este_periodo(conn, p["IdProfesional"], PERIODO)
+    assert fue_violeta_este_periodo(conn, p["IdProfesional"], PERIODO) is True
+
+
+def test_marron_r_cuando_el_plazo_vence_sin_regularizar(conn):
+    """Pedido explícito de la clienta, caso testigo R26 Amato: una vez
+    violeta, si el plazo vence SIN que el saldo se regularice, pasa a
+    marrón (no directo a naranja/rojo como si nunca hubiera estado en
+    violeta) — "ya tengo la liquidación lista para enviar... porque se
+    les venció el plazo". El plazo excepcional se borra solo en esta
+    transición (ya lo hacía antes de esta ronda)."""
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        p["IdProfesional"], PlazoPagoExtendido="2026-08-20", MotivoPlazoExtra="Acordado",
+    )
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    assert color_profesional(conn, p, PERIODO) == "violeta"
+
+    _fijar_fecha(conn, "2026-08-25")  # plazo vencido, saldo sigue en 10000
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    assert p["PlazoPagoExtendido"] is None
+    assert color_profesional(conn, p, PERIODO) == "marron"
+
+
+def test_marron_r_cuando_el_saldo_se_regulariza_antes_de_vencer_el_plazo(conn):
+    """Mismo pedido, el otro camino: "ya pagaron y regularizaron" —
+    mientras el plazo todavía estaría vigente, pasa a marrón igual (no
+    silenciosamente a amarillo/verde) apenas el saldo entra en
+    tolerancia."""
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(
+        p["IdProfesional"], PlazoPagoExtendido="2026-09-01", MotivoPlazoExtra="Acordado",
+    )
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    assert color_profesional(conn, p, PERIODO) == "violeta"
+
+    obtener_repositorio(conn, "Profesional").actualizar(p["IdProfesional"], SaldoCuentaAnterior=0)
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    assert p["PlazoPagoExtendido"] is None
+    assert color_profesional(conn, p, PERIODO) == "marron"
+
+
+def test_dia_automatico_vencido_pasa_a_marron_sin_borrar_el_permanente(conn):
+    """El plazo PERMANENTE (`DiaPlazoExtendidoAutomatico`) nunca se
+    borra solo — pedido explícito de la clienta ("salvo que lo haga yo
+    fehacientemente") — a diferencia del excepcional, que sí se borra en
+    la transición a marrón."""
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(p["IdProfesional"], DiaPlazoExtendidoAutomatico=15)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    _fijar_fecha(conn, "2026-08-05")
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    assert color_profesional(conn, p, PERIODO) == "violeta"
+
+    _fijar_fecha(conn, "2026-08-20")  # día 15 ya vencido para este período
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    assert p["DiaPlazoExtendidoAutomatico"] == 15
+    assert color_profesional(conn, p, PERIODO) == "marron"
+
+
+def test_naranja_sin_haber_estado_nunca_en_violeta_no_pasa_a_marron(conn):
+    p = _crear_r(conn, saldo_anterior=10000)
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    assert color_profesional(conn, p, PERIODO) == "naranja"
+
+
+def test_marron_r_vuelve_a_gris_al_marcar_enviada(conn):
+    p = _crear_r(conn, saldo_anterior=10000)
+    obtener_repositorio(conn, "Profesional").actualizar(p["IdProfesional"], PlazoPagoExtendido="2026-08-20")
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    _fijar_fecha(conn, "2026-08-25")
+    limpiar_plazos_vencidos_o_regularizados(conn)
+    p = obtener_repositorio(conn, "Profesional").obtener(p["IdProfesional"])
+    assert color_profesional(conn, p, PERIODO) == "marron"
+
+    emitir_liquidacion(conn, id_profesional=p["IdProfesional"], periodo=PERIODO)
+    marcar_estado_envio(conn, id_profesional=p["IdProfesional"], periodo=PERIODO, enviada=True)
+    assert color_profesional(conn, p, PERIODO) == "gris"
 
 
 def test_categoria_a_sin_mensaje_generado_es_celeste(conn):

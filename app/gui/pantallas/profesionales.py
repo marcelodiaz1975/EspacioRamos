@@ -272,7 +272,18 @@ def _campos_profesional(conn: sqlite3.Connection) -> list[Campo]:
         ),
         Campo("SaldoCuentaActual", "Saldo cuenta actual", tipo="numero", es_monto=True),
         Campo("SaldoCuentaAnterior", "Saldo cuenta anterior", tipo="numero", es_monto=True),
-        Campo("PlazoPagoExtendido", "Plazo de pago extendido"),
+        # Bug real reportado por la clienta (caso R26 Amato): al ser texto
+        # libre, tipear "7" (pensando en "7 días", no una fecha) quedaba
+        # guardado tal cual — nunca hacía match con `date.fromisoformat`
+        # en `_plazo_vigente`/`plazo_extendido_vigente` (nunca violeta) y,
+        # peor, `limpiar_plazos_vencidos_o_regularizados` (corre en cada
+        # refresco de Centro de mensajería) lo tomaba como "no vigente" y
+        # lo borraba solo en el próximo ingreso a la ficha — daba la
+        # sensación de que el campo "se vaciaba sin motivo". `tipo="fecha"`
+        # (mismo `QDateEdit` que "Fecha de contacto", sin día de semana)
+        # hace que solo se pueda cargar una fecha real — ya no se puede
+        # tipear un número suelto por error.
+        Campo("PlazoPagoExtendido", "Plazo de pago extendido (hasta qué día)", tipo="fecha", formato_fecha="dd-MM-yyyy"),
         Campo("MotivoPlazoExtra", "Motivo del plazo extra"),
         Campo(
             "DiaPlazoExtendidoAutomatico",

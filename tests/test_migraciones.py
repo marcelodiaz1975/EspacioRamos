@@ -362,6 +362,27 @@ def test_aplicar_migraciones_agrega_recordatorio_mensajeria_a_base_vieja(tmp_pat
     conn.close()
 
 
+def test_aplicar_migraciones_agrega_fue_violeta_este_periodo_a_base_vieja(tmp_path):
+    """Simula una base creada antes del marrón nuevo de R (plazo
+    extendido resuelto, caso testigo R26 Amato): EstadoMensajeriaPeriodo
+    sin esa columna — confirma que aplicar_migraciones la agrega sola."""
+    conn = sqlite3.connect(tmp_path / "vieja.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE EstadoMensajeriaPeriodo (IdEstadoMensajeria INTEGER PRIMARY KEY, "
+        "IdProfesional INTEGER NOT NULL, Periodo TEXT NOT NULL, "
+        "MensajePrevioGenerado INTEGER NOT NULL DEFAULT 0, MensajeAisladaGenerado INTEGER NOT NULL DEFAULT 0, "
+        "RecordatorioMensajeriaGenerado INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    columnas = {f["name"] for f in conn.execute("PRAGMA table_info(EstadoMensajeriaPeriodo)").fetchall()}
+    assert "FueVioletaEstePeriodo" in columnas
+    conn.close()
+
+
 def test_aplicar_migraciones_agrega_tamano_de_escritorio_a_consultorio_viejo(tmp_path):
     """Simula una base creada antes de que existiera el tamaño del
     escritorio: Consultorio sin esas dos columnas — confirma que

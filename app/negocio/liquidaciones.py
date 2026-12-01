@@ -872,6 +872,35 @@ def _aisladas_periodo(
 
 # ------------------------------------------------------------------------------ cálculo
 
+def fecha_limite_plazo_extendido(conn: sqlite3.Connection, profesional: sqlite3.Row, periodo: str) -> date | None:
+    """La fecha límite EFECTIVA del plazo de pago extendido de este
+    profesional para `periodo`, o `None` si no tiene ninguna fuente
+    configurada. Dos fuentes posibles (ver `plazo_extendido_vigente`,
+    que delega en esta función): `PlazoPagoExtendido` materializado, si
+    todavía no venció; si no, `DiaPlazoExtendidoAutomatico` resuelto
+    contra el día del `periodo` (vigente o no — quien llama decide qué
+    hacer con una fecha ya vencida, ej. mostrarla igual en el mensaje de
+    violeta mientras se resuelve la transición a marrón).
+
+    Extraída de `plazo_extendido_vigente` para que el mensaje de
+    WhatsApp de violeta (`app.negocio.mensajes.mensaje_plazo_extendido`)
+    pueda mostrar la fecha límite real sin duplicar este cálculo."""
+    anio, mes = parsear_periodo(periodo)
+    hoy = fecha_actual(conn)
+    plazo_extendido = profesional["PlazoPagoExtendido"]
+    if plazo_extendido:
+        try:
+            fecha_materializada = date.fromisoformat(plazo_extendido)
+            if fecha_materializada >= hoy:
+                return fecha_materializada
+        except ValueError:
+            pass
+    dia_automatico = profesional["DiaPlazoExtendidoAutomatico"]
+    if dia_automatico:
+        return date(anio, mes, min(int(dia_automatico), ultimo_dia_mes(anio, mes).day))
+    return None
+
+
 def plazo_extendido_vigente(conn: sqlite3.Connection, profesional: sqlite3.Row, periodo: str) -> bool:
     """¿Tiene este profesional un plazo de pago extendido vigente (hoy
     operativo <= la fecha límite) para `periodo`? Dos fuentes posibles,
@@ -895,20 +924,9 @@ def plazo_extendido_vigente(conn: sqlite3.Connection, profesional: sqlite3.Row, 
     `PlazoPagoExtendido`, así que un R con el día automático configurado
     pero sin ese campo materializado nunca se veía violeta en Centro de
     mensajería aunque `calcular_liquidacion` ya lo tratara como vigente."""
-    anio, mes = parsear_periodo(periodo)
     hoy = fecha_actual(conn)
-    plazo_extendido = profesional["PlazoPagoExtendido"]
-    if plazo_extendido:
-        try:
-            if date.fromisoformat(plazo_extendido) >= hoy:
-                return True
-        except ValueError:
-            pass
-    dia_automatico = profesional["DiaPlazoExtendidoAutomatico"]
-    if dia_automatico:
-        dia_limite_automatico = date(anio, mes, min(int(dia_automatico), ultimo_dia_mes(anio, mes).day))
-        return dia_limite_automatico >= hoy
-    return False
+    fecha_limite = fecha_limite_plazo_extendido(conn, profesional, periodo)
+    return fecha_limite is not None and fecha_limite >= hoy
 
 
 def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, periodo: str) -> Liquidacion:

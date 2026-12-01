@@ -25,12 +25,13 @@ from typing import Callable
 from app.negocio.dias import DIAS_SEMANA, fecha_real, sumar_meses, ultimo_dia_mes
 from app.negocio.feriados import feriados_relevantes_periodo
 from app.negocio.formato import fecha_corta, hora_fmt, mes_texto
-from app.negocio.liquidaciones import CATEGORIAS_CON_LIQUIDACION_MENSUAL
+from app.negocio.liquidaciones import CATEGORIAS_CON_LIQUIDACION_MENSUAL, fecha_limite_plazo_extendido
 from app.negocio.plantillas_texto import (  # noqa: F401 (sustituir_variables se reexporta)
     DEFAULT_AGRADECIMIENTO_TRANSFERENCIA,
     DEFAULT_DETALLE_RESERVA_AISLADA,
     DEFAULT_ENVIO_LIQUIDACION,
     DEFAULT_GRUPAL,
+    DEFAULT_PLAZO_EXTENDIDO,
     DEFAULT_RECORDATORIO_DEUDA_PROFESIONAL_X,
     DEFAULT_RECORDATORIO_FIN_DE_MES,
     DEFAULT_SITUACION_1,
@@ -276,6 +277,33 @@ def mensaje_envio_liquidacion(conn: sqlite3.Connection, id_profesional: int, per
     anio, mes = periodo.split("-")
     plantilla = resolver_plantilla(conn, "mensaje_envio_liquidacion", DEFAULT_ENVIO_LIQUIDACION)
     return sustituir_variables(plantilla, {"mes": f"{mes_texto(int(mes)).upper()} {anio}"})
+
+
+def mensaje_plazo_extendido(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> str:
+    """Violeta (plazo de pago extendido vigente + saldo anterior fuera de
+    tolerancia): texto final acordado con la clienta a raíz del caso
+    testigo R26 Amato — reemplaza un borrador anterior que usaba
+    "cantidad de días de extensión" (descartado) por la fecha límite
+    real resuelta (`fecha_limite_plazo_extendido`, cualquiera de las dos
+    fuentes — materializada o automática — ya que las dos pueden estar
+    vigentes a la vez). Editable (clave `mensaje_plazo_extendido`)."""
+    profesional = _profesional_r(conn, id_profesional)
+    anio, mes = periodo.split("-")
+    fecha_limite = fecha_limite_plazo_extendido(conn, profesional, periodo)
+    if fecha_limite is not None:
+        fecha_limite_texto = (
+            f"{DIAS_SEMANA[fecha_limite.weekday()].lower()} {fecha_limite.day:02d}/{fecha_limite.month:02d}"
+        )
+    else:
+        fecha_limite_texto = "—"
+    mes_anterior_mes = sumar_meses(periodo, -1).split("-")[1]
+    plantilla = resolver_plantilla(conn, "mensaje_plazo_extendido", DEFAULT_PLAZO_EXTENDIDO)
+    return sustituir_variables(plantilla, {
+        "mes": f"{mes_texto(int(mes)).upper()} {anio}",
+        "fecha_limite": fecha_limite_texto,
+        "mes_anterior": mes_texto(int(mes_anterior_mes)),
+        "saldo_anterior": _moneda(profesional["SaldoCuentaAnterior"] or 0.0),
+    })
 
 
 def mensaje_agradecimiento_transferencia(conn: sqlite3.Connection, id_profesional: int) -> str:

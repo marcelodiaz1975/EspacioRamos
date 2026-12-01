@@ -920,7 +920,9 @@ def test_editar_plazo_pago_extendido_regenera_liquidacion_enviada(qtbot, conn, m
     pantalla.crud_profesionales.tabla_widget.selectRow(fila)
 
     def _dialogo_agrega_plazo(self, *a, **k):
-        self._entradas["PlazoPagoExtendido"].setText("2026-12-31")
+        from PySide6.QtCore import QDate
+
+        self._entradas["PlazoPagoExtendido"].setDate(QDate(2026, 12, 31))
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _dialogo_agrega_plazo)
@@ -930,6 +932,50 @@ def test_editar_plazo_pago_extendido_regenera_liquidacion_enviada(qtbot, conn, m
     assert len(emisiones) == 2
     ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
     assert ultima["EstadoEnvio"] == "Regenerada no enviada"
+
+
+def test_plazo_pago_extendido_es_un_selector_de_fecha_sin_valor_por_defecto(qtbot, conn):
+    """Bug real reportado por la clienta (caso R26 Amato): el campo era
+    texto libre — tipear "7" (pensando en "7 días") no hacía match con
+    ninguna fecha real (`date.fromisoformat` tiraba `ValueError`), nunca
+    activaba violeta, y el próximo refresco de Centro de mensajería
+    (`limpiar_plazos_vencidos_o_regularizados`, que trata "no vigente"
+    como "hay que borrar el plazo") lo vaciaba solo — daba la sensación
+    de que el campo "se borraba sin motivo". Ahora es un `QDateEdit`
+    (mismo widget que "Fecha de contacto") — ya no se puede cargar nada
+    que no sea una fecha real. Sin `default_hoy` (no tiene sentido que
+    un profesional nuevo arranque con un plazo extendido "hasta hoy"),
+    así que arranca en "(sin fecha)" y guarda `None`."""
+    from PySide6.QtWidgets import QDateEdit
+
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    entrada = dialogo._entradas["PlazoPagoExtendido"]
+    assert isinstance(entrada, QDateEdit)
+    assert entrada.specialValueText() == "(sin fecha)"
+    assert dialogo.valores()["PlazoPagoExtendido"] is None
+
+
+def test_plazo_pago_extendido_guarda_la_fecha_elegida(qtbot, conn):
+    from PySide6.QtCore import QDate
+
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    dialogo._entradas["PlazoPagoExtendido"].setDate(QDate(2026, 12, 15))
+    assert dialogo.valores()["PlazoPagoExtendido"] == "2026-12-15"
+
+
+def test_editar_profesional_con_plazo_pago_extendido_cargado_lo_muestra(qtbot, conn):
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Amato", PlazoPagoExtendido="2026-12-07",
+    )
+    pantalla = _PanelProfesionales(conn)
+    qtbot.addWidget(pantalla)
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    dialogo = _DialogoRegistro(conn, pantalla.crud_profesionales.campos, "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+
+    from PySide6.QtCore import QDate
+
+    assert dialogo._entradas["PlazoPagoExtendido"].date() == QDate(2026, 12, 7)
 
 
 def test_seleccionar_profesional_muestra_su_documentacion(qtbot, conn, tmp_path):

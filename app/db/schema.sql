@@ -451,6 +451,7 @@ CREATE TABLE IF NOT EXISTS EstadoMensajeriaPeriodo (
     MensajePrevioGenerado INTEGER NOT NULL DEFAULT 0,
     MensajeAisladaGenerado INTEGER NOT NULL DEFAULT 0,
     RecordatorioMensajeriaGenerado INTEGER NOT NULL DEFAULT 0,
+    FueVioletaEstePeriodo INTEGER NOT NULL DEFAULT 0,
     UNIQUE (IdProfesional, Periodo)
 );
 

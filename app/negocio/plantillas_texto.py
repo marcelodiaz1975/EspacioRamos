@@ -175,6 +175,16 @@ DEFAULT_ENVIO_LIQUIDACION = (
     "* Revisar el contenido, por cualquier duda comunicarse con el administrador"
 )
 
+DEFAULT_PLAZO_EXTENDIDO = (
+    "*MENSAJE AUTOMATICO*\n"
+    "_(no es necesario responder)_\n\n"
+    "* Se retiene el envío de la liquidación correspondiente al mes de *{mes}* por plazo extendido acordado "
+    "hasta el día {fecha_limite}.\n"
+    "* La misma se emitirá incluyendo los pagos realizados desde ahora y hasta ese momento.\n"
+    "* El saldo pendiente a regularizar por el mes de {mes_anterior} es de {saldo_anterior}.\n"
+    "* Por cualquier duda comunicarse con el administrador."
+)
+
 DEFAULT_GRUPAL = (
     "LIQUIDACIONES DE {mes_mayus} - AVISOS VARIOS\n\n"
     "CIERRE DE RESERVA 👇\n\n"
@@ -275,6 +285,10 @@ MENSAJES_EDITABLES: list[PlantillaMensaje] = [
     PlantillaMensaje(
         "mensaje_envio_liquidacion", "Mensaje que acompaña el PDF de liquidación",
         DEFAULT_ENVIO_LIQUIDACION, ("mes",),
+    ),
+    PlantillaMensaje(
+        "mensaje_plazo_extendido", "Plazo de pago extendido vigente (color Violeta)",
+        DEFAULT_PLAZO_EXTENDIDO, ("mes", "fecha_limite", "mes_anterior", "saldo_anterior"),
     ),
     PlantillaMensaje(
         "mensaje_grupal", "Mensaje grupal de fin de mes (cierre de reservas y envío de liquidaciones)",

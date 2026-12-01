@@ -11,6 +11,7 @@ from app.negocio.mensajes import (
     mensaje_detalle_reserva_aislada,
     mensaje_envio_liquidacion,
     mensaje_grupal,
+    mensaje_plazo_extendido,
     mensaje_recordatorio_deuda_profesional_x,
     mensaje_recordatorio_fin_de_mes,
     mensaje_situacion_1,
@@ -264,6 +265,38 @@ def test_mensaje_situacion_5_incluye_saldo_anterior(conn, consultorio):
     texto = mensaje_situacion_5(conn, id_prof, PERIODO)
     assert "Male" in texto
     assert "$8.500" in texto
+
+
+def test_mensaje_plazo_extendido_usa_la_fecha_materializada(conn, consultorio):
+    """Caso testigo R26 Amato: mensaje final de violeta, reemplaza el
+    borrador anterior ("cantidad de días de extensión") por la fecha
+    límite real resuelta (`fecha_limite_plazo_extendido`)."""
+    id_prof = _crear_regular(
+        conn, consultorio, SaldoCuentaAnterior=44122, PlazoPagoExtendido="2026-08-20",
+    )
+    texto = mensaje_plazo_extendido(conn, id_prof, PERIODO)
+    assert "MENSAJE AUTOMATICO" in texto
+    assert "AGOSTO 2026" in texto
+    assert "jueves 20/08" in texto
+    assert "julio" in texto
+    assert "$44.122" in texto
+
+
+def test_mensaje_plazo_extendido_usa_el_dia_automatico_si_no_hay_materializado(conn, consultorio):
+    """R38/R54: solo `DiaPlazoExtendidoAutomatico` configurado, sin
+    `PlazoPagoExtendido` materializado — mismo criterio que `fecha_
+    limite_plazo_extendido`/`plazo_extendido_vigente`."""
+    id_prof = _crear_regular(
+        conn, consultorio, SaldoCuentaAnterior=10000, DiaPlazoExtendidoAutomatico=15,
+    )
+    texto = mensaje_plazo_extendido(conn, id_prof, PERIODO)
+    assert "sábado 15/08" in texto
+
+
+def test_mensaje_plazo_extendido_rechaza_categoria_no_r(conn):
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Aislada")
+    with pytest.raises(ValueError):
+        mensaje_plazo_extendido(conn, id_prof, PERIODO)
 
 
 def test_mensaje_envio_liquidacion_menciona_el_mes(conn, consultorio):
