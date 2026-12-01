@@ -50,14 +50,18 @@ from app.repositorio.registro import obtener_repositorio
 _LETRA_POR_TIPO = {"Edificio": "E", "Unidad": "U", "No especificada": "N"}
 
 
-def texto_estado_deposito(deposito_cobrado: bool) -> str:
+def texto_estado_deposito(deposito_cobrado: bool, ajuste_sin_cobro: bool = False) -> str:
     """"Abonado" (se le cobró el depósito, hay que reintegrarlo al
-    devolver la llave) o "Bonificado" (se lo eximió, nada que reintegrar)
-    — mismo criterio exacto que ya usa `DepositoCobrado` en
-    `LlaveMovimiento` para decidir si la devolución pre-tilda "Reintegrar
-    depósito", acá expuesto como texto para mostrarlo en pantalla (p. ej.
-    la columna "Depósito" de "Stock de llaves por profesional") y en la
-    planilla de importación."""
+    devolver la llave), "Ajuste" (no se cobró nada, pero igual hay que
+    reintegrar al devolver — llaves mal asignadas desde antes que se
+    corrigen con este modo) o "Bonificado" (se lo eximió, nada que
+    reintegrar) — mismo criterio exacto que ya usa `DepositoCobrado`/
+    `AjusteSinCobro` en `LlaveMovimiento` para decidir si la devolución
+    pre-tilda "Reintegrar depósito", acá expuesto como texto para
+    mostrarlo en pantalla (p. ej. la columna "Depósito" de "Stock de
+    llaves por profesional")."""
+    if ajuste_sin_cobro:
+        return "Ajuste"
     return "Abonado" if deposito_cobrado else "Bonificado"
 
 
@@ -224,9 +228,21 @@ def ingresar_copias(
 
 def asignar_llave(
     conn: sqlite3.Connection, *, id_llave: int, id_profesional: int, fecha: str | None = None,
-    cobrar_deposito: bool = False, monto_cobrado: float | None = None,
+    cobrar_deposito: bool = False, ajuste_sin_cobro: bool = False, monto_cobrado: float | None = None,
     periodo_imputado: str | None = None, observacion: str | None = None,
 ) -> int:
+    """`ajuste_sin_cobro` (pedido explícito de la clienta: "un mix entre
+    las otras dos opciones, no se cobra, pero recuerda que en el caso de
+    reintegro de llaves hay que devolver el depósito... para hacer
+    ajustes fáciles por llaves que me quedaron mal asignadas desde
+    antes") no genera ningún `CargoEspecial` (igual que `cobrar_
+    deposito=False`), pero sí guarda `MontoCobrado` — mismo campo que ya
+    usa `devolver_llave` como default del monto a reintegrar — para que
+    la devolución de esta asignación recuerde sola que corresponde
+    reintegrar ese importe, aunque nunca se lo haya cobrado. Mutuamente
+    excluyente con `cobrar_deposito` a nivel de GUI (el combo "Depósito"
+    solo ofrece un estado a la vez); si llegaran los dos en `True` por
+    código, `cobrar_deposito` gana (genera el cargo real)."""
     llave = obtener_repositorio(conn, "Llave").obtener(id_llave)
     if llave is None:
         raise ValueError(f"No existe la llave #{id_llave}")
@@ -245,13 +261,14 @@ def asignar_llave(
     if profesional is not None and profesional["CategoriaProfesional"] == "C":
         raise ValueError("Un profesional categoría C no puede recibir ninguna llave.")
 
-    if cobrar_deposito and monto_cobrado is None:
+    if (cobrar_deposito or ajuste_sin_cobro) and monto_cobrado is None:
         monto_cobrado = llave["ValorDepositoActual"]
 
     # "Período imputado" (pedido explícito de la clienta: columna nueva
     # en "Movimientos de llaves") solo tiene sentido cuando efectivamente
     # se generó un cargo por depósito — queda en blanco para una
-    # asignación bonificada, igual que ya queda en blanco "Dep. cobrado".
+    # asignación bonificada o de ajuste (ninguna de las dos genera
+    # `CargoEspecial`), igual que ya queda en blanco "Dep. cobrado".
     periodo_resuelto = (periodo_imputado or periodo_actual(conn)) if cobrar_deposito and monto_cobrado else None
 
     repo = obtener_repositorio(conn, "LlaveMovimiento")
@@ -259,6 +276,7 @@ def asignar_llave(
         IdLlave=id_llave, Tipo="Asignación", Fecha=fecha or fecha_actual(conn).isoformat(),
         IdProfesional=id_profesional, Cantidad=1,
         DepositoCobrado=int(cobrar_deposito), MontoCobrado=monto_cobrado, Observacion=observacion,
+        AjusteSinCobro=int(ajuste_sin_cobro and not cobrar_deposito),
         PeriodoImputado=periodo_resuelto,
     )
 

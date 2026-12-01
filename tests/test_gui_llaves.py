@@ -1147,6 +1147,71 @@ def test_dialogo_asignar_arranca_en_abonado_con_monto_habilitado(qtbot, conn):
     assert valores["monto_cobrado"] == 3000
 
 
+# ------------------------------------------------- punto nuevo: Ajuste (no se cobra pero se devuelve)
+
+def test_dialogo_asignar_ofrece_ajuste_con_monto_habilitado_y_sin_cobrar(qtbot, conn):
+    """Pedido explícito de la clienta: tercera opción "Ajuste (no se
+    cobra pero se devuelve)" — mix entre Abonado y Bonificado, para
+    corregir fácil llaves mal asignadas desde antes."""
+    id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    tipo = obtener_repositorio(conn, "Llave").obtener(id_llave)
+    dialogo = _DialogoAsignar(conn, tipo, 1)
+    qtbot.addWidget(dialogo)
+    dialogo.combo_deposito.setCurrentIndex(dialogo.combo_deposito.findData("ajuste"))
+
+    assert dialogo.spin_monto.isEnabled()
+    valores = dialogo.valores()
+    assert valores["cobrar_deposito"] is False
+    assert valores["ajuste_sin_cobro"] is True
+    assert valores["monto_cobrado"] == 3000
+
+
+def test_asignar_con_ajuste_no_genera_cargo_especial(qtbot, conn, monkeypatch):
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+
+    def _asignar_con_ajuste(self, *a, **k):
+        indice = self.combo_profesional.findData(id_profesional)
+        self.combo_profesional.setCurrentIndex(indice)
+        self.combo_deposito.setCurrentIndex(self.combo_deposito.findData("ajuste"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAsignar, "exec", _asignar_con_ajuste)
+    pantalla._asignar()
+
+    assert pantalla.tabla_tipos.item(0, 3).text() == "1"  # Asignadas
+    assert obtener_repositorio(conn, "CargoEspecial").listar() == []
+    movimiento = conn.execute(
+        "SELECT * FROM LlaveMovimiento WHERE Tipo = 'Asignación'"
+    ).fetchone()
+    assert movimiento["AjusteSinCobro"] == 1
+    assert movimiento["MontoCobrado"] == pytest.approx(3000)
+
+
+def test_dialogo_devolucion_muestra_ajuste_y_pretilda_reintegro(qtbot, conn, monkeypatch):
+    """Una llave asignada con Ajuste nunca cobró nada
+    (`DepositoCobrado=0`) pero sí corresponde reintegrarla al devolver
+    — la casilla "Reintegrar depósito" tiene que arrancar tildada igual
+    que para una Abonado, y el texto informativo distinguirla de una
+    Bonificado de verdad."""
+    id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    conn.commit()
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=id_profesional, ajuste_sin_cobro=True)
+    conn.commit()
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion)
+
+    dialogo = _DialogoDevolucion(conn, {**movimiento, "_nombre_llave": "x", "_texto_profesional": "y"})
+    qtbot.addWidget(dialogo)
+
+    assert dialogo.casilla_reintegro.isChecked() is True
+    assert any("Ajuste" in w.text() for w in dialogo.findChildren(QLabel))
+
+
 def test_dialogo_asignar_elegir_bonificado_deshabilita_el_monto(qtbot, conn):
     id_llave = _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
     tipo = obtener_repositorio(conn, "Llave").obtener(id_llave)

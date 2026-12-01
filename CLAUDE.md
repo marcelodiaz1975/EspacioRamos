@@ -2510,3 +2510,80 @@ llaves.py`, `app/gui/pantallas/novedades.py` y los dos archivos de
 test. Suite conjunta de `test_gui_llaves.py`/`test_llaves.py`/`test_gui_
 novedades.py`/`test_gui_pagos.py`: 394 passed, sin fallos nuevos.
 
+## Llaves: nueva opción de Depósito "Ajuste (no se cobra pero se devuelve)"
+
+Pedido explícito de la clienta:
+
+> "Aparte de 'Déposito abonado' y 'Depósito bonificado' agregame una
+> tercer opción, 'Ajuste (no se cobra pero se devuelve)'. El
+> comportamiento es un mix entre las otras dos opciones, no se cobra,
+> pero recuerda que en el caso de reintegro de llaves hay que devolver
+> el depósito. Es para que esto me permita hacer ajustes fáciles por
+> llaves que me quedaron mal asignadas desde antes."
+
+Investigado el modelo antes de tocar código (`app/negocio/llaves.py`):
+`LlaveMovimiento.DepositoCobrado` servía dos propósitos a la vez — (1)
+decidir si `asignar_llave` genera un `CargoEspecial` real y (2)
+pre-tildar "Reintegrar depósito" en `_DialogoDevolucion`. El modo nuevo
+necesita separarlos: no genera cargo (como Bonificado) pero sí tiene
+que recordar que corresponde reintegrar (como Abonado) — no alcanza con
+reusar el booleano existente.
+
+**Modelo de datos:** columna nueva `LlaveMovimiento.AjusteSinCobro`
+(`INTEGER NOT NULL DEFAULT 0`, `schema.sql` + `_COLUMNAS_NUEVAS` en
+`app/db/migraciones.py`), significativa solo en una fila `Tipo=
+'Asignación'`. `DepositoCobrado` se queda en 0 para este modo (ningún
+cobro real: sigue siendo correcto para todo lo que ya lee ese campo
+como "plata efectivamente cobrada" — `balance.py`, `mensajes.py`, la
+columna "Dep. cobrado" de la tabla "Movimientos de llaves").
+
+**`asignar_llave`** (`app/negocio/llaves.py`) suma el parámetro
+`ajuste_sin_cobro: bool = False`. Con `True`: no llama a `crear_cargo_
+especial` (igual que `cobrar_deposito=False`), pero sí resuelve y
+guarda `MontoCobrado` (default `Llave.ValorDepositoActual`, igual que
+Abonado) y `AjusteSinCobro=1` — `MontoCobrado` ya era, antes de este
+cambio, el campo que `devolver_llave` usa como default del monto a
+reintegrar (`asignacion["MontoCobrado"] or 0.0`), así que **`devolver_
+llave` no necesitó ningún cambio**: una devolución sobre una asignación
+de Ajuste ya reintegra el monto guardado sin que el negocio tenga que
+saber en qué modo se asignó. `PeriodoImputado` se queda en blanco para
+Ajuste, mismo criterio que Bonificado (ninguno de los dos genera cargo
+que imputar).
+
+**GUI** (`app/gui/pantallas/llaves.py`):
+- `_DialogoAsignar.combo_deposito` suma la tercera opción. `_al_cambiar_
+  deposito` habilita `spin_monto` para "abonado" Y "ajuste" (antes solo
+  para "abonado") — el operador necesita poder fijar el importe
+  referencia para el reintegro futuro. `valores()` devuelve `ajuste_
+  sin_cobro` y resuelve `monto_cobrado` para cualquiera de los dos
+  modos que lo necesite. La restricción existente de categoría B
+  ("nunca paga depósito", fuerza Bonificado y deshabilita el combo
+  entero) no se tocó — no tiene sentido ofrecerle un modo de corrección
+  a una categoría que nunca cobra ni devuelve nada.
+- `_DialogoDevolucion`: el texto informativo "Depósito original: ..."
+  suma un tercer caso ("Ajuste (…), no se cobró nada pero corresponde
+  reintegrarlo") y `casilla_reintegro` arranca tildada tanto para
+  Abonado como para Ajuste (antes solo `DepositoCobrado`).
+- `texto_estado_deposito` (`app/negocio/llaves.py`) suma el parámetro
+  `ajuste_sin_cobro` y devuelve "Ajuste" — usado en la columna 2 de
+  "Stock de llaves por profesional" (antes solo Abonado/Bonificado).
+
+Tests nuevos: `tests/test_llaves.py`
+(`test_asignar_llave_con_ajuste_no_genera_cargo_pero_guarda_monto`,
+`test_asignar_llave_con_ajuste_y_monto_manual_distinto_al_default`,
+`test_devolver_llave_asignada_con_ajuste_reintegra_el_monto_guardado` —
+confirma explícitamente que `devolver_llave` no necesitó tocarse);
+`tests/test_gui_llaves.py`
+(`test_dialogo_asignar_ofrece_ajuste_con_monto_habilitado_y_sin_
+cobrar`, `test_asignar_con_ajuste_no_genera_cargo_especial`, `test_
+dialogo_devolucion_muestra_ajuste_y_pretilda_reintegro`). pyflakes
+limpio en `app/negocio/llaves.py`, `app/gui/pantallas/llaves.py`,
+`app/db/migraciones.py` y los dos archivos de test tocados. Suite
+conjunta de `test_llaves.py`/`test_gui_llaves.py`/`test_migraciones.
+py`: 196 passed. Suite más amplia (`test_balance.py`/`test_mensajes.
+py`/`test_gui_pagos.py`/`test_gui_novedades.py`, por los distintos
+lugares que leen columnas de `LlaveMovimiento`): 342 passed, sin
+fallos nuevos. Captura de pantalla offscreen (con `hoja_estilos()`
+aplicada) confirmó visualmente el combo con las tres opciones y "Monto
+cobrado" habilitado con Ajuste seleccionado.
+

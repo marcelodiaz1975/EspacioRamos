@@ -108,6 +108,7 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("CeldaPlanilla", "Alineacion", "TEXT"),
     ("LlaveMovimiento", "PeriodoImputado", "TEXT"),
     ("FechasEspeciales", "PorcentajeOverride", "REAL"),
+    ("LlaveMovimiento", "AjusteSinCobro", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja

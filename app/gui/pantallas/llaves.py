@@ -919,7 +919,10 @@ class _PanelLlaves(QWidget):
         for fila_idx, m in enumerate(filas):
             self.tabla_stock.setItem(fila_idx, 0, QTableWidgetItem(m["_texto_profesional"]))
             self.tabla_stock.setItem(fila_idx, 1, QTableWidgetItem(m["_nombre_llave"]))
-            self.tabla_stock.setItem(fila_idx, 2, QTableWidgetItem(texto_estado_deposito(bool(m["DepositoCobrado"]))))
+            self.tabla_stock.setItem(
+                fila_idx, 2,
+                QTableWidgetItem(texto_estado_deposito(bool(m["DepositoCobrado"]), bool(m["AjusteSinCobro"]))),
+            )
         _ajustar_columnas(self.tabla_stock)
 
     def _actualizar_observacion_movimiento(self) -> None:
@@ -1320,6 +1323,13 @@ class _DialogoAsignar(QDialog):
         self.combo_deposito = QComboBox()
         self.combo_deposito.addItem("Depósito abonado (se cobra el monto)", "abonado")
         self.combo_deposito.addItem("Depósito bonificado (no se cobra nada)", "bonificado")
+        # Pedido explícito de la clienta: "un mix entre las otras dos
+        # opciones, no se cobra, pero recuerda que en el caso de
+        # reintegro de llaves hay que devolver el depósito... para
+        # hacer ajustes fáciles por llaves que me quedaron mal
+        # asignadas desde antes" — ver `asignar_llave(ajuste_sin_cobro=
+        # ...)`.
+        self.combo_deposito.addItem("Ajuste (no se cobra pero se devuelve)", "ajuste")
         layout.addRow("Depósito", self.combo_deposito)
         self.spin_monto = _SpinMonto()
         self.spin_monto.setMaximum(10_000_000)
@@ -1384,7 +1394,7 @@ class _DialogoAsignar(QDialog):
         super().accept()
 
     def _al_cambiar_deposito(self) -> None:
-        self.spin_monto.setEnabled(self.combo_deposito.currentData() == "abonado")
+        self.spin_monto.setEnabled(self.combo_deposito.currentData() in ("abonado", "ajuste"))
 
     def _al_cambiar_profesional(self) -> None:
         """Confirmado por la clienta: un profesional B nunca paga
@@ -1404,12 +1414,15 @@ class _DialogoAsignar(QDialog):
         periodo = periodo_actual(self.conn)
         if self.combo_periodo.currentData() == "siguiente":
             periodo = sumar_meses(periodo, 1)
-        cobrar_deposito = self.combo_deposito.currentData() == "abonado"
+        estado_deposito = self.combo_deposito.currentData()
+        cobrar_deposito = estado_deposito == "abonado"
+        ajuste_sin_cobro = estado_deposito == "ajuste"
         return {
             "id_profesional": self.combo_profesional.currentData(),
             "fecha": self.campo_fecha.date().toString(Qt.DateFormat.ISODate),
             "cobrar_deposito": cobrar_deposito,
-            "monto_cobrado": (self.spin_monto.value() or None) if cobrar_deposito else None,
+            "ajuste_sin_cobro": ajuste_sin_cobro,
+            "monto_cobrado": (self.spin_monto.value() or None) if (cobrar_deposito or ajuste_sin_cobro) else None,
             "periodo_imputado": periodo,
             "observacion": self.campo_observacion.text().strip() or None,
         }
@@ -1433,14 +1446,20 @@ class _DialogoDevolucion(QDialog):
         # que devolver). `casilla_reintegro` ya se pre-tildaba según este
         # mismo dato; esta etiqueta solo lo hace visible.
         deposito_cobrado = bool(movimiento["DepositoCobrado"])
-        texto_estado = (
-            f"Depósito original: Abonado ({_moneda(movimiento['MontoCobrado'] or 0)})" if deposito_cobrado
-            else "Depósito original: Bonificado (no se cobró nada — no corresponde reintegrar)"
-        )
+        ajuste_sin_cobro = bool(movimiento["AjusteSinCobro"])
+        if deposito_cobrado:
+            texto_estado = f"Depósito original: Abonado ({_moneda(movimiento['MontoCobrado'] or 0)})"
+        elif ajuste_sin_cobro:
+            texto_estado = (
+                f"Depósito original: Ajuste ({_moneda(movimiento['MontoCobrado'] or 0)}, no se cobró nada "
+                "pero corresponde reintegrarlo)"
+            )
+        else:
+            texto_estado = "Depósito original: Bonificado (no se cobró nada — no corresponde reintegrar)"
         layout.addRow(QLabel(texto_estado))
 
         self.casilla_reintegro = QCheckBox("Reintegrar depósito")
-        self.casilla_reintegro.setChecked(deposito_cobrado)
+        self.casilla_reintegro.setChecked(deposito_cobrado or ajuste_sin_cobro)
         layout.addRow(self.casilla_reintegro)
         self.spin_monto = _SpinMonto()
         self.spin_monto.setMaximum(10_000_000)

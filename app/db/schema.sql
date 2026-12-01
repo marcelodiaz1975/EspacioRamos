@@ -288,7 +288,8 @@ CREATE TABLE IF NOT EXISTS LlaveMovimiento (
     DepositoReintegrado INTEGER NOT NULL DEFAULT 0,
     MontoReintegrado REAL,
     PeriodoImputado TEXT,
-    Observacion TEXT
+    Observacion TEXT,
+    AjusteSinCobro INTEGER NOT NULL DEFAULT 0
 );
 
 -- 3.8 Placa ---------------------------------------------------------------------

@@ -191,6 +191,53 @@ def test_asignar_llave_con_deposito_manual_distinto_al_default(conn, profesional
     assert cargos[0]["Monto"] == pytest.approx(3000)
 
 
+def test_asignar_llave_con_ajuste_no_genera_cargo_pero_guarda_monto(conn, profesional):
+    """Pedido explícito de la clienta: "Ajuste (no se cobra pero se
+    devuelve)" — un mix entre Abonado y Bonificado, para corregir fácil
+    llaves que quedaron mal asignadas desde antes. No genera ningún
+    `CargoEspecial` (no se cobra nada), pero sí guarda `MontoCobrado` y
+    `AjusteSinCobro=1` para que la devolución recuerde sola que
+    corresponde reintegrar ese importe."""
+    id_llave = crear_llave(conn, tipo="Edificio", valor_deposito_actual=5000)
+    ingresar_copias(conn, id_llave=id_llave, cantidad=1)
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=profesional, ajuste_sin_cobro=True)
+
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion)
+    assert movimiento["DepositoCobrado"] == 0
+    assert movimiento["AjusteSinCobro"] == 1
+    assert movimiento["MontoCobrado"] == pytest.approx(5000)
+    assert movimiento["PeriodoImputado"] is None
+    assert obtener_repositorio(conn, "CargoEspecial").listar() == []
+
+
+def test_asignar_llave_con_ajuste_y_monto_manual_distinto_al_default(conn, profesional):
+    id_llave = crear_llave(conn, valor_deposito_actual=5000)
+    ingresar_copias(conn, id_llave=id_llave, cantidad=1)
+    id_asignacion = asignar_llave(
+        conn, id_llave=id_llave, id_profesional=profesional, ajuste_sin_cobro=True, monto_cobrado=3000,
+    )
+
+    movimiento = obtener_repositorio(conn, "LlaveMovimiento").obtener(id_asignacion)
+    assert movimiento["MontoCobrado"] == pytest.approx(3000)
+
+
+def test_devolver_llave_asignada_con_ajuste_reintegra_el_monto_guardado(conn, profesional):
+    """La devolución no necesita saber nada del modo con el que se
+    asignó — `devolver_llave` ya defaultea `monto_reintegrado` al
+    `MontoCobrado` del movimiento, que para Ajuste ya quedó guardado en
+    `asignar_llave` aunque nunca se haya cobrado."""
+    id_llave = crear_llave(conn, valor_deposito_actual=5000)
+    ingresar_copias(conn, id_llave=id_llave, cantidad=1)
+    id_asignacion = asignar_llave(conn, id_llave=id_llave, id_profesional=profesional, ajuste_sin_cobro=True)
+
+    devolver_llave(conn, id_asignacion, reintegrar_deposito=True)
+
+    cargos = obtener_repositorio(conn, "CargoEspecial").listar(IdProfesional=profesional)
+    assert len(cargos) == 1
+    assert cargos[0]["Tipo"] == "Crédito"
+    assert cargos[0]["Monto"] == pytest.approx(-5000)
+
+
 def test_no_se_puede_asignar_sin_copias_disponibles(conn, profesional):
     id_llave = crear_llave(conn)
     ingresar_copias(conn, id_llave=id_llave, cantidad=1)
