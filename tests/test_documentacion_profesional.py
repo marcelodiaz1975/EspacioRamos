@@ -38,6 +38,53 @@ def test_agregar_documento_pdf_lo_copia_con_el_nombre_de_la_categoria(conn, tmp_
     assert listar_documentos(conn, "R1") == [destino]
 
 
+def test_agregar_documento_con_borrar_origen_elimina_el_archivo_original(conn, tmp_path):
+    """Pedido explícito de la clienta: al subir un archivo al legajo, que
+    se pueda borrar el original de donde se lo está levantando."""
+    _configurar_carpeta_base(conn, tmp_path / "base")
+    origen = tmp_path / "origen" / "dni.pdf"
+    origen.parent.mkdir()
+    origen.write_bytes(b"contenido")
+
+    destino = agregar_documento(conn, "R1", str(origen), "DNI completo", borrar_origen=True)
+
+    assert destino.is_file()
+    assert not origen.exists()
+
+
+def test_agregar_documento_sin_borrar_origen_deja_el_archivo_original(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path / "base")
+    origen = tmp_path / "origen" / "dni.pdf"
+    origen.parent.mkdir()
+    origen.write_bytes(b"contenido")
+
+    agregar_documento(conn, "R1", str(origen), "DNI completo", borrar_origen=False)
+
+    assert origen.is_file()
+
+
+def test_agregar_documento_con_borrar_origen_no_falla_si_no_se_puede_borrar(conn, tmp_path, monkeypatch):
+    """Si el borrado del original falla (archivo en uso, permisos), la
+    acción principal (ya copiado al legajo) no se deshace ni se avisa —
+    es un paso secundario best-effort."""
+    _configurar_carpeta_base(conn, tmp_path / "base")
+    origen = tmp_path / "origen" / "dni.pdf"
+    origen.parent.mkdir()
+    origen.write_bytes(b"contenido")
+
+    import app.negocio.documentacion_profesional as modulo
+
+    def _unlink_falla(self):
+        raise OSError("archivo en uso")
+
+    monkeypatch.setattr(modulo.Path, "unlink", _unlink_falla)
+
+    destino = agregar_documento(conn, "R1", str(origen), "DNI completo", borrar_origen=True)
+
+    assert destino.is_file()
+    assert origen.is_file()
+
+
 def test_agregar_documento_imagen_tambien_se_acepta(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path / "base")
     origen = tmp_path / "origen" / "matricula.jpg"

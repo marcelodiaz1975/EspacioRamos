@@ -43,10 +43,21 @@ def listar_documentos(conn: sqlite3.Connection, codigo: str) -> list[Path]:
 
 def agregar_documento(
     conn: sqlite3.Connection, codigo: str, ruta_origen: str, categoria: str, etiqueta_libre: str | None = None,
+    *, borrar_origen: bool = False,
 ) -> Path:
     """Copia `ruta_origen` a Profesionales/{codigo}/Documentación con el
     nombre de la categoría elegida (con sufijo " (2)" etc. si ya había
-    un archivo con ese nombre) y devuelve la ruta final."""
+    un archivo con ese nombre) y devuelve la ruta final.
+
+    `borrar_origen` (pedido explícito de la clienta: al subir un archivo
+    al legajo, preguntar si borrarlo de donde se lo está levantando, por
+    defecto "Sí" — la pregunta en sí vive en la GUI, `_agregar_documento`
+    en `app.gui.pantallas.profesionales`, acá solo se ejecuta la baja si
+    se confirmó) intenta `origen.unlink()` DESPUÉS de que la copia ya
+    quedó hecha — si el borrado falla (archivo en uso, permisos, etc.) se
+    ignora en silencio: la acción principal (subir el archivo al legajo)
+    ya se completó con éxito, no tiene sentido deshacerla ni avisar por
+    un paso secundario de limpieza que es best-effort."""
     origen = Path(ruta_origen)
     if not origen.is_file():
         raise ValueError(f"No se encuentra el archivo: {ruta_origen}")
@@ -57,6 +68,11 @@ def agregar_documento(
     nombre = f"{_nombre_para_categoria(categoria, etiqueta_libre)}{origen.suffix.lower()}"
     destino = destino_sin_colision(carpeta_documentacion_profesional(conn, codigo), nombre)
     shutil.copy2(origen, destino)
+    if borrar_origen:
+        try:
+            origen.unlink()
+        except OSError:
+            pass
     return destino
 
 

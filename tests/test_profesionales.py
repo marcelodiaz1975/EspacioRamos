@@ -981,6 +981,55 @@ def test_agregar_documento_lo_copia_y_lo_lista(qtbot, conn, tmp_path, monkeypatc
     assert (tmp_path / "base" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
 
 
+def test_agregar_documento_pregunta_por_defecto_si_borrar_el_original_y_lo_borra(qtbot, conn, tmp_path, monkeypatch):
+    """Pedido explícito de la clienta: al subir un archivo al legajo,
+    preguntar si borrarlo de donde se lo está levantando — por defecto
+    tildado en "Sí" (la fixture `_sin_dialogos_modales` ya responde
+    Yes a cualquier `QMessageBox.question`, que es justo el default
+    pedido)."""
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path / "base"),))
+    obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
+    conn.commit()
+    origen = tmp_path / "dni.pdf"
+    origen.write_bytes(b"x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    llamadas = []
+
+    def _responder_si(*args, **kwargs):
+        llamadas.append(args)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(_responder_si))
+
+    pantalla = _PanelProfesionales(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.crud_profesionales.tabla_widget.selectRow(0)
+    pantalla._agregar_documento()
+
+    assert pantalla.lista_documentos.count() == 1
+    assert not origen.exists()
+    assert len(llamadas) == 1
+    assert llamadas[0][-1] == QMessageBox.StandardButton.Yes  # defaultButton
+
+
+def test_agregar_documento_respondiendo_no_deja_el_archivo_original(qtbot, conn, tmp_path, monkeypatch):
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path / "base"),))
+    obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
+    conn.commit()
+    origen = tmp_path / "dni.pdf"
+    origen.write_bytes(b"x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No))
+
+    pantalla = _PanelProfesionales(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.crud_profesionales.tabla_widget.selectRow(0)
+    pantalla._agregar_documento()
+
+    assert pantalla.lista_documentos.count() == 1
+    assert origen.is_file()
+
+
 def test_eliminar_documento(qtbot, conn, tmp_path, monkeypatch):
     conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path / "base"),))
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")

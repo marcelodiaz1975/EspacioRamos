@@ -2587,3 +2587,71 @@ fallos nuevos. Captura de pantalla offscreen (con `hoja_estilos()`
 aplicada) confirmó visualmente el combo con las tres opciones y "Monto
 cobrado" habilitado con Ajuste seleccionado.
 
+## Documentación de los profesionales: preguntar si borrar el archivo original al subirlo al legajo
+
+Pedido explícito de la clienta:
+
+> "Cuando se sube un archivo de un profesional al legajo a traves del
+> sistema, que este pregunte si quiere borrar el archivo desde donde se
+> está levantando hacia la nueva ruta, por defecto que esté seteado en
+> 'Si'."
+
+Investigado antes de tocar código: `agregar_documento` (`app/negocio/
+documentacion_profesional.py`) ya hacía `shutil.copy2(origen, destino)` —
+una COPIA, nunca un move — así que el archivo original elegido en el
+`QFileDialog` siempre quedaba sin tocar en su carpeta de origen después
+de subirlo al legajo (`Profesionales/{código}/Documentación`). No había
+ningún mecanismo previo de "preguntar si borrar" en ningún otro flujo de
+subida de archivos del sistema (Gestor de archivos/`imagenes.py`
+tampoco lo tiene) — es una pieza nueva, acotada a esta pantalla puntual
+como pide el encabezado del pedido.
+
+**Negocio:** `agregar_documento` suma el parámetro `borrar_origen: bool
+= False` — con `True`, intenta `origen.unlink()` DESPUÉS de que la
+copia ya se completó, envuelto en `try/except OSError: pass`. La acción
+principal (subir el archivo al legajo) ya es un éxito en ese punto; si
+el borrado del original falla (en uso, permisos, lo que sea) no tiene
+sentido deshacer la copia ni interrumpir con un error por un paso
+secundario de limpieza que es best-effort — queda documentado así en el
+docstring de la función.
+
+**GUI** (`app/gui/pantallas/profesionales.py`, `_PanelProfesionales.
+_agregar_documento`): después de confirmar el diálogo de Categoría (y
+antes de llamar a `agregar_documento`), un `QMessageBox.question` nuevo
+pregunta "¿Querés borrar «{nombre del archivo}» de su ubicación de
+origen una vez copiado al legajo?" con botones Sí/No y
+`defaultButton=QMessageBox.StandardButton.Yes` — pedido explícito del
+default en "Sí". La respuesta se pasa directo como `borrar_origen` a
+`agregar_documento`; si el usuario elige "No", el archivo original
+queda intacto, igual que el comportamiento de siempre antes de esta
+ronda.
+
+Tests nuevos: `tests/test_documentacion_profesional.py`
+(`test_agregar_documento_con_borrar_origen_elimina_el_archivo_
+original`, `test_agregar_documento_sin_borrar_origen_deja_el_archivo_
+original`, `test_agregar_documento_con_borrar_origen_no_falla_si_no_se_
+puede_borrar` — monkeypatchea `Path.unlink` para forzar un `OSError` y
+confirma que ni la copia ni el archivo original quedan afectados por el
+fallo); `tests/test_profesionales.py`
+(`test_agregar_documento_pregunta_por_defecto_si_borrar_el_original_y_
+lo_borra` — captura los argumentos reales de la llamada a
+`QMessageBox.question` y confirma que el último es `QMessageBox.
+StandardButton.Yes`, el `defaultButton`; `test_agregar_documento_
+respondiendo_no_deja_el_archivo_original`). Los tests preexistentes de
+`_agregar_documento` (`test_agregar_documento_lo_copia_y_lo_lista` y
+los demás, que usan la fixture `_sin_dialogos_modales` ya existente —
+responde "Sí" a cualquier `QMessageBox.question`) siguen pasando sin
+tocarlos: ninguno verificaba el archivo de origen después de subir, así
+que el borrado automático que ahora dispara esa respuesta "Sí" no les
+rompe ninguna aserción.
+
+pyflakes limpio en `app/negocio/documentacion_profesional.py`,
+`app/gui/pantallas/profesionales.py` y los dos archivos de test
+tocados. Suite conjunta de `test_documentacion_profesional.py`/`test_
+profesionales.py`/`test_imagenes.py`/`test_archivos_generados.py`: 186
+passed, 1 failed — el fallo (`test_pantalla_profesionales_botones_
+quedan_a_la_mitad_del_alto_default`) es el ya documentado de
+calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
+contenedor" más arriba), confirmado reproduciendo igual con `git
+stash` (sin ningún cambio de esta ronda), ajeno a esta ronda.
+

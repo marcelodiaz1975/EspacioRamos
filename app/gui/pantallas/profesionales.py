@@ -15,6 +15,7 @@ formulario de afuera."""
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
@@ -736,8 +737,19 @@ class _PanelProfesionales(QWidget):
         dialogo = _DialogoCategoriaDocumento(parent=self)
         if dialogo.exec() != QDialog.DialogCode.Accepted:
             return
+        # Pedido explícito de la clienta: al subir un archivo al legajo,
+        # preguntar si borrarlo de donde se lo está levantando hacia la
+        # nueva ruta — por defecto tildado en "Sí".
+        borrar_origen = QMessageBox.question(
+            self, "Documentación",
+            f"¿Querés borrar «{Path(ruta).name}» de su ubicación de origen una vez copiado al legajo?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        ) == QMessageBox.StandardButton.Yes
         try:
-            agregar_documento(self.conn, codigo, ruta, dialogo.categoria(), dialogo.etiqueta_libre())
+            agregar_documento(
+                self.conn, codigo, ruta, dialogo.categoria(), dialogo.etiqueta_libre(), borrar_origen=borrar_origen,
+            )
         except ValueError as error:
             QMessageBox.warning(self, "Documentación", str(error))
             return
