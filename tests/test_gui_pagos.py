@@ -1424,6 +1424,106 @@ def test_nuevo_saldo_se_calcula_sobre_el_saldo_actual_combinado(qtbot, conn):
     )
 
 
+def test_saldo_anterior_pendiente_se_resalta_en_negrita_y_rojo(qtbot, conn):
+    """Pedido explícito de la clienta: si el profesional elegido tiene un
+    saldo anterior pendiente (positivo, "debe"), la etiqueta "Saldo
+    anterior" y el importe van en negrita y rojo."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+
+    assert panel.etiqueta_saldo_anterior.text() == (
+        f'<b><span style="color:{COLOR_ROJO};">Saldo anterior: {formatear_moneda(500)}</span></b>'
+    )
+
+
+def test_saldo_anterior_a_favor_no_se_resalta(qtbot, conn):
+    """Un saldo anterior a favor del profesional (negativo) no es
+    "pendiente" — la etiqueta se queda con el formato normal (igual que
+    antes de esta ronda)."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=-500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+
+    assert panel.etiqueta_saldo_anterior.text() == (
+        f'Saldo anterior: <span style="color:{COLOR_ROJO};">{formatear_moneda(-500)}</span>'
+    )
+
+
+def test_saldo_anterior_pendiente_vuelve_a_formato_normal_si_el_pago_lo_cancela(qtbot, conn):
+    """Pedido explícito de la clienta: si el pago que se está completando
+    cancela ese saldo anterior en su totalidad, la etiqueta vuelve a
+    texto normal (sin negrita, negro)."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.combo_periodo.setCurrentIndex(1)  # "Período anterior"
+    panel.spin_monto.setValue(-500)  # cancela el saldo anterior exacto
+
+    assert panel.etiqueta_saldo_anterior.text() == (
+        f'Saldo anterior: <span style="color:black;">{formatear_moneda(500)}</span>'
+    )
+
+
+def test_saldo_anterior_pendiente_sigue_resaltado_si_el_pago_no_se_imputa_al_periodo_anterior(qtbot, conn):
+    """El mismo pago que cancelaría el saldo anterior no lo afecta en
+    nada si se imputa al período actual — la etiqueta sigue resaltada."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.spin_monto.setValue(-500)  # "Período actual" (default): no toca SaldoCuentaAnterior
+
+    assert panel.etiqueta_saldo_anterior.text() == (
+        f'<b><span style="color:{COLOR_ROJO};">Saldo anterior: {formatear_moneda(500)}</span></b>'
+    )
+
+
+def test_nuevo_saldo_anterior_se_calcula_en_vivo_si_se_imputa_al_periodo_anterior(qtbot, conn):
+    """Pedido explícito de la clienta: "Nuevo saldo anterior" calcula en
+    vivo lo que quedaría en el saldo anterior si el pago se imputa a ese
+    período."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.combo_periodo.setCurrentIndex(1)  # "Período anterior"
+    panel.spin_monto.setValue(-200)
+
+    assert panel.etiqueta_nuevo_saldo_anterior.text() == (
+        f'Nuevo saldo anterior: <span style="color:black;">{formatear_moneda(300)}</span>'
+    )
+
+
+def test_nuevo_saldo_anterior_no_cambia_si_se_imputa_al_periodo_actual(qtbot, conn):
+    """Imputado al período actual, el pago no toca `SaldoCuentaAnterior`
+    — "Nuevo saldo anterior" queda igual al saldo anterior de siempre."""
+    id_profesional = _crear_profesional(conn, saldo=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=500)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.spin_monto.setValue(-200)  # "Período actual" (default)
+
+    assert panel.etiqueta_nuevo_saldo_anterior.text() == (
+        f'Nuevo saldo anterior: <span style="color:black;">{formatear_moneda(500)}</span>'
+    )
+
+
 def test_saldo_actual_de_un_a_se_calcula_de_la_aislada_pendiente(qtbot, conn):
     """Bug real reportado por la clienta: cargó una reserva aislada ya
     ocurrida (categoría A) y todavía sin pagar, y "Saldo actual" mostraba

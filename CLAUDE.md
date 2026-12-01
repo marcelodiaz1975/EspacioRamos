@@ -2224,3 +2224,61 @@ se ven reflejados en el texto real del PDF). pyflakes limpio en
 simulada.py`/`test_pagos.py`/`test_gui_pagos.py`: 294 passed, sin
 fallos nuevos.
 
+## Registrar pagos: "Saldo anterior" resaltado si está pendiente + "Nuevo saldo anterior" en vivo
+
+Pedido explícito de la clienta:
+
+> "Si el profesional elegido para registrar un pago tiene un saldo
+> anterior pendiente quiero que la etiqueta 'Saldo anterior:' y el
+> importe esté en negrita y fuente roja. Agregame luego de esa una
+> linea que diga 'Nuevo saldo anterior:', ahi estaría el nuevo saldo
+> en el caso de que el pago se impute al período anterior, lo calcula
+> en vivo. Si el pago que empiezo a completar, es decir, cuando cargo
+> el importe, cancela ese saldo en su totalidad, que esa etiqueta
+> vuelva a ser sin negrita y en fuente negra."
+
+"Pendiente" es el mismo criterio ya usado en todo el sistema: saldo
+POSITIVO = el profesional debe (confirmado en `docs/historial/
+sistema.md`, "`Monto` CON SIGNO"); negativo = a favor del profesional,
+nunca "pendiente".
+
+`_PanelPagos._actualizar_saldos` (`app/gui/pantallas/pagos.py`) suma
+`self.etiqueta_nuevo_saldo_anterior` (nueva, justo debajo de `etiqueta_
+saldo_anterior`) y recalcula, en cada cambio de profesional/monto/
+período imputado: `imputa_a_anterior` (`periodo_imputado < periodo_
+actual(conn)`, mismo criterio que `app.negocio.pagos._campo_saldo`, sin
+importarlo — es privado) y `nuevo_saldo_anterior` (`saldo_anterior +
+monto` SOLO si `imputa_a_anterior`, si no queda igual al saldo anterior
+de siempre — un pago imputado al período actual nunca toca
+`SaldoCuentaAnterior`, mismo criterio que `_aplicar_pago`). `pendiente`
+(si la etiqueta "Saldo anterior" resalta) es `saldo_anterior > 0`, salvo
+que ESTE pago, imputado al período anterior, ya la cancele del todo
+(`nuevo_saldo_anterior <= 0`) — ahí vuelve al formato normal.
+
+`combo_periodo.currentIndexChanged` se conecta a `_actualizar_saldos`
+(antes no disparaba ningún refresco — nada dependía de qué período
+estuviera elegido en los saldos mostrados hasta esta ronda, porque
+"Saldo actual"/"Nuevo saldo" ya son el combinado y no les importa a qué
+campo se imputa el pago). `_fmt_saldo_label` suma el parámetro
+`pendiente_resaltado` — envuelve la etiqueta entera (prefijo + importe)
+en `<b><span style="color:{COLOR_ROJO};">...</span></b>` en vez del
+`<span>` normal solo sobre el importe.
+
+Tests nuevos en `tests/test_gui_pagos.py`:
+`test_saldo_anterior_pendiente_se_resalta_en_negrita_y_rojo`,
+`test_saldo_anterior_a_favor_no_se_resalta` (negativo, formato normal,
+sin cambios respecto a antes de esta ronda),
+`test_saldo_anterior_pendiente_vuelve_a_formato_normal_si_el_pago_lo_cancela`
+(imputado al período anterior, monto exacto para cancelarlo),
+`test_saldo_anterior_pendiente_sigue_resaltado_si_el_pago_no_se_imputa_al_periodo_anterior`
+(mismo monto, pero "Período actual": no lo cancela, sigue resaltado),
+`test_nuevo_saldo_anterior_se_calcula_en_vivo_si_se_imputa_al_periodo_anterior`,
+`test_nuevo_saldo_anterior_no_cambia_si_se_imputa_al_periodo_actual`.
+pyflakes limpio en `app/gui/pantallas/pagos.py` y el archivo de test.
+Suite conjunta de `test_pagos.py`/`test_gui_pagos.py`: 173 passed, sin
+fallos nuevos. Captura de pantalla offscreen (con `hoja_estilos()`
+aplicada) confirmó visualmente los dos estados: saldo anterior
+pendiente en negrita/rojo con "Nuevo saldo anterior" debajo, y el mismo
+profesional después de cancelarlo con un pago imputado al período
+anterior, volviendo al formato normal.
+

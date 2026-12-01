@@ -346,6 +346,7 @@ class _PanelRegistrarPago(QWidget):
         # con el mes/año de cada uno para que quede claro cuál es cuál.
         self.combo_periodo = QComboBox()
         self._armar_combo_periodo()
+        self.combo_periodo.currentIndexChanged.connect(self._actualizar_saldos)
         form.addWidget(QLabel("Período imputado"))
         form.addWidget(self.combo_periodo)
 
@@ -405,9 +406,11 @@ class _PanelRegistrarPago(QWidget):
         # "Saldo actual" combinado más el movimiento que se está cargando
         # (ver `_actualizar_saldos`).
         self.etiqueta_saldo_anterior = QLabel()
+        self.etiqueta_nuevo_saldo_anterior = QLabel()
         self.etiqueta_saldo_actual = QLabel()
         self.etiqueta_nuevo_saldo = QLabel()
         form.addWidget(self.etiqueta_saldo_anterior)
+        form.addWidget(self.etiqueta_nuevo_saldo_anterior)
         form.addWidget(self.etiqueta_saldo_actual)
         form.addWidget(self.etiqueta_nuevo_saldo)
 
@@ -500,7 +503,9 @@ class _PanelRegistrarPago(QWidget):
     def _actualizar_color_monto(self) -> None:
         self.spin_monto.setStyleSheet(f"color: {COLOR_ROJO};" if self.spin_monto.value() < 0 else "")
 
-    def _fmt_saldo_label(self, prefijo: str, valor: float) -> str:
+    def _fmt_saldo_label(self, prefijo: str, valor: float, *, pendiente_resaltado: bool = False) -> str:
+        if pendiente_resaltado:
+            return f'<b><span style="color:{COLOR_ROJO};">{prefijo}: {formatear_moneda(valor)}</span></b>'
         color = COLOR_ROJO if valor < 0 else "black"
         return f'{prefijo}: <span style="color:{color};">{formatear_moneda(valor)}</span>'
 
@@ -508,6 +513,7 @@ class _PanelRegistrarPago(QWidget):
         id_profesional = self.combo_profesional.currentData()
         if id_profesional is None:
             self.etiqueta_saldo_anterior.setText("Saldo anterior: —")
+            self.etiqueta_nuevo_saldo_anterior.setText("Nuevo saldo anterior: —")
             self.etiqueta_saldo_actual.setText("Saldo actual: —")
             self.etiqueta_nuevo_saldo.setText("Nuevo saldo: —")
             return
@@ -522,7 +528,23 @@ class _PanelRegistrarPago(QWidget):
         # nada más, el de antes y el de después del movimiento).
         saldo_actual = saldo_actual_mostrado(self.conn, profesional) if profesional else 0.0
         nuevo_saldo = saldo_actual + self.spin_monto.value()
-        self.etiqueta_saldo_anterior.setText(self._fmt_saldo_label("Saldo anterior", saldo_anterior))
+        # Pedido explícito de la clienta: "Nuevo saldo anterior" recalcula
+        # EN VIVO lo que quedaría en `SaldoCuentaAnterior` si este pago se
+        # imputa al período anterior (único caso en que ese campo se
+        # toca — imputado al actual, el campo queda sin cambios, mismo
+        # criterio que `_aplicar_pago`/`_campo_saldo`, negocio). Si el
+        # saldo anterior está pendiente (positivo, "debe") la etiqueta
+        # "Saldo anterior" resalta en negrita/rojo — salvo que ESTE pago,
+        # imputado al período anterior, ya lo cancele del todo (quede en
+        # cero o a favor), en cuyo caso vuelve al formato normal.
+        periodo_imputado = self.combo_periodo.currentData()
+        imputa_a_anterior = bool(periodo_imputado) and periodo_imputado < periodo_actual(self.conn)
+        nuevo_saldo_anterior = saldo_anterior + self.spin_monto.value() if imputa_a_anterior else saldo_anterior
+        pendiente = saldo_anterior > 0 and not (imputa_a_anterior and nuevo_saldo_anterior <= 0)
+        self.etiqueta_saldo_anterior.setText(
+            self._fmt_saldo_label("Saldo anterior", saldo_anterior, pendiente_resaltado=pendiente)
+        )
+        self.etiqueta_nuevo_saldo_anterior.setText(self._fmt_saldo_label("Nuevo saldo anterior", nuevo_saldo_anterior))
         self.etiqueta_saldo_actual.setText(self._fmt_saldo_label("Saldo actual", saldo_actual))
         self.etiqueta_nuevo_saldo.setText(self._fmt_saldo_label("Nuevo saldo", nuevo_saldo))
 
