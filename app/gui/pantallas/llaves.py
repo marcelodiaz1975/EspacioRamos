@@ -39,6 +39,7 @@ import sqlite3
 from datetime import date
 
 from PySide6.QtCore import QDate, QLocale, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -72,6 +73,7 @@ from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional,
 from app.negocio.dias import fecha_actual, periodo_actual, sumar_meses
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista
+from app.negocio.mensajes import mensaje_detalle_reserva_aislada
 from app.pdf.estilos import clave_orden_unidad
 from app.negocio.llaves import (
     agregar_acceso_llave,
@@ -997,10 +999,28 @@ class _PanelLlaves(QWidget):
         if valores["cobrar_deposito"] and valores["monto_cobrado"] and valores["periodo_imputado"] == periodo_actual(self.conn):
             regenerar_si_corresponde(self.conn, id_profesional=valores["id_profesional"], periodo=valores["periodo_imputado"])
             self.conn.commit()
+        self._actualizar_portapapeles_si_es_aislada(valores["id_profesional"])
         self._actualizar_tipos()
         self._actualizar_movimientos()
         self.boton_nuevo_tipo.setFocus()
         QMessageBox.information(self, "Asignar", "Llave asignada con éxito.")
+
+    def _actualizar_portapapeles_si_es_aislada(self, id_profesional: int) -> None:
+        """Pedido explícito de la clienta: asignar o devolver una llave a
+        un profesional categoría A tiene que dejar el "Detalle reserva"
+        del período en curso ya copiado en el portapapeles, incluyendo el
+        depósito/reintegro que se acaba de registrar — mismo mecanismo ya
+        usado en Registrar pagos (`_actualizar_portapapeles_si_es_
+        aislada`), Reservas aisladas (`_copiar_mensaje_detalle`) y Cargos
+        especiales."""
+        profesional = obtener_repositorio(self.conn, "Profesional").obtener(id_profesional)
+        if profesional is None or profesional["CategoriaProfesional"] != "A":
+            return
+        try:
+            texto = mensaje_detalle_reserva_aislada(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
+        except ValueError:
+            return
+        QGuiApplication.clipboard().setText(texto)
 
     def _registrar_devolucion(self) -> None:
         movimiento = self._movimiento_seleccionado()
@@ -1024,6 +1044,7 @@ class _PanelLlaves(QWidget):
                 self.conn, id_profesional=movimiento["IdProfesional"], periodo=valores["periodo_imputado"],
             )
             self.conn.commit()
+        self._actualizar_portapapeles_si_es_aislada(movimiento["IdProfesional"])
         self._actualizar_tipos()
         self._actualizar_movimientos()
         self.boton_nuevo_tipo.setFocus()

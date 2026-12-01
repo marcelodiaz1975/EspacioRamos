@@ -35,7 +35,7 @@ import sqlite3
 from datetime import date
 
 from PySide6.QtCore import QDate, QLocale, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
@@ -87,6 +87,7 @@ from app.negocio.formato import formatear_moneda
 from app.negocio.licencias import cancelar_licencia, crear_licencia
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import valores_lista
+from app.negocio.mensajes import mensaje_detalle_reserva_aislada
 from app.negocio.pagos import SUBTIPOS_CARGO, TIPOS_CARGO, crear_cargo_especial
 
 # #42: los tres subtipos que elige el operador a mano — "Depósito de
@@ -1938,8 +1939,25 @@ class _PanelCargosEspeciales(QWidget):
         if periodo_imputado == periodo_actual(self.conn):
             regenerar_si_corresponde(self.conn, id_profesional=id_profesional, periodo=periodo_imputado)
             self.conn.commit()
+        self._actualizar_portapapeles_si_es_aislada(id_profesional)
         self.actualizar()
         self.combo_profesional.setFocus()
+
+    def _actualizar_portapapeles_si_es_aislada(self, id_profesional: int) -> None:
+        """Pedido explícito de la clienta: cargar un cargo especial a un
+        profesional categoría A tiene que dejar el "Detalle reserva" del
+        período en curso ya copiado en el portapapeles, incluyendo el
+        cargo que se acaba de crear — mismo mecanismo ya usado en
+        Registrar pagos (`_actualizar_portapapeles_si_es_aislada`) y
+        Reservas aisladas (`_copiar_mensaje_detalle`)."""
+        profesional = obtener_repositorio(self.conn, "Profesional").obtener(id_profesional)
+        if profesional is None or profesional["CategoriaProfesional"] != "A":
+            return
+        try:
+            texto = mensaje_detalle_reserva_aislada(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
+        except ValueError:
+            return
+        QGuiApplication.clipboard().setText(texto)
 
     def _fila_seleccionada(self) -> sqlite3.Row | None:
         filas = self.tabla.selectionModel().selectedRows()

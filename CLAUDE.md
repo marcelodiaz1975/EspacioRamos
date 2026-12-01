@@ -2450,3 +2450,63 @@ mes_en_curso` refleja la tarifa nueva después de `aplicar_migraciones`,
 sin ningún cambio en `liquidaciones.py`). Suite de `test_migraciones.
 py`: 48 passed.
 
+## Movimientos y tenencias de llaves: copiar al portapapeles el mensaje de categoría A al cargar una llave o un cargo especial
+
+Pedido explícito de la clienta:
+
+> "Recién cargué a un profesional categoría A una llave para el período
+> en curso, cuando completa el proceso me tiene que cargar en el
+> portapapeles el mensaje incluyendo esa llave que acabo de cargar,
+> mismo comportamiento para cuando quiera cargar un cargo especial."
+
+Patrón ya existente en el sistema, nunca extraído a un helper compartido
+(cada pantalla tiene su propia copia): `_actualizar_portapapeles_si_es_
+aislada` en Registrar pagos (`app/gui/pantallas/pagos.py`, ronda de
+"Horas aisladas: mensajes con importe desactualizado...") y
+`_copiar_mensaje_detalle` en Reservas aisladas — las dos regeneran y
+copian solas, sin que el operador tenga que volver a Centro de
+mensajería, el "DETALLE RESERVA {MES}" (`mensaje_detalle_reserva_
+aislada`, `app/negocio/mensajes.py`) de un profesional categoría A
+después de cualquier movimiento que lo afecte. Confirmado leyendo esa
+función: no tiene ningún chequeo interno de categoría (solo valida que
+el profesional exista) — es el llamador el que tiene que decidir
+cuándo corresponde copiar, igual que ya hace `pagos.py` con su propio
+`if profesional["CategoriaProfesional"] != "A": return`. Confirmado
+también que el mensaje SÍ incluye las líneas de depósito/reintegro de
+llave ("+ Depósito por llave .../- Reintegro depósito llave ...",
+`app/negocio/mensajes.py`, sección 1 del cuerpo del mensaje) — es
+exactamente lo que hace falta actualizar.
+
+**Llaves** (`app/gui/pantallas/llaves.py`, `_PanelLlaves`): método nuevo
+`_actualizar_portapapeles_si_es_aislada(self, id_profesional)` (mismo
+cuerpo que la versión de `pagos.py`: guard de categoría A, `mensaje_
+detalle_reserva_aislada(..., periodo=periodo_actual(self.conn))` en
+`try/except ValueError`, `QGuiApplication.clipboard().setText(...)`),
+llamado tanto desde `_asignar` (el caso pedido explícitamente) como
+desde `_registrar_devolucion` — una devolución también cambia la línea
+de reintegro del mismo mensaje, así que copiarla de nuevo ahí sigue el
+mismo criterio sin que la clienta tenga que pedirlo aparte. No se
+sumó a `_registrar_perdida`: la consulta de `mensaje_detalle_reserva_
+aislada` solo trae movimientos `Tipo IN ('Asignación', 'Devolución')`,
+una Pérdida no aparece nunca en ese mensaje, así que no habría nada que
+actualizar.
+
+**Cargos especiales** (`app/gui/pantallas/novedades.py`,
+`_PanelCargosEspeciales`): mismo método nuevo, mismo cuerpo, llamado al
+final de `_crear` (después de confirmar el alta y de la regeneración de
+liquidación si correspondía).
+
+Tests nuevos: `tests/test_gui_llaves.py`
+(`test_asignar_llave_a_categoria_a_actualiza_el_portapapeles`, confirma
+"DETALLE RESERVA" y "Depósito por llave" en el texto copiado;
+`test_asignar_llave_a_categoria_r_no_toca_el_portapapeles`, un R no
+dispara ninguna copia; `test_registrar_devolucion_a_categoria_a_
+actualiza_el_portapapeles`); `tests/test_gui_novedades.py`
+(`test_crear_cargo_especial_a_categoria_a_actualiza_el_portapapeles`,
+`test_crear_cargo_especial_a_categoria_r_no_toca_el_portapapeles`) —
+mismo mecanismo de monkeypatch de `QGuiApplication.clipboard()` ya usado
+en `tests/test_gui_pagos.py`. pyflakes limpio en `app/gui/pantallas/
+llaves.py`, `app/gui/pantallas/novedades.py` y los dos archivos de
+test. Suite conjunta de `test_gui_llaves.py`/`test_llaves.py`/`test_gui_
+novedades.py`/`test_gui_pagos.py`: 394 passed, sin fallos nuevos.
+

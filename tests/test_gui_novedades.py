@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.gui.pantallas import novedades as novedades_modulo
 from app.gui.pantallas.novedades import (
     PantallaRegistroAusencias,
     _fmt_fecha_dia_abrev,
@@ -2060,6 +2061,49 @@ def test_crear_cargo_especial_persiste(qtbot, conn):
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM CargoEspecial").fetchone()["c"] == 1
     assert panel.tabla.item(0, 4).text() == "Ajuste manual"
+
+
+def _monkeypatch_clipboard(monkeypatch):
+    copiado = []
+    monkeypatch.setattr(
+        novedades_modulo.QGuiApplication, "clipboard",
+        staticmethod(lambda: type("_C", (), {"setText": lambda self, t: copiado.append(t)})()),
+    )
+    return copiado
+
+
+def test_crear_cargo_especial_a_categoria_a_actualiza_el_portapapeles(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: cargar un cargo especial a un
+    profesional categoría A tiene que dejar el "Detalle reserva" del
+    período en curso copiado en el portapapeles, incluyendo el cargo que
+    se acaba de crear — mismo mecanismo que Registrar pagos/Llaves."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="La Regina")
+    conn.commit()
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    panel = _PanelCargosEspeciales(conn)
+    qtbot.addWidget(panel)
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.combo_subtipo.setCurrentIndex(panel.combo_subtipo.findData("Ítem libre"))
+    panel.campo_concepto.setText("ajuste manual")
+    panel.spin_monto.setValue(1500)
+    panel._crear()
+
+    assert len(copiado) == 1
+    assert "DETALLE RESERVA" in copiado[0]
+
+
+def test_crear_cargo_especial_a_categoria_r_no_toca_el_portapapeles(qtbot, conn, monkeypatch):
+    _preparar(conn)
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    panel = _PanelCargosEspeciales(conn)
+    qtbot.addWidget(panel)
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.combo_subtipo.setCurrentIndex(panel.combo_subtipo.findData("Ítem libre"))
+    panel.campo_concepto.setText("ajuste manual")
+    panel.spin_monto.setValue(1500)
+    panel._crear()
+
+    assert copiado == []
 
 
 def test_crear_cargo_especial_periodo_mes_anterior_se_rechaza(qtbot, conn):

@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QDialog, QFrame, QLabel, QMessageBox, QWidget
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.gui.pantallas import llaves as llaves_modulo
 from app.gui.pantallas.llaves import (
     _PanelLlaves,
     _DialogoAcceso,
@@ -35,6 +36,15 @@ def _sin_dialogos_modales(monkeypatch):
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+
+
+def _monkeypatch_clipboard(monkeypatch):
+    copiado = []
+    monkeypatch.setattr(
+        llaves_modulo.QGuiApplication, "clipboard",
+        staticmethod(lambda: type("_C", (), {"setText": lambda self, t: copiado.append(t)})()),
+    )
+    return copiado
 
 
 def _crear_tipo_con_copia(conn, tipo="Unidad", valor_deposito_actual=3000):
@@ -667,6 +677,84 @@ def test_asignar_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
     pantalla._asignar()
 
     assert llamadas
+
+
+def test_asignar_llave_a_categoria_a_actualiza_el_portapapeles(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: cargar una llave a un profesional
+    categoría A tiene que dejar el "Detalle reserva" del período en
+    curso copiado en el portapapeles, incluyendo el depósito que se
+    acaba de registrar — mismo mecanismo que Registrar pagos/Cargos
+    especiales."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="La Regina")
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    conn.commit()
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+
+    def _asignar_con_deposito(self, *a, **k):
+        indice = self.combo_profesional.findData(id_profesional)
+        self.combo_profesional.setCurrentIndex(indice)
+        self.combo_deposito.setCurrentIndex(self.combo_deposito.findData("abonado"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAsignar, "exec", _asignar_con_deposito)
+    pantalla._asignar()
+
+    assert len(copiado) == 1
+    assert "DETALLE RESERVA" in copiado[0]
+    assert "Depósito por llave" in copiado[0]
+
+
+def test_asignar_llave_a_categoria_r_no_toca_el_portapapeles(qtbot, conn, monkeypatch):
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    conn.commit()
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+
+    def _asignar_con_deposito(self, *a, **k):
+        indice = self.combo_profesional.findData(id_profesional)
+        self.combo_profesional.setCurrentIndex(indice)
+        self.combo_deposito.setCurrentIndex(self.combo_deposito.findData("abonado"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAsignar, "exec", _asignar_con_deposito)
+    pantalla._asignar()
+
+    assert copiado == []
+
+
+def test_registrar_devolucion_a_categoria_a_actualiza_el_portapapeles(qtbot, conn, monkeypatch):
+    """Mismo mecanismo que al asignar: devolver una llave de un
+    profesional categoría A también deja el mensaje recién actualizado
+    (con el reintegro) en el portapapeles."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="La Regina")
+    _crear_tipo_con_copia(conn, valor_deposito_actual=3000)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+
+    def _asignar_con_deposito(self, *a, **k):
+        indice = self.combo_profesional.findData(id_profesional)
+        self.combo_profesional.setCurrentIndex(indice)
+        self.combo_deposito.setCurrentIndex(self.combo_deposito.findData("abonado"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAsignar, "exec", _asignar_con_deposito)
+    pantalla._asignar()
+    pantalla.tabla_movimientos.selectRow(0)
+
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    monkeypatch.setattr(_DialogoDevolucion, "exec", lambda self: QDialog.DialogCode.Accepted)
+    pantalla._registrar_devolucion()
+
+    assert len(copiado) == 1
+    assert "DETALLE RESERVA" in copiado[0]
 
 
 def test_registrar_devolucion_deshabilitado_sin_asignacion_abierta(qtbot, conn):
