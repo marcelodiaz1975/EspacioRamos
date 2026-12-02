@@ -91,6 +91,28 @@ def test_categorias_sin_liquidacion_propia_lanzan_error(conn, consultorio):
             calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
 
 
+def test_ajuste_saldo_atrasado_no_puede_calcularse_para_categoria_x(conn):
+    """Pedido explícito de la clienta: el recargo por saldo atrasado
+    (`ajuste_saldo_atrasado`, 3% sobre `SaldoCuentaAnterior` fuera de
+    tolerancia) solo puede aplicarse a categoría R, nunca a X. Caso
+    testigo X39 Casagrande: investigado contra su base real, el recargo
+    se calculó y acreditó MIENTRAS todavía era categoría R (antes del
+    pase a X) — estructuralmente no hay forma de que vuelva a calcularse
+    para ella una vez que es X, porque `calcular_liquidacion` (la ÚNICA
+    función que calcula `ajuste_saldo_atrasado` en todo el sistema,
+    confirmado por búsqueda — ningún otro módulo lo toca) rechaza con
+    `ValueError` cualquier categoría fuera de `CATEGORIAS_CON_
+    LIQUIDACION_MENSUAL = ("R",)` antes de llegar a calcular nada. Este
+    test deja esa garantía explícita y nombrada, con un saldo anterior
+    grande de sobra para disparar el recargo si el guardarraíl no
+    existiera."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="X", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    with pytest.raises(ValueError):
+        calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+
+
 def test_bruto_y_subtotal_reserva(conn, consultorio):
     id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
     liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)

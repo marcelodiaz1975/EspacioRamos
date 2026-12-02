@@ -3507,3 +3507,75 @@ esos registros históricos. Se le preguntó en el chat si de verdad
 quiere ese borrado y, si es así, con qué margen de antigüedad — queda
 pendiente de su respuesta antes de tocar código para esa parte.
 
+### Seguimiento: "los ajustes por saldos atrasados solo a R, no a X" + volumen de datos acumulados
+
+Dos preguntas de la clienta sobre lo de arriba, en el mismo hilo:
+
+> "Los ajustes por saldos atrasados solo se hacen a profesionales
+> categoría R, a los X no. Corregir.
+>
+> Cuanto puede ocupar y/o alentizar el sistema la acumulación de
+> registros de reservas aisladas y regulares por mucho tiempo..?
+> Mucho tiempo puede ser años."
+
+**El recargo ya es exclusivo de R — no era un bug, confirmado contra la
+base real**: `ajuste_saldo_atrasado` (el 3% recargo) solo se calcula
+DENTRO de `calcular_liquidacion` (`app/negocio/liquidaciones.py`) —
+confirmado por búsqueda que ningún otro módulo del sistema (`avance_
+mes.py`, `pagos.py`, `liquidacion_simulada.py`) lo toca ni lo recalcula
+por su cuenta. Esa función rechaza con `ValueError` cualquier categoría
+fuera de `CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)` antes de llegar
+a calcular nada — estructuralmente IMPOSIBLE que se compute para X (ni
+para A/B/E/C). Reconstruyendo la cronología exacta de X39 Casagrande
+contra la base real (`LiquidacionEmitida`/`HistorialPagos`, por
+timestamp): los dos últimos regenerados de diciembre con el recargo ya
+incluido (`MontoGenerado≈1267`) se generaron el 2026-12-01 a las 11:05
+y 12:12 — ambos TUVIERON que correr con ella todavía categoría R (si
+ya hubiera sido X, `calcular_liquidacion` habría tirado `ValueError` y
+no habría ninguna fila nueva). El pago que registra el saldo pendiente
+se cargó recién a las 19:22 ese mismo día, y el pase a X39 ocurrió en
+algún momento después de eso — nunca antes de que el recargo ya
+estuviera acreditado como R. El $1.267 pendiente es dinero real debido
+(el recargo ya corrido mientras era R, que su pago del monto viejo del
+PDF no llegó a cubrir), no un cargo que el sistema le siga aplicando
+ahora que es X.
+
+Test nuevo en `tests/test_liquidaciones.py`:
+`test_ajuste_saldo_atrasado_no_puede_calcularse_para_categoria_x` (un
+X con `SaldoCuentaAnterior=42224`, el mismo monto real del caso, de
+sobra para disparar el recargo si el guardarraíl no existiera, confirma
+`ValueError`) — deja la garantía explícita y nombrada para este caso
+puntual, más allá del test genérico preexistente (`test_categorias_
+sin_liquidacion_propia_lanzan_error`, que ya cubre las 5 categorías sin
+liquidación propia). pyflakes limpio. Suite de `test_liquidaciones.py`:
+69 passed.
+
+**Volumen de datos acumulados (sin cambio de código, respondido en el
+chat):** investigado el tamaño real de una base de producción (~200
+profesionales, 209 `ReservaRegular` activas, 151 `ReservaAislada`,
+2124 `LiquidacionEmitida` — ~0,6 MB el archivo completo) y confirmado
+que NINGUNA de las dos tablas de reservas tiene un índice propio más
+allá de la clave primaria (`CREATE INDEX` no aparece ni una vez en
+`schema.sql`) — cualquier consulta que filtre por `IdProfesional`/
+`Fecha`/`IdConsultorio` hace un escaneo completo de la tabla. Dicho
+esto, SQLite escanea una tabla de texto/números simple a una velocidad
+muy alta (decenas de miles de filas por milisegundo en hardware
+moderno): aun con varios años de `ReservaAislada` acumulada (la que
+más crece, una fila por turno puntual — a un ritmo generoso de
+decenas por profesional por año, unos pocos miles de filas al año en
+total) el archivo seguiría pesando unos pocos MB y cada consulta
+puntual tardaría milisegundos, no segundos. `ReservaRegular` crece
+mucho más lento (una fila por horario fijo que se da de alta o se
+corrige, no por ocurrencia semanal). La tabla que de verdad crece más
+rápido en la práctica es `LiquidacionEmitida` (una fila por cada
+reemisión/regeneración, no solo una por mes — la base real ya tiene
+2124 filas) — por lejos la candidata a pesar más con el tiempo, aunque
+tampoco representa un problema real a la escala de MB/filas que
+maneja este sistema. Conclusión: ningún volumen de años de uso normal
+de este sistema (reservas + liquidaciones) llega a un tamaño o
+velocidad de consulta que vaya a notarse — si alguna vez se nota una
+pantalla lenta, la solución apropiada sería sumar índices puntuales a
+las columnas que se filtran seguido (`IdProfesional`, `Fecha`), no
+purgar datos históricos. No hace falta ningún cambio de código ni de
+schema para esto hoy.
+
