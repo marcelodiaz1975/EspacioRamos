@@ -644,7 +644,8 @@ def test_tarjeta_estadisticas_principales_muestra_las_lineas_de_las_tres_seccion
     for etiqueta in (
         "Monto neto reservas regulares:", "Descuentos por feriados no trabajados:",
         "Descuentos por vacaciones:", "Descuentos por licencias:", "Reservas aisladas:",
-        "Feriados trabajados:", "Cargos especiales:", "Cuotas de planes de pago:", "Otros ajustes:",
+        "Feriados trabajados mes anterior:", "Feriados trabajados mes en curso:",
+        "Cargos especiales:", "Cuotas de planes de pago:", "Otros ajustes:",
         "Total liquidado mes en curso:",
         "Horas aisladas por fuera de la liquidación:", "Reservas extraordinarias por fuera de la liquidación:",
         "Otros conceptos por fuera de la liquidación:", "Gastos operativos:", "Balance del negocio:",

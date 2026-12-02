@@ -234,11 +234,22 @@ class DesgloseLiquidaciones:
     descuento_vacaciones: float
     descuento_licencias: float
     aisladas_en_liquidaciones: float
-    feriados_trabajados: float
+    # Pedido explícito de la clienta, conciliando este cuadrito contra su
+    # propia planilla ("si una reserva aislada cae en un feriado...
+    # estaría bueno hacer el desglose"): separado por mes para poder
+    # cruzarlo con sus columnas "Feriados nov"/"Feriado dic" — antes era
+    # un solo número que mezclaba las dos cosas, sin que se pudiera
+    # distinguir cuál mes aportó cada parte.
+    feriados_trabajados_mes_anterior: float
+    feriados_trabajados_mes_en_curso: float
     cargos_especiales: float
     cuotas_planes_pago: float
     otros_ajustes: float
     cobrado_r: float
+
+    @property
+    def feriados_trabajados(self) -> float:
+        return self.feriados_trabajados_mes_anterior + self.feriados_trabajados_mes_en_curso
 
     @property
     def total(self) -> float:
@@ -301,7 +312,8 @@ def _desglose_liquidaciones_periodo(conn: sqlite3.Connection, periodo: str) -> D
     descuento_vacaciones = 0.0
     descuento_licencias = 0.0
     aisladas_en_liquidaciones = 0.0
-    feriados_trabajados = 0.0
+    feriados_trabajados_mes_anterior = 0.0
+    feriados_trabajados_mes_en_curso = 0.0
     cargos_especiales = 0.0
     cuotas_planes_pago = 0.0
     otros_ajustes = 0.0
@@ -315,14 +327,18 @@ def _desglose_liquidaciones_periodo(conn: sqlite3.Connection, periodo: str) -> D
         descuento_feriados -= (liq.total_descuento_feriados + liq.total_descuento_no_laborables)
         descuento_vacaciones -= liq.total_descuento_vacaciones
         descuento_licencias -= liq.total_descuento_licencias
-        for item in liq.aisladas_mes_anterior + liq.aisladas_mes_en_curso:
+        for item in liq.aisladas_mes_anterior:
             if es_feriado_relevante(conn, item.fecha):
-                feriados_trabajados += item.monto
+                feriados_trabajados_mes_anterior += item.monto
             else:
                 aisladas_en_liquidaciones += item.monto
-        feriados_trabajados += (
-            liq.total_feriados_trabajados_mes_anterior + liq.total_feriados_trabajados_mes_en_curso
-        )
+        for item in liq.aisladas_mes_en_curso:
+            if es_feriado_relevante(conn, item.fecha):
+                feriados_trabajados_mes_en_curso += item.monto
+            else:
+                aisladas_en_liquidaciones += item.monto
+        feriados_trabajados_mes_anterior += liq.total_feriados_trabajados_mes_anterior
+        feriados_trabajados_mes_en_curso += liq.total_feriados_trabajados_mes_en_curso
         cargos_especiales += liq.total_cargos_especiales
         cuotas_planes_pago += liq.total_cuotas_plan
         otros_ajustes += (
@@ -339,7 +355,9 @@ def _desglose_liquidaciones_periodo(conn: sqlite3.Connection, periodo: str) -> D
     return DesgloseLiquidaciones(
         monto_neto_reservas_regulares=monto_neto_reservas_regulares, descuento_feriados=descuento_feriados,
         descuento_vacaciones=descuento_vacaciones, descuento_licencias=descuento_licencias,
-        aisladas_en_liquidaciones=aisladas_en_liquidaciones, feriados_trabajados=feriados_trabajados,
+        aisladas_en_liquidaciones=aisladas_en_liquidaciones,
+        feriados_trabajados_mes_anterior=feriados_trabajados_mes_anterior,
+        feriados_trabajados_mes_en_curso=feriados_trabajados_mes_en_curso,
         cargos_especiales=cargos_especiales, cuotas_planes_pago=cuotas_planes_pago,
         otros_ajustes=otros_ajustes, cobrado_r=cobrado_r,
     )
