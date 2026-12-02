@@ -271,12 +271,21 @@ def mensaje_situacion_5(conn: sqlite3.Connection, id_profesional: int, periodo: 
 
 def mensaje_envio_liquidacion(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> str:
     """Mensaje 4 (DC-03): acompaña el PDF de liquidación. Asignado a
-    verde/violeta/gris (botón) y verde/naranja/rojo/violeta/gris (check).
-    Editable (clave `mensaje_envio_liquidacion`)."""
-    _profesional_r(conn, id_profesional)
+    verde/violeta/gris (botón) y verde/naranja/rojo/violeta/gris/marrón
+    (check). Editable (clave `mensaje_envio_liquidacion`).
+
+    Pedido explícito de la clienta: sumar el tratamiento + nombre
+    completo del profesional, en negrita e itálica, antes del cuerpo
+    del mensaje — mismo criterio de armado "Tratamiento NombrePila
+    Apellido" ya usado en otros lugares del sistema (Placas, el pie de
+    los PDF, etc.), sin tratar de extraerlo a un helper compartido."""
+    profesional = _profesional_r(conn, id_profesional)
     anio, mes = periodo.split("-")
+    partes_nombre = [p for p in (profesional["Tratamiento"], profesional["NombrePila"], profesional["Apellido"]) if p]
     plantilla = resolver_plantilla(conn, "mensaje_envio_liquidacion", DEFAULT_ENVIO_LIQUIDACION)
-    return sustituir_variables(plantilla, {"mes": f"{mes_texto(int(mes)).upper()} {anio}"})
+    return sustituir_variables(plantilla, {
+        "nombre_completo": " ".join(partes_nombre), "mes": f"{mes_texto(int(mes)).upper()} {anio}",
+    })
 
 
 def mensaje_plazo_extendido(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> str:

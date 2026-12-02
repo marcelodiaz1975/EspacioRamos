@@ -459,6 +459,50 @@ def test_dialogo_saldo_actual_muestra_el_combinado_sin_fila_de_saldo_total(qtbot
     assert "Saldo total" not in etiquetas
 
 
+def test_al_editar_saldo_anterior_el_combinado_lo_sigue_en_vivo(qtbot, conn):
+    """Bug real reportado por la clienta (casos testigo R81 Matesanz/R2
+    Portillo): corregir "Saldo cuenta anterior" en el diálogo dejaba
+    "Saldo cuenta actual" (el combinado) con el valor viejo, calculado
+    solo al abrir — confirma que ahora lo sigue en vivo, por la misma
+    diferencia, mientras el operador no toque el combinado a mano."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Matesanz", SaldoCuentaActual=207292, SaldoCuentaAnterior=81236,
+    )
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    _al_abrir_dialogo(dialogo)
+    assert float(dialogo._entradas["SaldoCuentaActual"].text()) == pytest.approx(288528)
+
+    dialogo._entradas["SaldoCuentaAnterior"].setText("39012")
+    dialogo._entradas["SaldoCuentaAnterior"].editingFinished.emit()
+
+    assert float(dialogo._entradas["SaldoCuentaActual"].text()) == pytest.approx(246304)
+
+
+def test_editar_saldo_anterior_sin_tocar_el_combinado_preserva_el_bucket_del_periodo_en_curso(qtbot, conn):
+    """Punta a punta del mismo caso: corregir solo "Saldo cuenta
+    anterior" y guardar sin tocar el combinado tiene que dejar el
+    bucket crudo del período en curso (`SaldoCuentaActual`) EXACTAMENTE
+    como estaba — antes de este fix, esa diferencia se le sumaba de
+    más por error."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Matesanz", SaldoCuentaActual=207292, SaldoCuentaAnterior=81236,
+    )
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    _al_abrir_dialogo(dialogo)
+
+    dialogo._entradas["SaldoCuentaAnterior"].setText("39012")
+    dialogo._entradas["SaldoCuentaAnterior"].editingFinished.emit()
+
+    valores = _al_guardar_profesional(dialogo.valores(), registro, conn)
+
+    assert valores["SaldoCuentaAnterior"] == pytest.approx(39012)
+    assert valores["SaldoCuentaActual"] == pytest.approx(207292)  # bucket del período en curso intacto
+
+
 def test_dialogo_saldo_actual_de_un_profesional_nuevo_arranca_en_cero(qtbot, conn):
     dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
     assert float(dialogo._entradas["SaldoCuentaActual"].text()) == pytest.approx(0)

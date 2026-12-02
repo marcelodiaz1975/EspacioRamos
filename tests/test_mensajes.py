@@ -306,6 +306,17 @@ def test_mensaje_envio_liquidacion_menciona_el_mes(conn, consultorio):
     assert "MENSAJE AUTOMATICO" in texto
 
 
+def test_mensaje_envio_liquidacion_incluye_tratamiento_y_nombre_completo(conn, consultorio):
+    """Pedido explícito de la clienta: el mensaje que acompaña el PDF de
+    liquidación (compartido por verde/amarillo/marrón/naranja/rojo/gris,
+    ver `app.gui.pantallas.mensajeria._texto_para_boton`) suma una línea
+    en negrita e itálica con el tratamiento y nombre completo del
+    profesional, antes del cuerpo habitual."""
+    id_prof = _crear_regular(conn, consultorio, Tratamiento="Lic.", NombrePila="Juana")
+    texto = mensaje_envio_liquidacion(conn, id_prof, PERIODO)
+    assert "*_Lic. Juana Test_*" in texto
+
+
 def test_mensaje_agradecimiento_transferencia_usa_el_apodo(conn, consultorio):
     """Pedido explícito de la clienta: al registrar un pago por
     transferencia, el texto de agradecimiento usa el mismo criterio de

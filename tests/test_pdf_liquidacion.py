@@ -799,6 +799,23 @@ def test_aislada_fuera_de_un_feriado_sigue_aclarando_el_mes(conn, profesional, c
     assert "feriado" not in concepto
 
 
+def test_horas_aisladas_plural_del_mes_anterior_usa_el_verbo_en_plural(conn, profesional, consultorio):
+    """Bug real reportado por la clienta, con PDF real adjunto para
+    mostrar el caso: un bloque de más de una hora del mes anterior
+    (verbo "trabajada") decía "Horas aisladas trabajada en
+    noviembre..." — la palabra ya pasaba a plural ("Horas aisladas")
+    pero el verbo se quedaba fijo en singular. Confirma que ahora
+    concuerda: "Horas aisladas trabajadas en julio..."."""
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=profesional, IdConsultorio=consultorio, Fecha="2026-07-10",
+        HoraInicio=9, HoraFin=11, Estado="Confirmada", AplicaRecargo=0,
+    )
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    items = _items_cuenta(conn, liquidacion, _mapa_consultorios(conn), {}, "agosto", "julio")
+    concepto = next(c for c, _, _ in items if "10/7" in c)
+    assert concepto.startswith("Horas aisladas trabajadas en julio: ")
+
+
 def test_hora_aislada_omite_el_edificio_con_un_solo_edificio_en_el_documento(conn, profesional, consultorio, tmp_path):
     """#38: el edificio solo se aclara cuando el documento referencia más
     de uno — con una sola aislada, en el MISMO edificio que la reserva

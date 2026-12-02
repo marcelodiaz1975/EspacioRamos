@@ -170,6 +170,7 @@ DEFAULT_SITUACION_5 = (
 DEFAULT_ENVIO_LIQUIDACION = (
     "*MENSAJE AUTOMATICO*\n"
     "_(no es necesario responder)_\n\n"
+    "*_{nombre_completo}_*\n\n"
     "* Se adjunta liquidación correspondiente al mes de *{mes}*\n"
     "* Abrir el archivo al recibirlo para que quede en guardado en el teléfono\n"
     "* Revisar el contenido, por cualquier duda comunicarse con el administrador"
@@ -284,7 +285,7 @@ MENSAJES_EDITABLES: list[PlantillaMensaje] = [
     ),
     PlantillaMensaje(
         "mensaje_envio_liquidacion", "Mensaje que acompaña el PDF de liquidación",
-        DEFAULT_ENVIO_LIQUIDACION, ("mes",),
+        DEFAULT_ENVIO_LIQUIDACION, ("nombre_completo", "mes"),
     ),
     PlantillaMensaje(
         "mensaje_plazo_extendido", "Plazo de pago extendido vigente (color Violeta)",

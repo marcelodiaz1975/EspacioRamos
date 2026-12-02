@@ -482,6 +482,47 @@ def _al_abrir_dialogo(dialogo) -> None:
     else:
         campo_saldo_actual.setText(str(0.0))
 
+    # Bug real reportado por la clienta (casos testigo R81 Matesanz/R2
+    # Portillo): "Saldo cuenta actual" (el combinado de arriba) se
+    # calcula UNA sola vez al abrir el diálogo — si el operador corrige
+    # "Saldo cuenta anterior" (el campo crudo) sin tocar también el
+    # combinado, ese campo se queda mostrando el valor VIEJO. Al
+    # guardar, `_al_guardar_profesional` resuelve el bucket crudo nuevo
+    # como `combinado_mostrado - nuevo_anterior` — con el combinado
+    # desactualizado, la diferencia que se le restó al anterior termina
+    # sumándosele de más al bucket del período en curso (el combinado
+    # final no cambia, pero el crudo queda corrompido — caso real:
+    # $42224 de la corrección del saldo anterior de Matesanz terminaron
+    # acreditados de más en "Saldo cuenta actual", y el Centro de
+    # mensajería/la ficha mostraban un combinado que ya no coincidía con
+    # el total de la liquidación recién emitida).
+    #
+    # Fix: mientras el operador edite "Saldo cuenta anterior" en el
+    # mismo diálogo, el combinado lo sigue en vivo por la misma
+    # diferencia — así el bucket del período en curso queda preservado
+    # salvo que el operador TAMBIÉN pise el combinado a mano después
+    # (ese valor nuevo gana, igual que siempre — `editingFinished` en
+    # vez de cada tecla, para no interrumpir mientras todavía está
+    # escribiendo un número negativo o incompleto).
+    campo_saldo_anterior = dialogo._entradas["SaldoCuentaAnterior"]
+
+    def _texto_a_numero(campo) -> float:
+        try:
+            return float(campo.text() or 0.0)
+        except ValueError:
+            return 0.0
+
+    ultimo_anterior = [_texto_a_numero(campo_saldo_anterior)]
+
+    def _seguir_combinado_al_cambiar_anterior() -> None:
+        anterior_nuevo = _texto_a_numero(campo_saldo_anterior)
+        diferencia = anterior_nuevo - ultimo_anterior[0]
+        if diferencia:
+            campo_saldo_actual.setText(str(_texto_a_numero(campo_saldo_actual) + diferencia))
+        ultimo_anterior[0] = anterior_nuevo
+
+    campo_saldo_anterior.editingFinished.connect(_seguir_combinado_al_cambiar_anterior)
+
     # Pedido explícito de la clienta: el selector de "Plazo de pago
     # extendido" arranca MOSTRANDO el día 7 del mes/año del período
     # OPERATIVO vigente al abrir su calendario (no el 1900 de "(sin

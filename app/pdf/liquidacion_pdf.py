@@ -273,6 +273,13 @@ def _texto_aislada(
     # el bloque dura más de una hora (ej. "de 9 a 11hs"), en vez de
     # "Hora aislada" fijo sin importar la duración real del bloque.
     palabra = "Horas aisladas" if (item.hora_fin - item.hora_inicio) > 1 else "Hora aislada"
+    # Bug real reportado por la clienta: con `palabra` en plural
+    # ("Horas aisladas") el verbo quedaba fijo en singular
+    # ("trabajada"), dando "Horas aisladas trabajada en..." — concuerda
+    # el número del verbo con el de `palabra` ("a trabajar" es
+    # invariante, no hace falta tocarlo).
+    if palabra == "Horas aisladas" and verbo == "trabajada":
+        verbo = "trabajadas"
     concepto = getattr(item, "item_extraordinario", None) or f"{palabra} {verbo}"
     # Pedido explícito de la clienta: cuando la aislada cae en un día
     # feriado/no laborable (la única alternativa que tiene el sistema

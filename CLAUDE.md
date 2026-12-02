@@ -3742,3 +3742,139 @@ se le da al profesional un `SaldoCuentaAnterior` real (no $0) para que
 la liquidación nunca caiga en el guardarraíl. Suite de `test_
 catalogos.py`: 60 passed.
 
+## PDF: plural "trabajada" → "trabajadas" en horas aisladas de más de una hora
+
+Pedido explícito de la clienta, con PDF real adjunto para mostrar el
+caso:
+
+> "Dice en uno de los archivos 'Horas aisladas trabajada en
+> noviembre...', tendría que decir 'Horas aisladas trabajadas en
+> noviembre...'. Corregir el plural del trabajada/s."
+
+`_texto_aislada` (`app/pdf/liquidacion_pdf.py`) ya pasaba la PALABRA a
+plural ("Horas aisladas") cuando el bloque dura más de una hora, pero
+el VERBO ("trabajada") se quedaba fijo en singular — nunca concordaban
+entre sí. Fix: si `palabra` es plural y `verbo == "trabajada"`, pasa a
+"trabajadas" ("a trabajar", el otro verbo posible, es invariante — no
+hace falta tocarlo).
+
+Test nuevo en `tests/test_pdf_liquidacion.py`:
+`test_horas_aisladas_plural_del_mes_anterior_usa_el_verbo_en_plural`.
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 58 passed.
+
+## Centro de mensajería: mensaje compartido (verde/amarillo/marrón/naranja/rojo/gris) suma tratamiento + nombre completo
+
+Pedido explícito de la clienta, con el formato exacto pedido:
+
+> "Quiero que le agregues el tratamiento y nombre completo del
+> profesional [al mensaje que acompaña la liquidación], quedaría con
+> este formato: *MENSAJE AUTOMATICO* _(no es necesario responder)_
+> *_{tratamiento nombre apellido}_* * Se adjunta liquidación..."
+
+`mensaje_envio_liquidacion` (`app/negocio/mensajes.py`) — el mensaje
+compartido por verde/amarillo/marrón/naranja/rojo/gris (`_texto_para_
+boton`, ver rondas anteriores "Centro de mensajería: unificar texto
+rojo/naranja..."/"...nuevo marrón para R") — suma la variable nueva
+`{nombre_completo}` ("Tratamiento NombrePila Apellido", mismo armado
+`[p for p in (...) if p]` ya usado sin extraer a un helper compartido
+en Placas/`panel_control.py`/`reservas.py`/etc.) a `DEFAULT_ENVIO_
+LIQUIDACION` (`app/negocio/plantillas_texto.py`), en negrita+itálica
+("*_..._*", formato WhatsApp), entre el encabezado y el cuerpo. Editable
+desde Textos del sistema como cualquier otra plantilla — `MENSAJES_
+EDITABLES` suma `"nombre_completo"` a sus variables declaradas.
+
+Test nuevo en `tests/test_mensajes.py`: `test_mensaje_envio_
+liquidacion_incluye_tratamiento_y_nombre_completo`. Los tests
+existentes de `test_gui_mensajeria.py` que solo verifican `"Se adjunta
+liquidación" in texto` (naranja/rojo/amarillo/marrón, ver rondas
+anteriores) siguen pasando sin tocarlos — la línea nueva no les afecta
+esa aserción. pyflakes limpio en `app/negocio/mensajes.py`/
+`plantillas_texto.py` y el archivo de test. Suite conjunta de `test_
+mensajes.py`/`test_plantillas_texto.py`/`test_gui_mensajeria.py`: 167
+passed.
+
+## Profesionales: bug real — editar "Saldo cuenta anterior" sin tocar el combinado corrompía el bucket del período en curso
+
+Bug real reportado por la clienta, casos testigo R81 Matesanz y R2
+Portillo:
+
+> "Caso Matesanz R81: Ajuste su saldo anterior para generar una nueva
+> liquidación, el archivo generado es por un total de $304974
+> (correcto), pero en el centro de mensajería y en la cuenta del
+> profesional veo que el saldo actual es de $347198.
+>
+> Caso Portillo R2: Saldo de cuenta actual quedó como -$10953 en el
+> centro de mensajería y en la saldo actual del profesional como el
+> caso anterior. Liquidación generada por $90846 (correcta)."
+
+Investigado contra la base real adjunta: confirmado en los dos casos
+que el PDF/la liquidación están bien (`total = SaldoCuentaAnterior +
+MontoGenerado` de la última emisión coincide exacto con lo que dice la
+clienta: Matesanz -752+305726=304974, Portillo -2211+93057=90846), pero
+el campo crudo `SaldoCuentaActual` de cada uno (347950 y -8742) ya NO
+coincide con lo que haría falta para que el combinado mostrado
+(`saldo_actual_mostrado`, Centro de mensajería y la ficha) diera ese
+mismo total — está inflado/corrido por exactamente la diferencia entre
+el `SaldoCuentaAnterior` viejo y el nuevo que la clienta tipeó.
+
+**Causa raíz:** `_al_abrir_dialogo` (`app/gui/pantallas/profesionales.
+py`) calcula el texto de "Saldo cuenta actual" (el combinado editable,
+de la ronda "campo 'Saldo cuenta actual' edita el combinado") UNA SOLA
+VEZ al abrir el diálogo, con `saldo_actual_mostrado(conn, registro)` —
+nunca se vuelve a tocar. Si el operador corrige el campo SEPARADO
+"Saldo cuenta anterior" (el crudo, "lo que quedó del mes anterior")
+pero no toca también "Saldo cuenta actual" (porque no hay ningún
+motivo visible para hacerlo — ese campo ya muestra "el número
+correcto" a simple vista), `_al_guardar_profesional` resuelve el
+bucket crudo nuevo como `combinado_mostrado - nuevo_anterior`. Con el
+combinado desactualizado (todavía calculado contra el anterior VIEJO),
+esa resta termina sumándole al bucket del período en curso la MISMA
+diferencia que se le restó al anterior — el combinado que queda
+guardado no cambia un centavo (sigue siendo el viejo), pero el campo
+crudo se corrompe en silencio por esa diferencia completa. Caso real
+de Matesanz: antes de su corrección, `SaldoCuentaAnterior` tenía un
+remanente de $41472 (el arrastre de un overcharge histórico de
+$42224 ya documentado en una ronda anterior, "R81 Matesanz: ...
+corrección manual pendiente") — al corregirlo a -$752 (la baja de esos
+mismos $42224) sin retocar "Saldo cuenta actual", esos $42224 quedaron
+sumados de más al bucket del período en curso.
+
+**Fix:** mientras el operador edite "Saldo cuenta anterior" en el
+mismo diálogo, "Saldo cuenta actual" (el combinado) lo sigue EN VIVO
+por la misma diferencia (`editingFinished`, no cada tecla — para no
+interrumpir mientras todavía está escribiendo un número negativo o
+incompleto) — así el bucket del período en curso queda preservado
+salvo que el operador TAMBIÉN pise el combinado a mano después (ese
+valor nuevo gana, igual que siempre, mismo criterio que ya regía para
+la alerta de ajuste manual de #127).
+
+Tests nuevos en `tests/test_profesionales.py`: `test_al_editar_saldo_
+anterior_el_combinado_lo_sigue_en_vivo` (confirma que el campo
+combinado se actualiza solo al perder el foco de "Saldo cuenta
+anterior"), `test_editar_saldo_anterior_sin_tocar_el_combinado_
+preserva_el_bucket_del_periodo_en_curso` (de punta a punta: edita solo
+el anterior, guarda, confirma que el bucket crudo del período en curso
+queda exactamente igual que antes — el bug que reproducía esto a mano,
+revirtiendo el fix, deja el bucket corrompido). pyflakes limpio en
+`app/gui/pantallas/profesionales.py` y el archivo de test. Suite de
+`test_profesionales.py`: 94 passed, 1 failed — el ya documentado de
+calibración de fuentes del sandbox, ajeno a esta ronda. Suite conjunta
+de `test_liquidaciones.py`/`test_pagos.py`/`test_gui_pagos.py`: 338
+passed (total de las 4 suites), mismo único fallo pre-existente.
+
+**Corrección de los datos ya corrompidos (no un cambio de código, una
+acción puntual para la clienta):** con el fix ya aplicado, para que el
+combinado vuelva a coincidir con la última liquidación emitida alcanza
+con reabrir la ficha de cada profesional, dejar "Saldo cuenta anterior"
+tal cual está (ya es el valor correcto en los dos casos) y escribir en
+"Saldo cuenta actual" el total de la liquidación recién emitida en vez
+del valor viejo que todavía muestra:
+- R81 Matesanz: escribir **$304974** en "Saldo cuenta actual" (hoy
+  muestra $347198) y guardar.
+- R2 Portillo: escribir **$90846** en "Saldo cuenta actual" (hoy
+  muestra -$10953) y guardar.
+
+Con el fix aplicado, guardar así deja el bucket crudo del período en
+curso en el valor correcto (305726 y 93057 respectivamente, el mismo
+`MontoGenerado` de la última emisión) sin tocar nada más.
+
