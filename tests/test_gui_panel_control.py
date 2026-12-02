@@ -73,6 +73,30 @@ def test_panel_avance_periodo_reiniciar_no_rompe_y_refresca(qtbot, conn):
     pantalla.panel_avance.reiniciar()  # no debe lanzar ninguna excepción
 
 
+def test_panel_avance_periodo_showevent_refresca_estadisticas(qtbot, conn):
+    """Pedido explícito de la clienta: cualquier movimiento sobre el mes
+    en curso tiene que verse reflejado acá al volver a entrar a la
+    pantalla, sin tener que salir y reabrir el sistema entero —
+    `showEvent` (volver a mostrar la solapa) antes solo reponía el
+    foco, nunca llamaba a `actualizar()` (eso quedaba reservado a F5).
+    Confirma que, con el fix, un profesional R nuevo con saldo real
+    (cargado DESPUÉS de construir la pantalla) ya se refleja en
+    "Total liquidado mes en curso" al re-mostrar la solapa, sin F5."""
+    from PySide6.QtGui import QShowEvent
+
+    pantalla = PanelControl(conn)
+    qtbot.addWidget(pantalla)
+    texto_inicial = pantalla.panel_avance.etiqueta_total_liquidado.text()
+
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Test", SaldoCuentaAnterior=5000,
+    )
+
+    QApplication.sendEvent(pantalla.panel_avance, QShowEvent())
+
+    assert pantalla.panel_avance.etiqueta_total_liquidado.text() != texto_inicial
+
+
 def test_panel_importacion_reiniciar_limpia_archivo_y_resultados(qtbot, conn):
     """F5: `_PanelImportacion` no tenía ningún `reiniciar()` — volvía a
     mostrar el archivo/resultados de la última importación aunque se

@@ -2,7 +2,7 @@
 general" y "Estadísticas varias" — ver CLAUDE.md y el docstring de
 app/gui/pantallas/estadisticas.py."""
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox, QTabWidget, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QTabWidget, QWidget
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
@@ -160,6 +160,36 @@ def test_historial_general_boton_actualizar_vuelve_a_por_mes(qtbot, conn):
     assert panel.check_por_mes.isChecked()
 
 
+def test_historial_general_showevent_refresca_el_mes_en_curso(qtbot, conn):
+    """Mismo pedido que en `_PanelEstadisticasVarias`: `historial_
+    general` calcula el mes en curso en vivo (ver su docstring) —
+    confirma que una reserva regular cargada DESPUÉS de construir la
+    pantalla se refleja en esa fila al volver a entrar, sin F5."""
+    from PySide6.QtGui import QShowEvent
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(IdUnidad=id_unidad, NumeroConsultorio=1)
+    conn.commit()
+
+    pantalla = PantallaEstadisticas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_historial
+    assert panel.tabla.rowCount() == 1
+    texto_sin_reserva = panel.tabla.item(0, 2).text()
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Test")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=9, HoraFin=19, VigenciaInicio="2026-01-01",
+    )
+    conn.commit()
+
+    QApplication.sendEvent(panel, QShowEvent())
+
+    assert panel.tabla.item(0, 2).text() != texto_sin_reserva
+
+
 def test_historial_general_se_puede_ordenar_por_columna(qtbot, conn):
     generar_snapshot(conn, "2026-06")
     generar_snapshot(conn, "2026-07")
@@ -286,6 +316,43 @@ def test_estadisticas_varias_recalcula_al_elegir_un_filtro(qtbot, conn):
     fila_filtrada = panel.tabla.item(0, 2).text()
     assert fila_filtrada != fila_sin_filtro
     assert fila_filtrada == "0.0hs"
+
+
+def test_estadisticas_varias_showevent_refresca_sin_perder_los_filtros(qtbot, conn):
+    """Pedido explícito de la clienta: un movimiento sobre el mes en
+    curso hecho en OTRA pantalla tiene que verse acá al volver a
+    entrar — antes `showEvent` solo reponía el foco, nunca llamaba a
+    `actualizar()` (reservado a F5, que además resetea los filtros).
+    Confirma que, con el fix, una reserva regular cargada DESPUÉS de
+    construir la pantalla ya aparece sin F5, y que el filtro de rango
+    elegido a mano sigue intacto."""
+    from PySide6.QtGui import QShowEvent
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(IdUnidad=id_unidad, NumeroConsultorio=1)
+    conn.commit()
+
+    pantalla = PantallaEstadisticas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_varias
+    periodo = periodo_actual(conn)
+    panel.combo_desde.setCurrentIndex(panel.combo_desde.findData(periodo))
+    panel.combo_hasta.setCurrentIndex(panel.combo_hasta.findData(periodo))
+    assert panel.tabla.rowCount() == 1
+    texto_sin_reserva = panel.tabla.item(0, 2).text()
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Test")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=9, HoraFin=19, VigenciaInicio="2026-01-01",
+    )
+    conn.commit()
+
+    QApplication.sendEvent(panel, QShowEvent())
+
+    assert panel.combo_desde.currentData() == periodo  # el filtro elegido no se pisa
+    assert panel.tabla.item(0, 2).text() != texto_sin_reserva
 
 
 def test_estadisticas_varias_boton_actualizar_restablece_todos_los_filtros(qtbot, conn):

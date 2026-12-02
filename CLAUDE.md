@@ -3878,3 +3878,66 @@ Con el fix aplicado, guardar así deja el bucket crudo del período en
 curso en el valor correcto (305726 y 93057 respectivamente, el mismo
 `MontoGenerado` de la última emisión) sin tocar nada más.
 
+## General: Estadísticas/Balance/Panel de control no se refrescaban al volver a entrar, solo con F5 o reiniciando el sistema
+
+Pedido explícito de la clienta:
+
+> "Cada movimiento, ajuste de saldo, cargo especial, vacaciones, etc,
+> que se haga sobre el mes en curso debe refrescar la información de
+> las estadísticas, balance de negocio y vista previa del panel de
+> control. Tengo que salir del sistema y volver a entrar para que lo
+> haga."
+
+Investigado: la regla general de este sistema (ver "F5... distinto de
+`showEvent`" más arriba) es que volver a entrar a una solapa
+(`showEvent`) SÍ tiene que refrescar los datos calculados (solo F5
+además resetea los filtros) — confirmado que la mayoría de las
+pantallas ya lo hacen así (ej. `_PanelGastos` en `balance.py`, que ya
+llamaba a `actualizar()` en su `showEvent`). Pero cinco paneles
+quedaron con el `showEvent` incompleto: solo reponían el foco (mismo
+comentario copiado de pantalla a pantalla, "el foco pedido durante la
+construcción no alcanza a pegar..."), sin la línea de `actualizar()`
+que SÍ tienen sus propios `reiniciar()` (F5) — así que solo volvían a
+calcularse al F5 o al reconstruirse desde cero (`__init__`, o sea,
+cerrar y volver a abrir el sistema):
+
+- `_PanelAvancePeriodo` (Panel de control, `panel_control.py`) — el
+  cuadrito "Estadísticas principales mes en curso"/Balance/Control de
+  pagos que la clienta llama "vista previa del panel de control".
+- `_PanelHistorialGeneral`/`_PanelEstadisticasVarias` (Estadísticas,
+  `estadisticas.py`) — las dos ya calculan el mes en curso 100% en
+  vivo (ver sus propios docstrings), así que no hacía falta ningún
+  cambio de fondo, solo que `showEvent` las llamara.
+- `_PanelIngresos`/`_PanelResultado` (Balance del negocio,
+  `balance.py`) — mismo problema; `_PanelGastos`, la tercera solapa de
+  esta misma pantalla, ya estaba bien.
+
+**Fix:** en los cinco, `showEvent` suma `self.actualizar()` (en el
+mismo orden que `_PanelGastos`: actualizar antes de reponer el foco).
+`actualizar()` en los cinco lee los filtros/combos ACTUALES antes de
+recalcular (confirmado leyendo cada uno) — no resetea nada, así que no
+le pisa ninguna elección al operador, mismo criterio que ya regía para
+F5 en el resto del sistema.
+
+Tests nuevos: `tests/test_gui_panel_control.py`
+(`test_panel_avance_periodo_showevent_refresca_estadisticas` — un R
+nuevo con saldo real cargado DESPUÉS de construir la pantalla ya se ve
+en "Total liquidado mes en curso" al reenviar el `QShowEvent`, sin
+F5); `tests/test_gui_estadisticas.py`
+(`test_historial_general_showevent_refresca_el_mes_en_curso`,
+`test_estadisticas_varias_showevent_refresca_sin_perder_los_filtros` —
+esta última confirma además que el filtro de rango elegido a mano
+sigue intacto); `tests/test_gui_balance.py`
+(`test_ingresos_showevent_refresca_sin_perder_el_filtro` — una
+liquidación emitida DESPUÉS de construir la pantalla,
+`test_resultado_showevent_refresca_sin_perder_el_filtro` — un gasto
+operativo cargado después, las dos confirman que el alcance de
+ubicación/período elegido no se pisa).
+
+pyflakes limpio en `app/gui/pantallas/panel_control.py`/
+`estadisticas.py`/`balance.py` y los tres archivos de test. Suite
+conjunta de `test_gui_panel_control.py`/`test_gui_estadisticas.py`/
+`test_gui_balance.py`/`test_panel_control.py`/`test_estadisticas.py`/
+`test_estadisticas_pantalla.py`/`test_balance.py`/`test_main_window.
+py`: 291 passed, sin fallos nuevos.
+

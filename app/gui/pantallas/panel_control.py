@@ -420,8 +420,21 @@ class _PanelAvancePeriodo(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         """Mismo motivo que en Estadísticas/Liquidación/Reservas: el foco
         pedido durante la construcción no alcanza a "pegar" porque el
-        QTabWidget contenedor todavía no está mostrado en ese momento."""
+        QTabWidget contenedor todavía no está mostrado en ese momento.
+
+        Pedido explícito de la clienta: cualquier movimiento sobre el
+        mes en curso (un pago, un cargo especial, unas vacaciones...)
+        hecho en OTRA pantalla tiene que verse reflejado en los
+        cuadritos de esta solapa (estadísticas principales, balance,
+        etc.) al volver a entrar — antes solo se recalculaban en el
+        alta de la pantalla (`__init__`) o con F5 (`reiniciar`), nunca
+        al reingresar por `showEvent`, así que hacía falta cerrar y
+        volver a abrir el sistema entero para verlos al día. Esta
+        solapa no tiene ningún filtro propio que `actualizar()` pueda
+        pisarle al operador (ver `reiniciar`), así que llamarlo acá no
+        tiene ningún costado negativo."""
         super().showEvent(event)
+        self.actualizar()
         self.boton_backup.setFocus()
 
     def reiniciar(self) -> None:

@@ -240,8 +240,15 @@ class _PanelHistorialGeneral(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         """Mismo motivo que Reservas/Liquidación: el foco pedido durante
         la construcción no alcanza a "pegar" porque el QTabWidget
-        contenedor todavía no está mostrado en ese momento."""
+        contenedor todavía no está mostrado en ese momento.
+
+        Pedido explícito de la clienta: un movimiento sobre el mes en
+        curso hecho en otra pantalla tiene que verse acá al volver a
+        entrar, sin tener que cerrar y reabrir el sistema —
+        `actualizar()` ya recalcula leyendo el filtro actual
+        (`check_por_anio`), así que no le pisa nada al operador."""
         super().showEvent(event)
+        self.actualizar()
         self.check_por_mes.setFocus()
 
     def reiniciar(self) -> None:
@@ -337,7 +344,12 @@ class _PanelEstadisticasVarias(QWidget):
         self.actualizar()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Pedido explícito de la clienta: refrescar al volver a entrar
+        (no solo con F5/al alta) — `actualizar()` lee los cinco filtros
+        actuales (Desde/Hasta/Localidad en cascada), así que no le pisa
+        nada al operador."""
         super().showEvent(event)
+        self.actualizar()
         self.combo_desde.setFocus()
 
     def reiniciar(self) -> None:

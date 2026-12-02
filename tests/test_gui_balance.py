@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox, QTabWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QTabWidget
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
@@ -133,6 +133,46 @@ def test_ingresos_recalcula_al_cambiar_periodo(qtbot, conn):
     assert "$ 10.000,00" in panel.tabla.item(0, 1).text()
 
 
+def test_ingresos_showevent_refresca_sin_perder_el_filtro(qtbot, conn):
+    """Pedido explícito de la clienta: un movimiento sobre el mes en
+    curso (acá, emitir una liquidación) hecho en OTRA pantalla tiene
+    que verse reflejado al volver a entrar a esta solapa, sin F5 —
+    antes `showEvent` solo reponía el foco. `actualizar()` lee el
+    período/alcance de ubicación actuales, así que no le pisa nada al
+    operador que ya haya elegido un filtro."""
+    from PySide6.QtGui import QShowEvent
+
+    from app.negocio.liquidaciones import emitir_liquidacion
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraRegularActual=1000, ValorHoraAisladaActual=500,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Lo Veci")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01", VigenciaFin=None,
+    )
+    conn.commit()
+
+    pantalla = PantallaBalanceDelNegocio(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingresos
+    periodo = periodo_actual(conn)
+    panel.campo_periodo.set_periodo(periodo)
+    texto_sin_emitir = panel.tabla.item(0, 1).text()
+
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=periodo)
+    conn.commit()
+
+    QApplication.sendEvent(panel, QShowEvent())
+
+    assert panel.campo_periodo.periodo() == periodo  # el filtro elegido no se pisa
+    assert panel.tabla.item(0, 1).text() != texto_sin_emitir
+    assert panel.tabla.item(0, 1).text() != "$ 0,00"
+
+
 def test_resultado_arranca_en_el_periodo_actual_con_una_sola_fila(qtbot, conn):
     pantalla = PantallaBalanceDelNegocio(conn)
     qtbot.addWidget(pantalla)
@@ -175,6 +215,35 @@ def test_resultado_prorratea_gastos_generales_al_filtrar_por_consultorio(qtbot, 
     panel.combo_edificio.setCurrentIndex(panel.combo_edificio.findData(id_edificio_1))
     panel.combo_consultorio.setCurrentIndex(panel.combo_consultorio.findData(id_consultorio_1))
     assert "-$ 1.500,00" in panel.tabla.item(0, 2).text()
+
+
+def test_resultado_showevent_refresca_sin_perder_el_filtro(qtbot, conn):
+    """Mismo pedido que en Ingresos: un gasto operativo cargado DESPUÉS
+    de construir la pantalla tiene que verse reflejado al volver a
+    entrar, sin F5, y sin perder el alcance de ubicación ya elegido."""
+    from PySide6.QtGui import QShowEvent
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1")
+    obtener_repositorio(conn, "Consultorio").crear(IdUnidad=id_unidad, NumeroConsultorio=1)
+    conn.commit()
+
+    pantalla = PantallaBalanceDelNegocio(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_resultado
+    panel.combo_edificio.setCurrentIndex(panel.combo_edificio.findData(id_edificio))
+    texto_sin_gasto = panel.tabla.item(0, 2).text()
+
+    obtener_repositorio(conn, "GastoOperativo").crear(
+        Periodo=periodo_actual(conn), Categoria="Alquiler", Monto=3000, Alcance="Espacio general",
+    )
+    conn.commit()
+
+    QApplication.sendEvent(panel, QShowEvent())
+
+    assert panel.combo_edificio.currentData() == id_edificio  # el filtro elegido no se pisa
+    assert panel.tabla.item(0, 2).text() != texto_sin_gasto
+    assert "-$ 3.000,00" in panel.tabla.item(0, 2).text()
 
 
 def test_botones_historial_y_periodo_actual_tienen_los_estilos_correctos(qtbot, conn):

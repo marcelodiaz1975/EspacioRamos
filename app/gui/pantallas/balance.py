@@ -802,7 +802,12 @@ class _PanelIngresos(_PanelFiltrosMixin, QWidget):
         self._armar_ui()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Pedido explícito de la clienta: refrescar al volver a entrar
+        (no solo con F5/al alta) — `actualizar()` lee los filtros
+        actuales (Período/alcance de ubicación), así que no le pisa
+        nada al operador."""
         super().showEvent(event)
+        self.actualizar()
         self.campo_periodo.setFocus()
 
     def reiniciar(self) -> None:
@@ -863,7 +868,9 @@ class _PanelResultado(_PanelFiltrosMixin, QWidget):
         self._armar_ui()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Mismo motivo que `_PanelIngresos.showEvent`."""
         super().showEvent(event)
+        self.actualizar()
         self.campo_periodo.setFocus()
 
     def reiniciar(self) -> None:
