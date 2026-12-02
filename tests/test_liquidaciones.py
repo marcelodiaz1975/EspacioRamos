@@ -279,6 +279,53 @@ def test_plazo_extendido_vencido_vuelve_a_perder_descuento_y_recargar(conn, cons
     assert liquidacion.reversion_descuento == pytest.approx(liquidacion.bruto - liquidacion.subtotal_reserva)
 
 
+def test_recargo_pendiente_de_revertir_devuelve_el_recargo_de_la_ultima_emision_no_enviada(conn):
+    """Pedido explícito de la clienta (caso testigo X39 Casagrande): al
+    pasar un R a X, si la última liquidación del período (sin enviar)
+    ya le acreditó un recargo por saldo atrasado, hay que poder
+    recuperar ese importe para revertirlo del saldo."""
+    from app.negocio.liquidaciones import emitir_liquidacion, recargo_pendiente_de_revertir
+
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=3,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    _, liquidacion = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    assert liquidacion.ajuste_saldo_atrasado == pytest.approx(42224 * 0.03)
+
+    recargo = recargo_pendiente_de_revertir(conn, id_prof, PERIODO)
+
+    assert recargo == pytest.approx(liquidacion.ajuste_saldo_atrasado)
+
+
+def test_recargo_pendiente_de_revertir_da_cero_si_la_ultima_emision_ya_se_envio(conn):
+    """El recargo ya quedó comunicado en un documento real enviado — no
+    se revierte en silencio, queda para una corrección manual."""
+    from app.negocio.liquidaciones import emitir_liquidacion, marcar_estado_envio, recargo_pendiente_de_revertir
+
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=3,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    marcar_estado_envio(conn, id_profesional=id_prof, periodo=PERIODO, enviada=True)
+
+    assert recargo_pendiente_de_revertir(conn, id_prof, PERIODO) == 0.0
+
+
+def test_recargo_pendiente_de_revertir_da_cero_sin_ninguna_emision(conn):
+    from app.negocio.liquidaciones import recargo_pendiente_de_revertir
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    assert recargo_pendiente_de_revertir(conn, id_prof, PERIODO) == 0.0
+
+
 def test_dia_plazo_extendido_automatico_protege_aunque_no_este_materializado(conn, consultorio):
     """Bug real confirmado contra la base real de la clienta (R38/R54):
     `DiaPlazoExtendidoAutomatico` configurado en la ficha (15, en este

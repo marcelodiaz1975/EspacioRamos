@@ -1129,6 +1129,34 @@ def calcular_liquidacion(conn: sqlite3.Connection, *, id_profesional: int, perio
     return liquidacion
 
 
+def recargo_pendiente_de_revertir(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> float:
+    """Pedido explícito de la clienta (caso testigo X39 Casagrande): al
+    pasar un profesional de R a otra categoría, si la última liquidación
+    emitida de este período TODAVÍA NO SE ENVIÓ, y esa última emisión ya
+    le acreditó un recargo por saldo atrasado (`ajuste_saldo_atrasado`,
+    un concepto exclusivo de categoría R — `calcular_liquidacion`
+    rechaza cualquier otra), hay que revertirlo del saldo antes de que
+    deje de ser R: ese recargo nunca debería haber corrido para la
+    categoría nueva. Devuelve el importe a revertir (0.0 si no hay nada
+    que revertir). Debe llamarse ANTES de guardar el cambio de categoría
+    — necesita que el profesional siga siendo R en la base para poder
+    recalcular.
+
+    Si la última emisión YA se envió, devuelve 0.0 a propósito: el
+    recargo ya quedó comunicado en un documento real, revertirlo sin
+    que nadie se entere sería tan riesgoso como el bug que originó este
+    pedido — corregirlo ahí es una decisión manual (mismo criterio que
+    R81 Matesanz, ver CLAUDE.md)."""
+    filas = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
+    if not filas:
+        return 0.0
+    ultima = max(filas, key=lambda f: f["IdLiquidacion"])
+    if ultima["EstadoEnvio"] == "Enviada":
+        return 0.0
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
+    return liquidacion.ajuste_saldo_atrasado
+
+
 class LiquidacionCeroError(ValueError):
     """Señala que la liquidación calculada da $0 (nada que facturar ni
     saldo pendiente) — `emitir_liquidacion` no persiste ninguna fila

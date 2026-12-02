@@ -51,8 +51,9 @@ from app.negocio.documentacion_profesional import (
     eliminar_documento,
     listar_documentos,
 )
+from app.negocio.formato import decimales_configurados, formatear_moneda
 from app.negocio.imagenes import CATEGORIA_OTRAS_IMAGENES, CATEGORIA_OTROS_DOCUMENTOS
-from app.negocio.liquidaciones import regenerar_si_corresponde
+from app.negocio.liquidaciones import recargo_pendiente_de_revertir, regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista
 from app.negocio.pagos import saldo_actual_mostrado
 from app.negocio.profesionales import (
@@ -553,6 +554,26 @@ def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: s
                 valores["SaldoCuentaActual"] = registro["SaldoCuentaActual"] or 0.0
         else:
             valores["SaldoCuentaActual"] = combinado_ingresado - nuevo_anterior
+
+    # Pedido explícito de la clienta (caso testigo X39 Casagrande): al
+    # pasar un profesional de R a X, si la última liquidación emitida de
+    # este período (todavía sin enviar) ya le había acreditado un recargo
+    # por saldo atrasado, se revierte ese importe del saldo antes de
+    # guardar el cambio de categoría — ver `recargo_pendiente_de_
+    # revertir` para el criterio completo (nada si ya se envió). Tiene
+    # que correr ANTES de que `valores` se guarde (el profesional sigue
+    # siendo R en la base en este punto, así que `calcular_liquidacion`
+    # todavía puede recalcularlo).
+    if registro is not None and registro["CategoriaProfesional"] == "R" and categoria_nueva == "X":
+        recargo = recargo_pendiente_de_revertir(conn, registro["IdProfesional"], periodo_actual(conn))
+        if recargo:
+            valores["SaldoCuentaActual"] = (valores.get("SaldoCuentaActual") or 0.0) - recargo
+            QMessageBox.information(
+                None, "Categoría",
+                "Se revirtió un recargo por saldo atrasado de "
+                f"{formatear_moneda(recargo, decimales_configurados(conn))} que ya se le había "
+                "acreditado mientras era categoría R — ese recargo no corresponde para categoría X.",
+            )
 
     return valores
 

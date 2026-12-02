@@ -3579,3 +3579,68 @@ las columnas que se filtran seguido (`IdProfesional`, `Fecha`), no
 purgar datos históricos. No hace falta ningún cambio de código ni de
 schema para esto hoy.
 
+### Pedido nuevo: revertir el recargo pendiente al pasar un profesional de R a X
+
+Pedido explícito de la clienta, seguimiento directo del caso X39
+Casagrande:
+
+> "Se puede hacer que al pasar el profesional de R a X verifique y
+> revierta ese ultimo ajuste de saldo si es que se hizo..? En este caso
+> de Casagrande, al pasarla a X en diciembre, tendría que chequear si
+> lo hizo con un saldo que derivó en un ajuste, si es el caso lo tiene
+> que revertir. Se puede..?"
+
+`recargo_pendiente_de_revertir(conn, id_profesional, periodo)` nueva en
+`app/negocio/liquidaciones.py`: busca la ÚLTIMA `LiquidacionEmitida` de
+ese profesional para el período — si no hay ninguna, devuelve 0.0; si
+la última YA se envió (`EstadoEnvio == "Enviada"`), también devuelve
+0.0 a propósito (el recargo ya quedó comunicado en un documento real,
+revertirlo en silencio sería tan riesgoso como el bug que originó este
+pedido — corregirlo ahí queda para un ajuste manual, mismo criterio que
+R81 Matesanz más arriba); si no, recalcula `calcular_liquidacion` para
+ese período (el profesional TODAVÍA es R en la base en este punto —
+tiene que llamarse ANTES de guardar el cambio de categoría) y devuelve
+su `ajuste_saldo_atrasado`.
+
+`_al_guardar_profesional` (`app/gui/pantallas/profesionales.py`, el
+hook que corre ANTES de persistir cualquier alta/edición de
+Profesional) suma, justo antes de `return valores`: si `registro`
+existía como categoría R y la categoría nueva es X, llama a esta
+función — si devuelve un importe distinto de 0, lo resta de
+`valores["SaldoCuentaActual"]` (que en ese punto ya es el bucket real
+resuelto por el bloque de arriba, sea el crudo preservado o el ajustado
+a mano) y avisa con un `QMessageBox.information` cuánto se revirtió y
+por qué. Corre DESPUÉS del bloque de "Saldo cuenta actual"/alerta de
+ajuste manual (para que el revert se aplique sobre el valor final que
+se va a guardar, sin importar si el operador también tocó el saldo a
+mano en la misma edición) y ANTES de guardar (el profesional sigue
+siendo R en la base hasta que `valores` se persista, así que `calcular_
+liquidacion` adentro de `recargo_pendiente_de_revertir` todavía puede
+recalcularlo sin romper).
+
+Tests nuevos en `tests/test_liquidaciones.py`:
+`test_recargo_pendiente_de_revertir_devuelve_el_recargo_de_la_ultima_
+emision_no_enviada` (caso real de Casagrande: `SaldoCuentaAnterior=
+42224`, 3% de recargo, confirma que devuelve el mismo importe que
+`calcular_liquidacion`), `test_recargo_pendiente_de_revertir_da_cero_
+si_la_ultima_emision_ya_se_envio`, `test_recargo_pendiente_de_revertir_
+da_cero_sin_ninguna_emision`. Tests nuevos en `tests/test_
+profesionales.py` (mismo patrón ya usado en este archivo para `_al_
+guardar_profesional`, llamándola directo sin pasar por los widgets del
+diálogo): `test_al_guardar_profesional_de_r_a_x_revierte_el_recargo_
+pendiente` (confirma que `SaldoCuentaActual` queda en $0 y que se avisa
+con `QMessageBox.information`), `test_al_guardar_profesional_de_r_a_x_
+no_toca_nada_si_la_liquidacion_ya_se_envio`.
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/gui/pantallas/
+profesionales.py` y los dos archivos de test. Suite de `test_
+liquidaciones.py`: 72 passed. Suite de `test_profesionales.py`: 161
+passed, 1 failed — el ya documentado de calibración de fuentes del
+sandbox (`test_pantalla_profesionales_botones_quedan_a_la_mitad_del_
+alto_default`), ajeno a esta ronda. Suite conjunta más amplia (`test_
+pagos.py`/`test_gui_pagos.py`/`test_avance_mes.py`/`test_mensajeria_
+negocio.py`/`test_gui_mensajeria.py`/`test_aumentos.py`/`test_gui_
+liquidacion.py`): 412 passed, 3 failed — los 3 son los ya documentados
+de `test_avance_mes.py` por el reloj real del sandbox, ajenos a esta
+ronda.
+

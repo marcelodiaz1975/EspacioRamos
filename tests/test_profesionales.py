@@ -533,6 +533,64 @@ def test_al_guardar_un_a_sin_tocar_nada_no_pregunta_ni_pisa_el_bucket_crudo(conn
     assert resultado["SaldoCuentaActual"] == pytest.approx(0)  # el bucket crudo queda tal cual estaba
 
 
+def test_al_guardar_profesional_de_r_a_x_revierte_el_recargo_pendiente(conn, monkeypatch):
+    """Pedido explícito de la clienta (caso testigo X39 Casagrande): si
+    la última liquidación emitida del período (todavía sin enviar) ya
+    le acreditó un recargo por saldo atrasado, pasar el profesional de
+    R a X tiene que revertir ese importe del saldo antes de guardar —
+    ese recargo es exclusivo de categoría R."""
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: avisos.append(a)))
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=3,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=periodo_actual(conn))
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    recargo_ya_acreditado = registro["SaldoCuentaActual"]
+    assert recargo_ya_acreditado == pytest.approx(42224 * 0.03)
+    # El combinado que vería el operador al abrir el diálogo, sin tocar
+    # ningún campo de saldo a mano — solo cambia la Categoría.
+    valores = {
+        "CategoriaProfesional": "X",
+        "SaldoCuentaActual": registro["SaldoCuentaAnterior"] + recargo_ya_acreditado,
+        "SaldoCuentaAnterior": registro["SaldoCuentaAnterior"],
+    }
+
+    resultado = _al_guardar_profesional(valores, registro, conn)
+
+    assert resultado["SaldoCuentaActual"] == pytest.approx(0, abs=0.01)
+    assert avisos  # se avisó el revert
+
+
+def test_al_guardar_profesional_de_r_a_x_no_toca_nada_si_la_liquidacion_ya_se_envio(conn, monkeypatch):
+    """El recargo ya quedó comunicado en un documento real enviado — no
+    se revierte en silencio."""
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: avisos.append(a)))
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=3,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Casagrande", SaldoCuentaAnterior=42224,
+    )
+    emitir_liquidacion(conn, id_profesional=id_prof, periodo=periodo_actual(conn))
+    marcar_estado_envio(conn, id_profesional=id_prof, periodo=periodo_actual(conn), enviada=True)
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    valores = {
+        "CategoriaProfesional": "X",
+        "SaldoCuentaActual": registro["SaldoCuentaAnterior"] + registro["SaldoCuentaActual"],
+        "SaldoCuentaAnterior": registro["SaldoCuentaAnterior"],
+    }
+
+    resultado = _al_guardar_profesional(valores, registro, conn)
+
+    assert resultado["SaldoCuentaActual"] == pytest.approx(registro["SaldoCuentaActual"])
+    assert avisos == []
+
+
 def test_sugerencia_de_codigo_se_actualiza_al_cambiar_categoria(qtbot, conn):
     dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
     combo_categoria = dialogo._entradas["CategoriaProfesional"]
