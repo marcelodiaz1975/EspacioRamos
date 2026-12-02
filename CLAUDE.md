@@ -4087,3 +4087,62 @@ control.py`/`test_gui_panel_control.py`: 109 passed. Suite conjunta
 más amplia (`test_balance.py`/`test_liquidaciones.py`/`test_reinicio_
 prueba.py`): 209 passed, sin fallos nuevos.
 
+## General: sonido propio para TODOS los carteles de éxito/"proceso completado" del sistema
+
+Pedido explícito de la clienta, con un audio propio adjunto:
+
+> "Me podras cambiar el sonido del alerta de proceso completado por el
+> de este audio que adjunto..?"
+
+Confirmado con la clienta (`AskUserQuestion`) que el pedido es de
+alcance GENERAL — el sonido nuevo tiene que sonar en CUALQUIER cartel
+de éxito del sistema (Avance de mes, Aumentos, regenerar liquidaciones,
+Registrar pagos, Placas, etc.), no en uno puntual.
+
+`QMessageBox.information(...)` ya es, por convención establecida en
+todo el código (121 llamados en 26 pantallas), el único mecanismo que
+usa cada formulario para su propio cartel de éxito/"proceso
+completado" — nunca hubo un helper compartido al que colgarle un
+sonido sin tocar cada uno de esos ~120 call sites uno por uno. En vez
+de un barrido pantalla por pantalla, `instalar_sonido_proceso_
+completado()` (nueva, `app/gui/widgets/sonidos.py`) parchea el propio
+método estático `QMessageBox.information` UNA sola vez al arrancar la
+app (`gui_main.main`, mismo punto y mismo criterio que ya usa
+`instalar_traduccion_es` para la traducción de los botones) — a partir
+de ahí, cualquier llamado a `QMessageBox.information(...)`, desde
+cualquier pantalla, reproduce primero el audio (`QSoundEffect`, vía
+`PySide6.QtMultimedia`) y recién después muestra el cartel de siempre,
+con los mismos argumentos y el mismo valor de retorno. Cualquier
+pantalla nueva que use `QMessageBox.information` para su propio cartel
+de éxito queda cubierta de entrada, sin tener que acordarse de
+instalar nada pantalla por pantalla.
+
+El audio provisto (MP3, ~3 segundos) se convirtió a WAV sin pérdida
+(`ffmpeg`, 44.1kHz/16-bit estéreo) y se guardó como
+`app/gui/recursos/sonido_proceso_completado.wav` — mismo criterio que
+`RUTA_ICONO`/`RUTA_ICONO_ICO` (reemplazar el archivo, mismo nombre,
+mismo lugar, alcanza para cambiar el sonido sin tocar código). WAV en
+vez de mantener el MP3 original: `QSoundEffect` solo garantiza
+reproducir PCM sin comprimir en cualquier plataforma, sin depender de
+que esté instalado un decodificador de MP3 en la máquina de la
+clienta.
+
+Tests nuevos en `tests/test_gui_widget_sonidos.py`: `test_la_ruta_del_
+audio_existe`, `test_instalar_reproduce_el_audio_antes_de_mostrar_el_
+cartel` (confirma que `QSoundEffect.play` se llama antes de que se
+muestre el cartel), `test_instalar_no_cambia_los_argumentos_ni_el_
+resultado_del_cartel_original` (confirma que el parche no altera ni
+los argumentos recibidos por el `QMessageBox.information` real ni lo
+que devuelve). El fixture global `_sin_dialogos_modales_por_defecto`
+(`tests/conftest.py`) sigue funcionando igual para el resto de la
+suite — el parche nuevo solo se instala en producción
+(`gui_main.main`), nunca en los tests (que nunca llaman a esa función
+salvo los tres nuevos de este archivo, que restauran el método real al
+terminar vía el propio mecanismo de `monkeypatch`).
+
+pyflakes limpio en `app/gui/widgets/sonidos.py`, `app/gui/recursos/
+__init__.py`, `gui_main.py` y el archivo de test. Suite de `tests/
+test_gui_widget_sonidos.py`: 3 passed. Suite conjunta de `test_gui_
+main.py`/`test_gui_widget_procesando.py`: 15 passed, sin fallos
+nuevos.
+

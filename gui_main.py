@@ -16,6 +16,7 @@ from app.gui.dialogos_seguridad import DialogoBaseDesactualizada, DialogoLogin, 
 from app.gui.main_window import Seccion, VentanaPrincipal
 from app.gui.recursos import RUTA_ICONO
 from app.gui.widgets.pantalla_carga import crear_pantalla_carga
+from app.gui.widgets.sonidos import instalar_sonido_proceso_completado
 from app.gui.pantallas.archivos_y_listas import PantallaArchivosYListas
 from app.gui.pantallas.balance import PantallaBalanceDelNegocio
 from app.gui.pantallas.base_datos_espacio import PantallaBaseDatosEspacio
@@ -349,6 +350,11 @@ def main() -> None:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     instalar_traduccion_es(app)
+    # Sonido de la clienta para TODOS los carteles de éxito/"proceso
+    # completado" del sistema (ver app/gui/widgets/sonidos.py) — mismo
+    # criterio que `instalar_traduccion_es`, un mecanismo compartido que
+    # se instala una sola vez acá en vez de tocar cada pantalla.
+    instalar_sonido_proceso_completado()
     # Ícono del programa (ver app/gui/recursos y app/gui/widgets/pantalla_
     # carga.py) — aplicado a nivel de QApplication para que cualquier
     # ventana/diálogo del sistema (que no pise el suyo propio) lo herede,

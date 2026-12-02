@@ -15,3 +15,9 @@ from pathlib import Path
 
 RUTA_ICONO = Path(__file__).parent / "icono.png"
 RUTA_ICONO_ICO = Path(__file__).parent / "icono.ico"
+
+# Audio provisto por la clienta (ver `app/gui/widgets/sonidos.py`) para
+# reemplazar el sonido de sistema de los carteles de éxito/"proceso
+# completado" — reemplazar este archivo (mismo nombre, mismo lugar)
+# alcanza para cambiarlo sin tocar código.
+RUTA_SONIDO_PROCESO_COMPLETADO = Path(__file__).parent / "sonido_proceso_completado.wav"
