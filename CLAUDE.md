@@ -3721,3 +3721,24 @@ conjunta de `test_liquidaciones.py`/`test_mensajeria_negocio.py`/`test_
 gui_mensajeria.py`/`test_gui_panel_control.py`: 243 passed, sin fallos
 nuevos.
 
+**Hallazgo aparte al correr la suite completa tras este fix:** dos
+tests de `test_catalogos.py` (`test_crear_fecha_especial_del_mes_en_
+curso_avisa_y_regenera`/`test_eliminar_fecha_especial_del_mes_en_curso_
+regenera_sin_preguntar_de_nuevo`) fallaban — confirmado con un
+worktree en el commit anterior a este fix que YA fallaban ahí
+también, así que no tienen relación con el caso Matesanz. Causa:
+quedaron sin actualizar en la ronda de "Liquidaciones: no generar/
+persistir liquidaciones que dan $0" (`omitir_si_cero`) — el profesional
+de prueba (`_crear_profesional_r`) no tiene ninguna reserva ni saldo,
+así que el feriado de prueba no le cambia nada económico y la
+regeneración resulta un no-op idéntico a la emisión anterior, que el
+guardarraíl correctamente no persiste (la garantía real que prueban,
+"se regenera sin pedir una segunda confirmación", seguía cumpliéndose
+igual — solo la cantidad de emisiones esperada quedó desactualizada).
+Mismo ajuste que ya se había aplicado a los otros tres tests
+afectados por esa ronda (`test_aumentos.py`/`test_gui_porcentajes_
+fecha_especial.py`/`test_gui_pagos.py`, ver esa sección más arriba):
+se le da al profesional un `SaldoCuentaAnterior` real (no $0) para que
+la liquidación nunca caiga en el guardarraíl. Suite de `test_
+catalogos.py`: 60 passed.
+

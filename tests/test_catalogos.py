@@ -708,8 +708,17 @@ def _crear_profesional_r(conn, apellido="Gómez"):
 def test_crear_fecha_especial_del_mes_en_curso_avisa_y_regenera(qtbot, conn, monkeypatch):
     """Pedido explícito de la clienta: crear un feriado/fecha especial
     del período en curso dispara el mismo aviso de regeneración que ya
-    tiene Aumentos."""
+    tiene Aumentos.
+
+    `SaldoCuentaAnterior` real (no $0) para que la liquidación no caiga
+    en el guardarraíl de "liquidaciones en $0 no se persisten"
+    (`omitir_si_cero`, ver CLAUDE.md "Liquidaciones: no generar/
+    persistir liquidaciones que dan $0") — el feriado de prueba no le
+    cambia nada económico a este profesional (sin reservas), así que
+    sin un saldo real la regeneración sería un no-op idéntico al
+    anterior y no se persistiría una segunda emisión."""
     id_profesional = _crear_profesional_r(conn)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=5000)
     periodo = periodo_actual(conn)
     emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
     marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
@@ -780,8 +789,14 @@ def test_crear_fecha_especial_sin_liquidaciones_emitidas_no_pregunta(qtbot, conn
 
 def test_eliminar_fecha_especial_del_mes_en_curso_regenera_sin_preguntar_de_nuevo(qtbot, conn, monkeypatch):
     """Eliminar no pide una segunda confirmación aparte de la genérica de
-    "¿Confirmás eliminar?" — regenera directo."""
+    "¿Confirmás eliminar?" — regenera directo.
+
+    `SaldoCuentaAnterior` real (no $0), mismo motivo que el test de
+    arriba (crear): sin esto la regeneración es un no-op idéntico al
+    anterior y el guardarraíl de `omitir_si_cero` no persiste una
+    segunda emisión."""
     id_profesional = _crear_profesional_r(conn)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=5000)
     periodo = periodo_actual(conn)
     emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
     marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
