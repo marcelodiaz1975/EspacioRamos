@@ -1087,6 +1087,38 @@ def test_regenerar_si_corresponde_no_regenera_si_sigue_dando_cero(conn):
     assert cantidad_despues == cantidad_antes
 
 
+def test_emitir_liquidacion_con_omitir_si_cero_no_omite_si_da_cero_por_casualidad_con_items(conn, consultorio):
+    """Refinamiento explícito de la clienta sobre el pedido original: una
+    liquidación que da $0 por pura CASUALIDAD, conciliando ítems reales
+    entre sí (acá, un cargo especial Crédito que cancela justo el bruto
+    de la reserva regular), tiene que seguir generándose/persistiéndose
+    igual — "si hay ítems involucrados ahí sí generarla igual"."""
+    from app.negocio.liquidaciones import LiquidacionCeroError
+
+    id_prof = _profesional_con_reserva_lunes(conn, consultorio, horas=2)
+    liquidacion_sin_cargo = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    assert liquidacion_sin_cargo.total > 0
+    assert not liquidacion_sin_cargo.sin_actividad
+
+    crear_cargo_especial(
+        conn, id_profesional=id_prof, tipo="Crédito", concepto="Ajuste a cero",
+        monto=-liquidacion_sin_cargo.total, periodo_imputado=PERIODO,
+    )
+    conn.commit()
+
+    liquidacion_con_cargo = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    assert liquidacion_con_cargo.total == 0
+    assert liquidacion_con_cargo.cargos_especiales
+    assert not liquidacion_con_cargo.sin_actividad
+
+    try:
+        id_liq, liquidacion = emitir_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO, omitir_si_cero=True)
+    except LiquidacionCeroError:
+        pytest.fail("No tenía que omitirse: el $0 surge de conciliar ítems reales, no de la ausencia de ellos.")
+    assert liquidacion.total == 0
+    assert obtener_repositorio(conn, "LiquidacionEmitida").obtener(id_liq) is not None
+
+
 def test_regenerar_si_corresponde_marca_no_enviada_la_liquidacion_del_r(conn, consultorio):
     """DC-08 §3.7/§4.6/§5.4: la regeneración automática se dispara para el
     R aunque el cambio venga de un E consolidado en su equipo, y no rompe

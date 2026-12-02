@@ -628,8 +628,10 @@ def test_check_enviada_deshabilitado_para_aislada(qtbot, conn):
 
 def test_check_enviada_habilitado_para_verde_sin_liquidacion_emitida(qtbot, conn):
     """A diferencia del modelo anterior, el check ya está disponible para
-    verde/naranja/rojo/violeta/gris aunque todavía no se haya emitido
-    ninguna liquidación — es el propio check el que la genera (DC-02 §2.3)."""
+    verde/naranja/rojo/marrón/gris aunque todavía no se haya emitido
+    ninguna liquidación — es el propio check el que la genera (DC-02 §2.3).
+    Violeta es la excepción: nunca tiene check (ver `test_check_enviada_
+    deshabilitado_para_violeta` más abajo)."""
     _crear_profesional(conn, saldo=0)  # verde
     pantalla = _PanelCentroMensajeria(conn)
     qtbot.addWidget(pantalla)
@@ -674,7 +676,13 @@ def test_marcar_enviada_amarillo_usa_el_mismo_mensaje_que_verde(qtbot, conn):
     assert "Se adjunta liquidación" in pantalla.texto_mensaje.toPlainText()
 
 
-def test_marcar_enviada_violeta_borra_plazo_extendido(qtbot, conn):
+def test_check_enviada_deshabilitado_para_violeta(qtbot, conn):
+    """Pedido explícito de la clienta: violeta nunca puede marcarse
+    Enviada — el envío se habilita solo al pasar a marrón (paga o vence
+    el plazo). Reemplaza el comportamiento viejo de `test_marcar_
+    enviada_violeta_borra_plazo_extendido` (marcar Enviada en violeta
+    borraba el plazo y enviaba igual) — ya no es el comportamiento
+    buscado."""
     id_prof = _crear_profesional(conn, saldo=10000, codigo="R1")
     obtener_repositorio(conn, "Profesional").actualizar(
         id_prof, PlazoPagoExtendido="2099-01-01", MotivoPlazoExtra="Prometido",
@@ -684,11 +692,35 @@ def test_marcar_enviada_violeta_borra_plazo_extendido(qtbot, conn):
     _set_filtro(pantalla, "todos")
     assert _color(conn, id_prof) == "violeta"
 
+    item = pantalla.tabla.item(0, 5)
+    assert not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+
+
+def test_marcar_enviada_violeta_queda_bloqueado_aunque_se_fuerce_el_check(qtbot, conn, monkeypatch):
+    """Red de protección: `_item_enviada` ya saca el check de la vista
+    para violeta, pero `setCheckState` en el modelo dispara `itemChanged`
+    sin importar los flags del ítem — el bloqueo real tiene que estar en
+    `_marcar_como_enviada`, no solo en la vista."""
+    id_prof = _crear_profesional(conn, saldo=10000, codigo="R1")
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_prof, PlazoPagoExtendido="2099-01-01", MotivoPlazoExtra="Prometido",
+    )
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: avisos.append(a)))
+    pantalla = _PanelCentroMensajeria(conn)
+    qtbot.addWidget(pantalla)
+    _set_filtro(pantalla, "todos")
+    assert _color(conn, id_prof) == "violeta"
+
     pantalla.tabla.item(0, 5).setCheckState(Qt.CheckState.Checked)
 
+    assert avisos  # se avisó el bloqueo en vez de aplicarlo en silencio
     profesional = obtener_repositorio(conn, "Profesional").obtener(id_prof)
-    assert profesional["PlazoPagoExtendido"] is None
-    assert profesional["MotivoPlazoExtra"] is None
+    assert profesional["PlazoPagoExtendido"] == "2099-01-01"  # no se tocó
+    liquidaciones = obtener_repositorio(conn, "LiquidacionEmitida").listar(
+        IdProfesional=id_prof, Periodo=periodo_actual(conn),
+    )
+    assert all(liq["EstadoEnvio"] != "Enviada" for liq in liquidaciones)
 
 
 def test_marcar_enviada_es_reversible(qtbot, conn):

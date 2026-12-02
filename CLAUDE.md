@@ -3326,3 +3326,184 @@ pagos.py`/`test_balance.py`/`test_panel_control.py`/`test_gui_panel_
 control.py`: 1086 passed, 3 failed — los 3 son los ya documentados de
 calibración de fuentes del sandbox, ajenos a esta ronda.
 
+## Cinco pedidos sueltos: X39 Casagrande (no era bug), refinar omitir_si_cero, recordatorio de placas por mes, violeta sin check de envío, PDF sin reservas vencidas
+
+Cinco pedidos de la clienta en un mismo mensaje, con una base real y un
+PDF real adjuntos para investigar el primero y el último:
+
+> "Le imputé un pago a una profesional que pasé a X que en diciembre ya
+> no va a reservar mas, X39 Casagrande, antes R99, pagó el total
+> liquidado de noviembre $42224, y veo que le quedó un saldo de $1267.
+> De donde surgió esa diferencia..?
+>
+> De las liquidaciones que dan cero, no generar/persistir siempre y
+> cuando no haya horarios activos ni otros conceptos. Puede ser que una
+> liquidación de cero por mera casualidad conciliando todos los items,
+> si hay items involucrados ahi si generarla igual.
+>
+> En las liquidaciones de los profesionales, en el recordatorio donde se
+> dice en que posición del tablero están las placas, que solo figuren
+> las placas donde tienen horas regulares activas y horas aisladas
+> tomadas en el mes en curso, no anteriores, en el mes de la liquidación
+> en si. Por ejemplo, liquidación de diciembre, se rinde una hora del
+> 11/11 en el 9no C, esa no; se rinde una hora a tomar en el 15 "H" el
+> 15/12, esa si, es para que el profesional recuerde donde tiene las
+> placas que pudiera necesitar.
+>
+> A los profesionales en violeta en la grilla de mensajería deshabilitale
+> el check de envío, solo se pueden enviar cuando se ponen en marrón, es
+> decir cuando pagan o cuando vence el plazo, lo que ocurra antes.
+>
+> En los archivos de las liquidaciones no quiero que se detallen las
+> reservas vencidas. Ejemplo, R17, me muestra las reservas que
+> terminaron el 30/11 para cuando la liquidación es del 12/2026. Es mas,
+> creo que te había pedido que todas las reservas regulares que
+> terminan, al avanzar de mes, las depure, las elimine, tanto de la
+> tabla de reservas como de los detalles de los archivos."
+
+### 1. X39 Casagrande (ex R99): no es un bug — el 3% de recargo por atraso se calculó y acreditó antes de que pagara
+
+Investigado contra la base real adjunta: el 3% de recargo
+(`ajuste_saldo_atrasado`, `Configuracion.PorcentajeAjusteSaldoAtrasado`,
+se aplica cuando `SaldoCuentaAnterior > ToleranciaDeudaDescuento` y no
+hay plazo extendido vigente) se calculó y acreditó a `SaldoCuentaActual`
+en una regeneración de diciembre — justo cuando se le estaba dando de
+baja la `ReservaRegular` al pasarla de R99 a X39, antes de que
+registrara su pago. El saldo combinado pasó de $42.224 (el total del PDF
+de noviembre que ya tenía en mano) a $43.491 (con el recargo ya
+incluido) — pagó el monto viejo del PDF, no el nuevo con recargo, y
+quedó $1.267 pendiente (la diferencia exacta entre $43.491 y $42.224).
+El sistema calculó correctamente según sus propias reglas de negocio ya
+documentadas (plazo extendido/tolerancia/recargo) — no hay ningún
+cambio de código que corresponda acá, el pendiente es real y hay que
+cobrarlo o ajustarlo a mano si corresponde condonarlo.
+
+### 2. Refinar `omitir_si_cero`: no omitir si el $0 surge de conciliar ítems reales
+
+Seguimiento directo de la ronda anterior ("Liquidaciones: no generar/
+persistir liquidaciones que dan $0"): el guardarraíl original omitía
+cualquier liquidación en $0, sin distinguir "no hay nada" (caso Luisina
+Romano) de "hay ítems reales que casualmente se cancelan entre sí" (ej.
+un cargo especial Crédito que cancela justo el bruto del mes) — la
+clienta pidió explícitamente que el segundo caso siga
+generándose/persistiéndose igual, aunque el total sea $0.
+
+`Liquidacion.sin_actividad` (nueva, `app/negocio/liquidaciones.py`):
+`True` solo si NO hay un solo ítem/concepto involucrado este período (ni
+horas regulares activas, ni aisladas, ni cargos, ni feriados, ni
+vacaciones/licencias, ni recargo por atraso) — distingue "nada que
+liquidar de verdad" del caso de conciliación casual. `emitir_
+liquidacion`'s chequeo de `omitir_si_cero` suma esta propiedad como
+tercera condición obligatoria (además de `total == 0` y `delta == 0` que
+ya tenía) — solo omite el caso de verdad vacío.
+
+Test nuevo en `tests/test_liquidaciones.py`: `test_emitir_liquidacion_
+con_omitir_si_cero_no_omite_si_da_cero_por_casualidad_con_items` (un
+cargo especial Crédito que cancela exactamente el bruto de una reserva
+regular, confirma que con `omitir_si_cero=True` NO se omite ni se lanza
+`LiquidacionCeroError`). Los cuatro tests preexistentes de `omitir_si_
+cero` (con profesionales sin actividad real, como Luisina Romano) siguen
+pasando sin tocarlos — `sin_actividad` evalúa `True` para esos casos
+igual que antes. pyflakes limpio. Suite conjunta de `test_
+liquidaciones.py`/`test_aumentos.py`/`test_gui_liquidacion.py`/`test_
+gui_aumentos.py`/`test_gui_porcentajes_fecha_especial.py`/`test_gui_
+pagos.py`: 327 passed.
+
+### 3. PDF de liquidación: recordatorio de placas solo con actividad del mes en curso
+
+`_recordatorios` (`app/pdf/liquidacion_pdf.py`) listaba TODAS las placas
+activas del profesional (`Placa.Activo = 1`), sin mirar si todavía tenía
+algo vigente en esa unidad — un profesional con una placa en una unidad
+donde ya no reserva nada (ni horas regulares activas, ni una aislada de
+este mes) seguía viendo el recordatorio de esa posición, sin sentido
+como "dónde puede necesitar la placa este mes".
+
+Fix: antes de listar cada placa, se calcula el conjunto de `IdUnidad`
+con actividad real DENTRO del mes de esta liquidación — unión de (a)
+unidades con una `ReservaRegular` vigente (`VigenciaInicio <=
+ultimo_dia AND (VigenciaFin IS NULL OR VigenciaFin >= primer_dia)`,
+mismo criterio de "vigente este período" ya usado en el resto del
+sistema) y (b) unidades con una `ReservaAislada` Confirmada con `Fecha`
+dentro de ese mismo mes (no de meses anteriores, aunque esa aislada se
+siga detallando en el cuerpo del documento por arrastre de saldo). Solo
+las placas de esas unidades se listan en el recordatorio.
+
+Test nuevo en `tests/test_pdf_liquidacion.py`: `test_recordatorio_de_
+placas_solo_lista_unidades_con_actividad_del_mes_en_curso` (cuatro
+unidades: con hora regular vigente, con una regular ya vencida, con una
+aislada del mes ANTERIOR, con una aislada DE ESTE mes — confirma que
+solo las dos primeras... la vigente y la del mes en curso, aparecen).
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 189 passed (junto
+con `test_liquidaciones.py`/`test_pdf_placas.py`/`test_placas.py`).
+
+### 4. Centro de mensajería: violeta ya no puede marcarse Enviada
+
+`_COLORES_CON_CHECK` (`app/gui/pantallas/mensajeria.py`) incluía
+"violeta" — un profesional con plazo extendido vigente y deuda fuera de
+tolerancia podía tildarse Enviada igual que cualquier otro color,
+saltándose por completo la retención que el plazo extendido existe para
+dar. Se saca "violeta" del set (el check queda deshabilitado en la
+vista, con el mismo tooltip genérico de "no disponible para este
+color"), y además `_marcar_como_enviada` ahora rechaza explícitamente
+(`ValueError`, mostrado con `QMessageBox.warning`) marcar Enviada
+mientras el color sea violeta — hace falta esta segunda barrera porque
+`setCheckState` en el modelo de la tabla dispara `itemChanged` sin
+importar los flags del ítem, así que sacarlo de la vista sola no
+alcanza. El bloque que borraba `PlazoPagoExtendido`/`MotivoPlazoExtra`
+al marcar Enviada en violeta se elimina (ronda anterior, DC-02 §2.4)
+— ya no hace falta, esa transición nunca va a volver a dispararse desde
+violeta: el plazo excepcional se sigue borrando solo, pero en la
+transición violeta→marrón (`limpiar_plazos_vencidos_o_regularizados`,
+ya existente de la ronda de "nuevo estado marrón para R").
+
+Test viejo `test_marcar_enviada_violeta_borra_plazo_extendido`
+reemplazado por `test_check_enviada_deshabilitado_para_violeta` (el
+check no tiene el flag `ItemIsUserCheckable`) y `test_marcar_enviada_
+violeta_queda_bloqueado_aunque_se_fuerce_el_check` (red de protección:
+fuerza `setCheckState` igual, confirma que se avisa el bloqueo y que ni
+el plazo ni el estado de envío se tocan). pyflakes limpio. Suite de
+`test_gui_mensajeria.py`: 68 passed. Suite conjunta más amplia (`test_
+mensajeria_negocio.py`/`test_liquidaciones.py`/`test_mensajes.py`):
+281 passed, 3 failed — los 3 son los ya documentados de
+`test_avance_mes.py` por el reloj real del sandbox, confirmado
+reproduciéndolos igual con `git stash`, ajenos a esta ronda.
+
+### 5. PDF de liquidación: bug real — "Bloques de horarios regulares reservados" mostraba reservas ya vencidas
+
+Bug real reportado por la clienta, con PDF real adjunto para investigar
+(caso testigo R17 Méndez): `_bloques_horarios` (`app/pdf/liquidacion_
+pdf.py`) traía TODAS las `ReservaRegular` que alguna vez tuvo el
+profesional, sin ningún filtro de vigencia — un bloque con
+`VigenciaFin='2026-11-30'` seguía apareciendo en la liquidación de
+diciembre, que ya no le corresponde (el horario terminó antes de que
+empezara ese mes).
+
+Fix: `_bloques_horarios` suma los parámetros `primer_dia`/`ultimo_dia`
+(el rango del mes que se está liquidando, ya calculado en `generar_pdf_
+liquidacion`) y filtra `VigenciaInicio <= ultimo_dia AND (VigenciaFin IS
+NULL OR VigenciaFin >= primer_dia)` — mismo criterio de "vigente este
+período" que el resto del sistema. Los dos tests unitarios de `_tabla_
+bloques_horarios` que llamaban a `_bloques_horarios` directo (sin una
+liquidación real detrás) se actualizaron para pasar el rango del
+período de prueba.
+
+Test nuevo en `tests/test_pdf_liquidacion.py`: `test_pdf_liquidacion_
+no_detalla_una_reserva_regular_ya_vencida` (una reserva vencida ANTES
+del período liquidado no aparece, una vigente durante el período sí).
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 57 passed.
+
+**Pendiente, sin implementar — necesita confirmación de la clienta**: el
+segundo pedido de este punto ("que al avanzar de mes depure/elimine las
+reservas regulares que terminan, de la tabla y de los archivos")
+describe un mecanismo que, investigado, nunca llegó a implementarse en
+ningún lugar del código (ni `avance_mes.py` ni `reinicio_prueba.py`
+tocan `ReservaRegular` por vigencia). El síntoma reportado (la reserva
+vencida apareciendo en el PDF) ya queda resuelto con el fix de arriba,
+sin borrar nada — pero la clienta también pidió explícitamente borrar
+las filas de `ReservaRegular` de la base al avanzar de mes, algo
+destructivo e irreversible que puede complicar una auditoría o un
+recálculo de una liquidación de un período ya cerrado que dependa de
+esos registros históricos. Se le preguntó en el chat si de verdad
+quiere ese borrado y, si es así, con qué margen de antigüedad — queda
+pendiente de su respuesta antes de tocar código para esa parte.
+

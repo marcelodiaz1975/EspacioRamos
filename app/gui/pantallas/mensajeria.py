@@ -164,7 +164,11 @@ _COLOR_TEXTO_CLARO = {"amarillo", "celeste"}  # el resto usa letra blanca
 # DC-03 "Resumen de asignaciones": check de envío solo disponible para estos colores.
 # Bordó se suma con el mismo criterio que gris (liquidación ya enviada, el
 # check sigue sirviendo para desmarcarla a mano si hiciera falta corregir).
-_COLORES_CON_CHECK = {"amarillo", "verde", "naranja", "rojo", "violeta", "marron", "bordo", "gris"}
+# Violeta queda afuera a propósito (pedido explícito de la clienta): la
+# liquidación se retiene mientras el plazo extendido esté vigente — solo se
+# habilita el envío cuando el profesional pasa a marrón (paga o vence el
+# plazo, lo que ocurra antes).
+_COLORES_CON_CHECK = {"amarillo", "verde", "naranja", "rojo", "marron", "bordo", "gris"}
 
 _FILTROS = [
     ("Todos", "todos"),
@@ -642,10 +646,26 @@ class _PanelCentroMensajeria(QWidget):
     def _marcar_como_enviada(self, profesional: sqlite3.Row, periodo: str) -> None:
         """DC-02 §2.3: al marcar el check se genera el PDF de la
         liquidación, se carga el texto al portapapeles y el profesional
-        baja al grupo gris. Para violeta además se borra el plazo
-        extendido (DC-02 §2.4)."""
+        baja al grupo gris.
+
+        Pedido explícito de la clienta: violeta nunca puede marcarse
+        Enviada — la liquidación se retiene mientras el plazo extendido
+        esté vigente, el envío se habilita solo al pasar a marrón (paga o
+        vence el plazo). `_item_enviada` ya saca el check de la vista para
+        este color (`_COLORES_CON_CHECK`), pero este chequeo es la
+        barrera real: `setCheckState` en el modelo dispara `itemChanged`
+        sin importar los flags del ítem, así que la vista sola no
+        alcanza. El plazo excepcional (`PlazoPagoExtendido`) ya se borra
+        solo en la transición violeta→marrón (`limpiar_plazos_vencidos_o_
+        regularizados`, `app/negocio/mensajeria.py`) — no hace falta
+        volver a borrarlo acá."""
         id_profesional = profesional["IdProfesional"]
         color = color_profesional(self.conn, profesional, periodo)
+        if color == "violeta":
+            raise ValueError(
+                "No se puede marcar como enviada la liquidación de un profesional en violeta — "
+                "el envío se habilita solo cuando pasa a marrón (paga o vence el plazo extendido)."
+            )
 
         if carpeta_base(self.conn) is None:
             raise ValueError("Configurá primero la carpeta base de archivos en Configuración general.")
@@ -660,10 +680,6 @@ class _PanelCentroMensajeria(QWidget):
             id_liquidacion, NombreArchivo=os.path.basename(ruta_generada)
         )
         marcar_estado_envio(self.conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
-        if color == "violeta":
-            obtener_repositorio(self.conn, "Profesional").actualizar(
-                id_profesional, PlazoPagoExtendido=None, MotivoPlazoExtra=None,
-            )
 
         texto = mensaje_envio_liquidacion(self.conn, id_profesional, periodo)
         self.texto_mensaje.setPlainText(texto)

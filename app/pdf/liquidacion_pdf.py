@@ -135,7 +135,16 @@ def _sufijo_descripcion(descripcion: str | None) -> str:
 
 # ------------------------------------------------------------------- bloques horarios
 
-def _bloques_horarios(conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.Row]:
+def _bloques_horarios(conn: sqlite3.Connection, ids: list[int], primer_dia: str, ultimo_dia: str) -> list[sqlite3.Row]:
+    """Bug real reportado por la clienta (caso testigo R17 Méndez): antes
+    de `primer_dia`/`ultimo_dia` esta consulta traía TODAS las reservas
+    regulares que alguna vez tuvo el profesional, incluidas las ya
+    VENCIDAS (`VigenciaFin` anterior al mes de esta liquidación) — el PDF
+    de diciembre seguía listando un bloque que terminó el 30/11. Solo
+    entran las reservas vigentes dentro del mes liquidado — mismo
+    criterio que el resto del sistema usa para "vigente este período"
+    (`VigenciaInicio <= ultimo_dia AND (VigenciaFin IS NULL OR
+    VigenciaFin >= primer_dia)`)."""
     placeholders = ", ".join("?" for _ in ids)
     filas = conn.execute(
         f"""
@@ -148,8 +157,9 @@ def _bloques_horarios(conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.
         JOIN Edificio e ON e.IdEdificio = u.IdEdificio
         LEFT JOIN Localidad loc ON loc.IdLocalidad = e.IdLocalidad
         WHERE rr.IdProfesional IN ({placeholders})
+          AND rr.VigenciaInicio <= ? AND (rr.VigenciaFin IS NULL OR rr.VigenciaFin >= ?)
         """,
-        ids,
+        (*ids, ultimo_dia, primer_dia),
     ).fetchall()
     return sorted(
         filas,
@@ -597,11 +607,43 @@ def _tabla_consultorios_y_horas(filas_datos: list[dict], ancho: float, decimales
 
 def _recordatorios(
     conn: sqlite3.Connection, ids: list[int], ajuste_pct: float, tolerancia: float, decimales: int,
+    primer_dia: str, ultimo_dia: str,
 ) -> list:
+    """Pedido explícito de la clienta: el recordatorio de posición de
+    placas solo tiene que listar las unidades donde el profesional tiene
+    horas REGULARES ACTIVAS (vigentes dentro del mes de esta liquidación)
+    o una reserva AISLADA tomada en ESE MISMO MES (`primer_dia`/
+    `ultimo_dia`, no meses anteriores que se detallan en el cuerpo por
+    arrastre) — es un recordatorio de "dónde puede necesitar la placa
+    este mes", no un listado de todas sus placas activas en el sistema.
+    """
     placeholders = ", ".join("?" for _ in ids)
+    unidades_con_actividad = {
+        fila["IdUnidad"]
+        for fila in conn.execute(
+            f"""
+            SELECT DISTINCT c.IdUnidad
+            FROM ReservaRegular rr JOIN Consultorio c ON c.IdConsultorio = rr.IdConsultorio
+            WHERE rr.IdProfesional IN ({placeholders})
+              AND rr.VigenciaInicio <= ? AND (rr.VigenciaFin IS NULL OR rr.VigenciaFin >= ?)
+            """,
+            (*ids, ultimo_dia, primer_dia),
+        ).fetchall()
+    } | {
+        fila["IdUnidad"]
+        for fila in conn.execute(
+            f"""
+            SELECT DISTINCT c.IdUnidad
+            FROM ReservaAislada ra JOIN Consultorio c ON c.IdConsultorio = ra.IdConsultorio
+            WHERE ra.IdProfesional IN ({placeholders}) AND ra.Estado = 'Confirmada'
+              AND ra.Fecha BETWEEN ? AND ?
+            """,
+            (*ids, primer_dia, ultimo_dia),
+        ).fetchall()
+    }
     placas = conn.execute(
         f"""
-        SELECT p.PosicionTablero, u.Departamento, e.Nombre AS NombreEdificio
+        SELECT p.PosicionTablero, p.IdUnidad, u.Departamento, e.Nombre AS NombreEdificio
         FROM Placa p JOIN Unidad u ON u.IdUnidad = p.IdUnidad JOIN Edificio e ON e.IdEdificio = u.IdEdificio
         WHERE p.IdProfesional IN ({placeholders}) AND p.Activo = 1
         """,
@@ -610,6 +652,8 @@ def _recordatorios(
     style = estilo_texto(8)
     story = []
     for p in placas:
+        if p["IdUnidad"] not in unidades_con_actividad:
+            continue
         story.append(Paragraph(
             f"* Placa para los timbres en la unidad del {p['Departamento']} del edificio "
             f"{p['NombreEdificio']} en la posición {p['PosicionTablero']} del tablero", style,
@@ -682,7 +726,7 @@ def generar_pdf_liquidacion(conn: sqlite3.Connection, liquidacion: Liquidacion, 
     mes_actual_texto = mes_texto(mes)
     mes_anterior_texto = mes_texto(mes_ant)
 
-    bloques = _bloques_horarios(conn, ids)
+    bloques = _bloques_horarios(conn, ids, primer_dia, ultimo_dia)
     edificios_bloques: dict[int, sqlite3.Row] = {}
     for b in bloques:
         edificios_bloques.setdefault(b["IdEdificio"], b)
@@ -817,7 +861,7 @@ def generar_pdf_liquidacion(conn: sqlite3.Connection, liquidacion: Liquidacion, 
         story.append(Spacer(1, 6))
         story.extend(_recordatorios(
             conn, ids, cfg["PorcentajeAjusteSaldoAtrasado"] if cfg else 0,
-            cfg["ToleranciaDeudaDescuento"] if cfg else 0, decimales,
+            cfg["ToleranciaDeudaDescuento"] if cfg else 0, decimales, primer_dia, ultimo_dia,
         ))
         story.append(Spacer(1, 10))
 

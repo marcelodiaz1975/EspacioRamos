@@ -290,6 +290,37 @@ class Liquidacion:
         )
 
     @property
+    def sin_actividad(self) -> bool:
+        """True solo si NO hay un solo ítem/concepto involucrado este
+        período (ni horas regulares activas, ni aisladas, ni cargos, ni
+        feriados, ni vacaciones/licencias, ni recargo por atraso) — el
+        caso "nada que liquidar de verdad" (ej. Luisina Romano, un R sin
+        ninguna actividad). Pedido explícito de la clienta: una
+        liquidación que da $0 por pura CASUALIDAD, conciliando ítems
+        reales entre sí (ej. un cargo especial que cancela justo el
+        bruto del mes), tiene que seguir generándose igual — `sin_
+        actividad` distingue ese caso del de "no hay nada" para que
+        `emitir_liquidacion(omitir_si_cero=True)` solo omita el segundo."""
+        return (
+            self.bruto == 0
+            and self.horas_semanales == 0
+            and not self.aisladas_mes_anterior
+            and not self.aisladas_mes_en_curso
+            and not self.cargos_especiales
+            and not self.cuotas_plan
+            and not self.descuentos_feriados
+            and not self.descuentos_no_laborables
+            and not self.feriados_pendientes
+            and not self.horas_regulares_agregadas
+            and not self.feriados_trabajados_mes_anterior
+            and not self.feriados_trabajados_mes_en_curso
+            and not self.descuento_vacaciones
+            and not self.descuento_licencias
+            and self.ajuste_saldo_atrasado == 0
+            and self.reversion_descuento == 0
+        )
+
+    @property
     def total(self) -> float:
         return self.saldo_anterior + self.monto_generado
 
@@ -1149,6 +1180,16 @@ def emitir_liquidacion(
     TOTAL a abonar, no sobre lo generado en el período, para no ocultar
     una deuda real arrastrada.
 
+    Refinamiento explícito de la clienta sobre el pedido original ("las
+    liquidaciones que dan cero, no generar/persistir siempre y cuando no
+    haya horarios activos ni otros conceptos... si hay ítems involucrados
+    ahí sí generarla igual"): además de las dos condiciones de arriba, se
+    exige `liquidacion.sin_actividad` — un $0 que surge de pura
+    CASUALIDAD, conciliando ítems reales entre sí (ej. un cargo especial
+    que cancela justo el bruto del mes), tiene que seguir generándose
+    igual. Solo se omite el caso de verdad vacío (ningún ítem/concepto
+    involucrado este período), mismo caso testigo Luisina Romano.
+
     EsReemision y EstadoEnvio se derivan solos de si ya existía una emisión
     previa para este período (DC-09 §2.1/2.2): si la última ya estaba
     Enviada, la nueva entra como "Regenerada no enviada"; si no, entra como
@@ -1212,11 +1253,16 @@ def emitir_liquidacion(
     # total): si `monto_generado` cambió de verdad contra la emisión
     # anterior (ej. de $5000 a $0 porque se dio de baja la reserva), saltear
     # la emisión dejaría `SaldoCuentaActual` desactualizado para siempre —
-    # saltear tiene que ser inofensivo, nunca esconder un cambio real.
+    # saltear tiene que ser inofensivo, nunca esconder un cambio real. Y
+    # `sin_actividad` (pedido explícito de la clienta, aclarando el pedido
+    # original): una liquidación que da $0 por pura CASUALIDAD, conciliando
+    # ítems reales entre sí, tiene que seguir generándose igual — solo se
+    # omite si de verdad no hay un solo concepto involucrado este período.
     if (
         omitir_si_cero
         and round(liquidacion.total, 2) == 0
         and round(liquidacion.monto_generado - monto_generado_anterior, 2) == 0
+        and liquidacion.sin_actividad
     ):
         raise LiquidacionCeroError(
             f"La liquidación de {periodo} da $0 (nada que facturar ni saldo pendiente) — no se generó."

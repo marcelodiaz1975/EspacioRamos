@@ -412,6 +412,84 @@ def test_recordatorios_varios_reemplaza_las_dos_lineas_viejas_por_las_tres_nueva
     assert "antes del comienzo del nuevo mes" in texto
 
 
+def test_recordatorio_de_placas_solo_lista_unidades_con_actividad_del_mes_en_curso(conn, consultorio, tmp_path):
+    """Pedido explícito de la clienta: el recordatorio de posición de
+    placas solo tiene que listar unidades donde el profesional tiene
+    horas regulares ACTIVAS o una aislada tomada en EL MES DE ESTA
+    LIQUIDACIÓN — nunca una unidad donde ya no tiene nada vigente, ni una
+    donde solo tuvo una aislada de un mes anterior (esa ya se detalla en
+    el cuerpo por arrastre, pero no tiene sentido como recordatorio de
+    "dónde puede necesitar la placa este mes")."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Lo Veci", NombrePila="Marcela", Tratamiento="Lic.", IdCodigo="R1",
+    )
+    # Unidad con hora regular vigente en agosto (PERIODO) — tiene que
+    # aparecer.
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=13, VigenciaInicio="2026-01-01",
+    )
+    id_unidad_con_regular = obtener_repositorio(conn, "Consultorio").obtener(consultorio)["IdUnidad"]
+    id_edificio = obtener_repositorio(conn, "Unidad").obtener(id_unidad_con_regular)["IdEdificio"]
+    obtener_repositorio(conn, "Placa").crear(
+        IdUnidad=id_unidad_con_regular, PosicionTablero=5, IdProfesional=id_prof,
+    )
+
+    # Unidad con una reserva regular que YA TERMINÓ antes de agosto — no
+    # tiene que aparecer.
+    id_unidad_vencida = obtener_repositorio(conn, "Unidad").crear(
+        IdEdificio=id_edificio, Departamento='9no "C"',
+    )
+    id_consultorio_vencido = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad_vencida, NumeroConsultorio=2, ValorHoraRegularActual=1000, ValorHoraAisladaActual=500,
+    )
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio_vencido, DiaSemana="Martes",
+        HoraInicio=10, HoraFin=11, VigenciaInicio="2026-01-01", VigenciaFin="2026-06-30",
+    )
+    obtener_repositorio(conn, "Placa").crear(IdUnidad=id_unidad_vencida, PosicionTablero=9, IdProfesional=id_prof)
+
+    # Unidad con una aislada tomada en JULIO (mes anterior al liquidado) —
+    # no tiene que aparecer, aunque se detalle en el cuerpo por arrastre.
+    id_unidad_mes_anterior = obtener_repositorio(conn, "Unidad").crear(
+        IdEdificio=id_edificio, Departamento='15 "H"',
+    )
+    id_consultorio_mes_anterior = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad_mes_anterior, NumeroConsultorio=3, ValorHoraRegularActual=1000, ValorHoraAisladaActual=500,
+    )
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio_mes_anterior, Fecha="2026-07-11", HoraInicio=9, HoraFin=10,
+    )
+    obtener_repositorio(conn, "Placa").crear(
+        IdUnidad=id_unidad_mes_anterior, PosicionTablero=3, IdProfesional=id_prof,
+    )
+
+    # Unidad con una aislada tomada EN AGOSTO (el mes de esta liquidación)
+    # — tiene que aparecer.
+    id_unidad_aislada_agosto = obtener_repositorio(conn, "Unidad").crear(
+        IdEdificio=id_edificio, Departamento='EP "K"',
+    )
+    id_consultorio_aislada_agosto = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad_aislada_agosto, NumeroConsultorio=4, ValorHoraRegularActual=1000, ValorHoraAisladaActual=500,
+    )
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio_aislada_agosto, Fecha="2026-08-15",
+        HoraInicio=9, HoraFin=10,
+    )
+    obtener_repositorio(conn, "Placa").crear(
+        IdUnidad=id_unidad_aislada_agosto, PosicionTablero=7, IdProfesional=id_prof,
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+
+    assert 'en la unidad del 7mo "L"' in texto
+    assert 'en la unidad del EP "K"' in texto
+    assert 'en la unidad del 9no "C"' not in texto
+    assert 'en la unidad del 15 "H"' not in texto
+
+
 def test_condiciones_y_normas_sembradas_aparecen(conn, profesional, tmp_path):
     liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
     ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
@@ -781,7 +859,10 @@ def test_reserva_extraordinaria_muestra_su_propio_item_en_vez_de_hora_aislada(co
 
 
 def test_tabla_bloques_horarios_muestra_la_hora_real_por_defecto(conn, profesional):
-    bloques = _bloques_horarios(conn, [profesional])
+    anio, mes = parsear_periodo(PERIODO)
+    bloques = _bloques_horarios(
+        conn, [profesional], primer_dia_mes(anio, mes).isoformat(), ultimo_dia_mes(anio, mes).isoformat(),
+    )
     tabla = _tabla_bloques_horarios(bloques, 500.0)
     assert tabla._cellvalues[1][3] == "13hs"
 
@@ -791,7 +872,10 @@ def test_tabla_bloques_horarios_muestra_guion_si_se_pide_ocultar(conn, profesion
     diferencia [ocultar la hora real] a aplicar en el PDF" — el guión
     reemplaza a la hora real SOLO en la columna "Hora liberación", el
     resto de la fila (Hora inicio, Vigencia, etc.) no cambia."""
-    bloques = _bloques_horarios(conn, [profesional])
+    anio, mes = parsear_periodo(PERIODO)
+    bloques = _bloques_horarios(
+        conn, [profesional], primer_dia_mes(anio, mes).isoformat(), ultimo_dia_mes(anio, mes).isoformat(),
+    )
     tabla = _tabla_bloques_horarios(bloques, 500.0, ocultar_hora_liberacion=True)
     assert tabla._cellvalues[1][3] == "-"
     assert tabla._cellvalues[1][2] == "10hs"  # Hora inicio sigue mostrando la hora real
@@ -821,3 +905,29 @@ def test_pdf_liquidacion_muestra_hora_liberacion_real_por_defecto(conn, profesio
     ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
     texto_tabla = _texto_bloques_horarios(_texto_pdf(ruta))
     assert "10hs\n13hs\n" in texto_tabla
+
+
+def test_pdf_liquidacion_no_detalla_una_reserva_regular_ya_vencida(conn, consultorio, tmp_path):
+    """Bug real reportado por la clienta (caso testigo R17 Méndez): un
+    bloque horario con `VigenciaFin` anterior al mes de esta liquidación
+    (ej. terminó el 30/11, liquidación de diciembre) seguía apareciendo
+    en "Bloques de horarios regulares reservados" — ya no corresponde,
+    ese horario dejó de estar vigente antes de empezar este mes."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Méndez", NombrePila="Alejandra", Tratamiento="Lic.", IdCodigo="R17",
+    )
+    # Vencida antes de PERIODO ("2026-08") — no tiene que aparecer.
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana="Martes",
+        HoraInicio=9, HoraFin=10, VigenciaInicio="2026-01-01", VigenciaFin="2026-07-31",
+    )
+    # Vigente durante PERIODO — tiene que aparecer.
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=13, VigenciaInicio="2026-01-01",
+    )
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto_tabla = _texto_bloques_horarios(_texto_pdf(ruta))
+    assert "Martes" not in texto_tabla
+    assert "Lunes" in texto_tabla
