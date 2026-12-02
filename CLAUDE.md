@@ -3644,3 +3644,80 @@ liquidacion.py`): 412 passed, 3 failed — los 3 son los ya documentados
 de `test_avance_mes.py` por el reloj real del sandbox, ajenos a esta
 ronda.
 
+## Caso Matesanz: bug real — el default del día 7 en "Plazo de pago extendido" se guardaba solo, silenciando recargo y reversión de descuento
+
+Bug real reportado por la clienta:
+
+> "Caso Matesanz
+> * Ajusté el saldo anterior al real, por ende le quedó un saldo
+>   pendiente mayor al de la tolerancia.
+> * Me regenera la liquidación pero sin los ajustes y la reversión de
+>   los descuentos"
+
+Investigado sin base real adjunta esta vez (ninguna de las copias ya
+usadas en rondas anteriores, en el scratchpad, tenía un registro para
+"Matesanz") — se reconstruyó la causa completa a partir del código.
+Primero se confirmó que ni el editor de Profesionales (`_al_actualizar_
+profesional`) ni "Reinicio de prueba" (`ajustar_saldo_anterior`, el
+mecanismo real detrás de "ajustar el saldo anterior al real") disparan
+por sí solos ninguna regeneración de liquidación al tocar `SaldoCuenta
+Anterior` — así que la regeneración que vio la clienta tuvo que venir
+de otro campo que SÍ dispara `regenerar_si_corresponde`: los tres de
+`campos_plazo` (`PlazoPagoExtendido`/`MotivoPlazoExtra`/`DiaPlazoExtendido
+Automatico`).
+
+**Causa raíz:** el pedido de la ronda anterior (#178, "que el selector
+de fecha del plazo extendido arranque a los 7 días del mes y año donde
+estoy parado") se había implementado con `entrada_plazo.setDate(QDate
+(año, mes, 7))` en `_al_abrir_dialogo` — eso no solo MOSTRABA esa fecha
+en el campo, la dejaba como su valor REAL. Abrir la ficha de Matesanz
+para corregir el saldo (o cualquier otra cosa, sin tocar "Plazo de
+pago extendido" porque no había motivo para mirarlo) y guardar sin
+fijarse en ese campo le otorgaba, de rebote, un plazo extendido para
+el día 7 del período operativo que nadie pidió — `PlazoPagoExtendido`
+pasaba de vacío a esa fecha, lo que disparaba `regenerar_si_corresponde`
+("me regenera la liquidación", exactamente lo reportado) con ese plazo
+ya vigente. Dentro de esa regeneración, `calcular_liquidacion`/`plazo_
+extendido_vigente` ve el plazo vigente (hoy operativo <= el día 7) y
+fuerza `saldo_sigue_atrasado = False` sin importar cuánto saldo haya
+—suprimiendo en silencio TANTO el recargo (`ajuste_saldo_atrasado`)
+COMO la reversión del descuento por horas semanales (`reversion_
+descuento`), los dos dependen del mismo flag — exactamente los dos
+síntomas reportados juntos.
+
+**Fix:** mismo patrón ya resuelto para este síntoma exacto en Licencias/
+Reservas regulares (`_FiltroCalendarioArrancaHoy`, `reservas.py`, "el
+selector de fecha hasta... me lleva al año 2000"): re-paginar SOLO el
+popup del calendario al mostrarse, sin tocar el valor real del campo
+mientras siga en el sentinel `_FECHA_SIN_DATO`. `_FiltroCalendario
+PlazoArrancaEnPeriodo` (nueva, `app/gui/pantallas/profesionales.py`) —
+mismo mecanismo (`QObject`/`eventFilter` sobre `Show`), parametrizado al
+día 7 del período OPERATIVO en vez de "hoy real" (pedido original de
+#178, no es lo mismo que la fecha real del sistema si hay un avance de
+mes adelantado de por medio). `_al_abrir_dialogo` instala este filtro en
+vez de llamar a `.setDate(...)` — el campo se queda en "(sin fecha)"
+hasta que el operador elija una fecha a mano (o la tipee), y solo ahí
+`dialogo.valores()["PlazoPagoExtendido"]` deja de ser `None`.
+
+Tests en `tests/test_profesionales.py`: `test_plazo_pago_extendido_
+arranca_en_el_dia_7_del_periodo_operativo` (de #178) reescrito para
+confirmar la página del POPUP (mismo patrón que el test de Licencias en
+`test_gui_novedades.py`) en vez de `dialogo.valores()`; test nuevo
+`test_plazo_pago_extendido_no_se_guarda_solo_con_el_default_del_dia_7`
+(sin tocar el campo, `valores()["PlazoPagoExtendido"]` sigue vacío);
+test nuevo de punta a punta `test_editar_profesional_sin_tocar_plazo_
+no_suprime_recargo_en_la_liquidacion` (el caso real de Matesanz: R con
+`SaldoCuentaAnterior` por encima de la tolerancia, se edita sin tocar el
+plazo, confirma que `calcular_liquidacion` sigue con `pierde_descuento_
+horas=True` y el recargo calculado — ninguno de los dos se suprime).
+
+pyflakes limpio en `app/gui/pantallas/profesionales.py` (el import de
+`QDate` quedó sin uso tras sacar el `.setDate(...)`, se reemplaza por
+`QEvent`/`QObject` para el filtro nuevo) y el archivo de test. Suite de
+`test_profesionales.py`: 92 passed, 1 failed — el ya documentado de
+calibración de fuentes del sandbox (`test_pantalla_profesionales_
+botones_quedan_a_la_mitad_del_alto_default`), ajeno a esta ronda. Suite
+conjunta de `test_liquidaciones.py`/`test_mensajeria_negocio.py`/`test_
+gui_mensajeria.py`/`test_gui_panel_control.py`: 243 passed, sin fallos
+nuevos.
+

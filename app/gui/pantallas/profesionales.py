@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -315,6 +315,47 @@ def _campos_profesional(conn: sqlite3.Connection) -> list[Campo]:
     ]
 
 
+class _FiltroCalendarioPlazoArrancaEnPeriodo(QObject):
+    """Bug real encontrado al investigar el caso Matesanz ("ajusté el
+    saldo anterior al real... me regenera la liquidación pero sin los
+    ajustes y la reversión de los descuentos", con el saldo pendiente
+    muy por encima de la tolerancia): la implementación anterior del
+    pedido "que el selector de Plazo de pago extendido arranque en el
+    día 7 del período operativo" (`_al_abrir_dialogo`, antes de este
+    fix) hacía `entrada_plazo.setDate(QDate(año, mes, 7))` — eso no solo
+    MOSTRABA esa fecha, la dejaba como el valor REAL del campo, así que
+    `dialogo.valores()` ya incluía un "AAAA-MM-07" para cualquier
+    profesional R sin plazo cargado, sin que el operador tocara el
+    campo. Abrir la ficha de Matesanz para corregir otra cosa (el
+    saldo) y guardar le otorgó, de rebote, un plazo extendido que nadie
+    pidió — y ese plazo, vigente, hace que `calcular_liquidacion`
+    (`plazo_extendido_vigente`) fuerce `saldo_sigue_atrasado = False`,
+    suprimiendo en silencio TANTO el recargo (`ajuste_saldo_atrasado`)
+    COMO la reversión del descuento por horas semanales
+    (`reversion_descuento`) en la liquidación que se regenera al
+    guardar (`_al_actualizar_profesional` dispara `regenerar_si_
+    corresponde` justo porque el campo cambió de vacío a esa fecha) —
+    aunque el saldo esté muy por encima de la tolerancia.
+
+    Mismo patrón ya resuelto para este mismo síntoma en Licencias/
+    Reservas regulares (`_FiltroCalendarioArrancaHoy`, `reservas.py`):
+    re-pagina solo el POPUP del calendario al mostrarse, sin tocar el
+    valor real del campo mientras siga en el sentinel `_FECHA_SIN_
+    DATO` — recién si el operador elige una fecha a mano (o la tipea)
+    el campo deja de estar vacío, y solo ahí se guarda algo."""
+
+    def __init__(self, conn: sqlite3.Connection, campo, parent=None):
+        super().__init__(parent)
+        self._conn = conn
+        self._campo = campo
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (override de Qt)
+        if event.type() == QEvent.Type.Show and self._campo.date() == _FECHA_SIN_DATO:
+            anio, mes = (int(p) for p in periodo_actual(self._conn).split("-"))
+            watched.setCurrentPage(anio, mes)
+        return False
+
+
 def _al_abrir_dialogo(dialogo) -> None:
     """Sección 3.4: sugiere el código (según categoría) y pre-completa el
     tratamiento (según profesión y sexo) apenas se abre el formulario, tanto
@@ -442,15 +483,16 @@ def _al_abrir_dialogo(dialogo) -> None:
         campo_saldo_actual.setText(str(0.0))
 
     # Pedido explícito de la clienta: el selector de "Plazo de pago
-    # extendido" arranca en el día 7 del mes/año del período OPERATIVO
-    # vigente (no el 1900 de "(sin fecha)") — mientras el campo esté
-    # vacío (tanto en un alta nueva como al editar un profesional que
-    # nunca tuvo este plazo cargado); un profesional que YA tiene una
-    # fecha real guardada la conserva tal cual, sin pisarla.
+    # extendido" arranca MOSTRANDO el día 7 del mes/año del período
+    # OPERATIVO vigente al abrir su calendario (no el 1900 de "(sin
+    # fecha)") — mientras el campo siga vacío. Bug real (caso Matesanz,
+    # ver `_FiltroCalendarioPlazoArrancaEnPeriodo`): esto NO es lo mismo
+    # que escribir esa fecha en el campo — un profesional que YA tiene
+    # una fecha real guardada la conserva tal cual, y uno sin plazo
+    # sigue sin ninguno a menos que el operador elija una fecha a mano.
     entrada_plazo = dialogo._entradas["PlazoPagoExtendido"]
-    if entrada_plazo.date() == _FECHA_SIN_DATO:
-        anio, mes = (int(p) for p in periodo_actual(conn).split("-"))
-        entrada_plazo.setDate(QDate(anio, mes, 7))
+    filtro_plazo = _FiltroCalendarioPlazoArrancaEnPeriodo(conn, entrada_plazo, parent=entrada_plazo)
+    entrada_plazo.calendarWidget().installEventFilter(filtro_plazo)
 
 
 def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: sqlite3.Connection) -> dict | None:

@@ -1019,10 +1019,85 @@ def test_plazo_pago_extendido_arranca_en_el_dia_7_del_periodo_operativo(qtbot, c
     """Pedido explícito de la clienta: "que el selector de fecha del
     plazo extendido arranque a los 7 días del mes y año donde estoy
     parado" — mientras el campo no tenga ya una fecha real cargada
-    (`_al_abrir_dialogo`)."""
+    (`_al_abrir_dialogo`).
+
+    Bug real encontrado al investigar el caso Matesanz (ver CLAUDE.md):
+    la implementación original hacía `entrada.setDate(...)`, que
+    ESCRIBÍA esa fecha como valor real del campo — `dialogo.valores()`
+    ya traía un plazo extendido sin que el operador tocara nada. Ahora
+    solo se re-pagina el POPUP del calendario (mismo patrón que
+    Licencias/Reservas regulares, `_FiltroCalendarioArrancaHoy`): el
+    valor real del campo se queda en "(sin fecha)" hasta que el
+    operador elija algo a mano — ver el test siguiente, que confirma
+    justo eso."""
+    from PySide6.QtGui import QShowEvent
+    from PySide6.QtWidgets import QApplication
+
     anio, mes = (int(p) for p in periodo_actual(conn).split("-"))
     dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
-    assert dialogo.valores()["PlazoPagoExtendido"] == f"{anio:04d}-{mes:02d}-07"
+    entrada = dialogo._entradas["PlazoPagoExtendido"]
+    calendario = entrada.calendarWidget()
+    calendario.setCurrentPage(2000, 1)
+    QApplication.sendEvent(calendario, QShowEvent())
+
+    assert calendario.yearShown() == anio
+    assert calendario.monthShown() == mes
+
+
+def test_plazo_pago_extendido_no_se_guarda_solo_con_el_default_del_dia_7(qtbot, conn):
+    """Bug real reportado por la clienta, caso testigo Matesanz: "ajusté
+    el saldo anterior al real, por ende le quedó un saldo pendiente
+    mayor al de la tolerancia... me regenera la liquidación pero sin
+    los ajustes y la reversión de los descuentos". Investigado: abrir
+    la ficha de un R sin plazo cargado (para corregir el saldo, o
+    cualquier otra cosa) y guardar sin tocar "Plazo de pago extendido"
+    le otorgaba, de rebote, un plazo extendido para el día 7 del
+    período operativo (el default visual del test anterior, que antes
+    de este fix también quedaba escrito en el campo) — un plazo
+    vigente que `calcular_liquidacion`/`plazo_extendido_vigente`
+    respeta sin importar la categoría ni cuánto saldo haya, así que
+    tanto el recargo como la reversión del descuento se suprimían en
+    silencio, exactamente el síntoma reportado. Confirma que, sin
+    tocar el campo, `dialogo.valores()["PlazoPagoExtendido"]` sigue sin
+    ningún plazo cargado."""
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    assert not dialogo.valores()["PlazoPagoExtendido"]
+
+
+def test_editar_profesional_sin_tocar_plazo_no_suprime_recargo_en_la_liquidacion(qtbot, conn):
+    """Caso Matesanz, de punta a punta (ver CLAUDE.md): un R con saldo
+    anterior por encima de la tolerancia (el "ajuste al real" que
+    reportó la clienta) se edita sin tocar "Plazo de pago extendido" —
+    antes del fix, el default visual del día 7 quedaba escrito en el
+    campo y, al guardarse, le otorgaba un plazo extendido vigente que
+    `calcular_liquidacion` respeta sin más, suprimiendo en silencio
+    tanto el recargo por saldo atrasado como la reversión del
+    descuento por horas semanales. Confirma que, con el fix, ninguno de
+    los dos se suprime."""
+    from app.negocio.liquidaciones import calcular_liquidacion
+
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, ToleranciaDeudaDescuento=500, PorcentajeAjusteSaldoAtrasado=3,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Matesanz", SaldoCuentaAnterior=44122,
+    )
+    pantalla = _PanelProfesionales(conn)
+    qtbot.addWidget(pantalla)
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    dialogo = _DialogoRegistro(conn, pantalla.crud_profesionales.campos, "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    _al_abrir_dialogo(dialogo)
+    # El operador no toca "Plazo de pago extendido" — solo guarda.
+    valores = dialogo.valores()
+    assert valores["PlazoPagoExtendido"] is None
+
+    valores = _al_guardar_profesional(valores, registro, conn)
+    obtener_repositorio(conn, "Profesional").actualizar(id_prof, **valores)
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_prof, periodo=periodo_actual(conn))
+    assert liquidacion.pierde_descuento_horas is True
+    assert liquidacion.ajuste_saldo_atrasado == pytest.approx(44122 * 0.03)
 
 
 def test_plazo_pago_extendido_guarda_la_fecha_elegida(qtbot, conn):
