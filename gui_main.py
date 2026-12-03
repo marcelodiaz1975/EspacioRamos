@@ -238,7 +238,7 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
         fila_modulos = conn.execute("SELECT ModulosExtendidos FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
         modulos_extendidos = bool(fila_modulos["ModulosExtendidos"]) if fila_modulos else False
     if modulos_extendidos:
-        categoria_modulos_extendidos = "Módulos extendidos"
+        categoria_modulos_extendidos = "Módulo personal y familiar"
         secciones.append(
             Seccion(
                 "Control de pagos", lambda conn: PantallaControlPagos(conn), categoria=categoria_modulos_extendidos,

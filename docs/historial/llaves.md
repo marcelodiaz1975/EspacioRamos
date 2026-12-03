@@ -778,3 +778,501 @@ No hacía falta ningún cambio de código — este pedido quedaba
 satisfecho por trabajo de una ronda anterior; se cierra solo con la
 verificación.
 
+
+## Llaves (Movimientos y tenencias): default de depósito ya resuelto + bug real en "Devolución" con la tabla filtrada
+
+Tres pedidos de la clienta sobre `_DialogoAsignar`/`_PanelLlaves`
+(`app/gui/pantallas/llaves.py`):
+
+> "Que al asignar una llave el valor dentro del cuadro de diálogo por
+> defecto en el campo 'Depósito' sea 'Depósito abonado (se cobra el
+> monto)' para todos los profesionales, salvo para los de categoría B,
+> así que por defecto sea 'Depósito bonificado (no se cobra nada)'.
+> Igualmente que se pueda setear como depósito bonificado al resto de
+> las categorías de profesionales. Cuando filtro en la tabla de abajo
+> por profesional, selecciono la llave por la cual quiero hacer una
+> devolución, pero al pinchar en el botón 'Devolución copia del
+> profesional' me ofrece devolver otra llave, la que tenía marcada con
+> la tabla sin filtrar."
+
+### Los dos primeros puntos: ya estaban resueltos
+
+Investigado antes de tocar nada: `combo_deposito` ya arranca en
+"Abonado" (índice 0) para cualquier profesional, y `_al_cambiar_
+profesional` solo fuerza "Bonificado" y DESHABILITA el combo cuando la
+categoría elegida es B (de una ronda anterior, "un profesional B nunca
+paga depósito") — para cualquier otra categoría el combo queda
+habilitado, así que ya se puede elegir "Bonificado" a mano, y `valores()`
+ya respetaba esa elección (`cobrar_deposito = combo_deposito.
+currentData() == "abonado"`, sin ningún caso especial por categoría). No
+hacía falta ningún cambio de código — se cierra solo con la
+verificación: test nuevo parametrizado en `tests/test_gui_llaves.py`,
+`test_dialogo_asignar_permite_bonificado_para_cualquier_categoria_no_
+b` (R/A/E/X, confirma default "Abonado" + combo habilitado + se puede
+pasar a "Bonificado" y queda en `valores()`).
+
+### El tercer punto: bug real — "Devolución" ofrecía la llave de otra fila cuando la tabla estaba filtrada
+
+Investigado en `_actualizar_movimientos`: la lista completa
+(`self._movimientos_actuales`, ordenada) se queda SIN filtrar a
+propósito porque `_actualizar_stock` la necesita completa — lo que
+`combo_filtro_movimientos` filtra es solo una lista aparte
+(`filas_movimientos`) con la que se llena `tabla_movimientos`. Pero
+`_movimiento_seleccionado()` (el helper que usan TODOS los botones de
+esta sección — Devolución, Pérdida, el campo Observación) indexaba
+`filas[0].row()` (la posición de la fila seleccionada EN LA TABLA, que
+refleja lo filtrado) contra `self._movimientos_actuales` (la lista SIN
+filtrar) — con un filtro activo que ocultaba alguna fila anterior, la
+posición ya no coincidía entre las dos listas y devolvía el movimiento
+de otra fila.
+
+Fix: `self._movimientos_mostrados` (nueva), guarda exactamente la
+lista `filas_movimientos` con la que se armó la tabla en el último
+refresco — `_movimiento_seleccionado()` indexa contra ESA lista en vez
+de `self._movimientos_actuales`. `self._movimientos_actuales` sigue
+sin tocarse (`_actualizar_stock` sigue leyendo la lista completa, sin
+filtrar).
+
+Test nuevo en `tests/test_gui_llaves.py`:
+`test_movimiento_seleccionado_respeta_el_filtro_de_profesional` — dos
+profesionales con una asignación cada uno, filtra por el que NO queda
+primero en la lista sin filtrar (el orden por defecto agrupa
+"Asignación" por apellido, así que hay que elegir el apellido que
+ordena después para que la fila 0 filtrada y la fila 0 sin filtrar
+sean movimientos distintos) y confirma que `_movimiento_seleccionado()`
+devuelve el de la fila realmente marcada. Confirmado que el test
+reproduce el bug exacto revirtiendo el fix a mano (falla, trae el
+movimiento del otro profesional) y pasa con el fix aplicado.
+
+pyflakes limpio en `app/gui/pantallas/llaves.py` y el archivo de test.
+Suite conjunta de `test_llaves.py`/`test_gui_llaves.py`: 129 passed.
+
+
+## Llaves (Movimientos y tenencias): defaults de Devolución + columna "Período imputado" + rediseño de la solapa
+
+Seis pedidos de la clienta sobre la solapa "Movimientos y tenencias de
+llaves" (`app/gui/pantallas/llaves.py`), todos juntos:
+
+> "Quiero que cuando se cargue una devolución, se ofrezca por defecto
+> como monto a reintegrar el importe del depósito actual de la llave en
+> cuestión. Cuando se cargue la devolución, también que aparezca por
+> defecto que el período a imputar es el siguiente, no el actual. La
+> única excepción, que marque por defecto período actual si es comienzo
+> de mes y la liquidación aún no se emitió. Achicame las columnas de la
+> tabla "Movimientos de llaves" para dar lugar a una nueva columna.
+> "Período imputado", con formato "yyyy-mm", una palabra arriba de la
+> otra [...]. La vamos a ubicar luego de "Dep. reintegrado". Para darle
+> lugar a esa columna, sacale un poco de ancho a "Dep. cobrado" y "Dep.
+> cobrado". Que esas columnas se pasen a llamar "Depósito cobrado", y
+> "Depósito reintegrado", duplicá el alto de la celda de título y poné
+> en esas columnas una palabra arriba de la otra en la etiqueta del
+> título, luego reducí al mínimo el ancho de esas dos columnas sin
+> apelmazar el título. Que depósito cobrado tenga el ancho de depósito
+> reintegrado que es mas alta. Abajo de la tabla "Accesos habilitados
+> con la llave" hay un cuadro que no tiene sentido alguno, eliminalo.
+> Subí la tabla "Movimientos de llaves" abajo de las tablas de arriba
+> por ese espacio que se ganó al eliminar ese cuadro obsoleto. El
+> filtro de profesionales que está arriba del botón "Ingresar copia al
+> stock" movelo al costado de la etiqueta "Movimientos de llaves"
+> arriba de la tabla de abajo, para que quede parecido al formato de
+> "Stock de llaves por profesional"."
+
+### 1-2. Defaults de `_DialogoDevolucion`: monto = depósito actual, período = siguiente salvo excepción
+
+`spin_monto` arrancaba en `movimiento["MontoCobrado"] or 0` (lo que se
+había cobrado en su momento) — ahora arranca en `Llave.
+ValorDepositoActual` de la llave de ese movimiento (el depósito vigente
+HOY, que puede haber cambiado desde que se asignó). `combo_periodo`
+arrancaba siempre en "Período actual" — ahora arranca en "Período
+siguiente", salvo la excepción pedida: "Período actual" si HOY
+(`fecha_actual(conn)`, no la fecha real del sistema — mismo criterio de
+"hoy operativo" que el resto de la app) es día 1 del mes Y todavía no
+existe una `LiquidacionEmitida` para ese profesional en el período
+actual (`emitida/no emitida`, sin importar `EstadoEnvio` — cualquier
+fila ya alcanza para considerarla "emitida").
+
+### 3-4. Columna nueva "Período imputado" + encabezado de dos líneas en Depósito cobrado/reintegrado
+
+`LlaveMovimiento` no tenía ninguna columna que ligara un movimiento con
+el `CargoEspecial` que pudo haber generado (solo `CargoEspecial.
+IdLlave` liga al tipo de llave, no al movimiento puntual) — para poder
+mostrar el período en la tabla hizo falta guardarlo directo en el
+movimiento. Columna nueva `LlaveMovimiento.PeriodoImputado` (`TEXT`,
+`app/db/schema.sql` + `_COLUMNAS_NUEVAS` en `app/db/migraciones.py`):
+`asignar_llave`/`devolver_llave` (`app/negocio/llaves.py`) calculan el
+período resuelto (el que ya se le pasaba a `crear_cargo_especial`) UNA
+vez y lo guardan tanto en el `LlaveMovimiento.crear(...)` como en el
+`crear_cargo_especial(...)` — queda en `None` cuando no hubo depósito
+cobrado/reintegrado (Pérdida, o Asignación/Devolución sin depósito).
+
+En la tabla: columna nueva en el índice 7 (antes de "Observación", que
+pasa de 7 a 8 — `setColumnCount(8)`→`9`), encabezado "Período\nimputado"
+(con salto de línea literal, mismo mecanismo ya usado en Registrar
+pagos: Qt duplica el alto de TODA la fila de encabezados y angosta la
+columna al ancho de la palabra más larga, sin código manual extra),
+celda centrada con `item_centrado` (ni texto libre ni importe, mismo
+criterio que la columna homónima de Registrar pagos). Los encabezados
+de las columnas 5/6 pasan de "Dep. cobrado"/"Dep. reintegrado" (una
+sola línea) a "Depósito\ncobrado"/"Depósito\nreintegrado" (dos líneas) —
+mismo mecanismo de salto de línea, que de paso angosta cada columna al
+ancho de su palabra más larga en vez de necesitar que quepa el título
+entero en una sola línea. El `ancho_deposito = max(columnWidth(5),
+columnWidth(6))` que ya igualaba las dos columnas (de una ronda
+anterior, cuando el contenido numérico podía ser más ancho que el
+título) se deja sin tocar — con el título en dos líneas ahora es ese
+`max(...)` el que efectivamente decide el ancho final de ambas
+columnas, y sigue siendo "la que sea más ancha" sin importar si ese
+ancho lo impone el título o el contenido.
+
+### 5. Cuadro sin sentido debajo de "Accesos habilitados con la llave"
+
+Era `campo_observacion_acceso`, un `QLineEdit` editable que mostraba y
+guardaba la Observación del acceso seleccionado en `tabla_accesos` —
+remanente de una ronda anterior, sin ninguna etiqueta ni indicación de
+qué era, que ya no tenía ningún uso real reportado por la clienta.
+Eliminado por completo: el campo, su conexión a `editingFinished`, la
+conexión de `tabla_accesos.itemSelectionChanged` que lo actualizaba, y
+los métodos `_actualizar_observacion_acceso`/`_guardar_observacion_
+acceso`.
+
+### 6. Tabla "Movimientos de llaves" sube + filtro de profesional al costado del título
+
+Al sacar el cuadro del punto 5, la fila de la grilla donde vive
+"Movimientos de llaves" queda más corta y sube automáticamente (mismo
+`QGridLayout` de siempre, sin ningún código adicional para este punto
+puntual). `combo_filtro_movimientos` (antes una fila propia arriba del
+botón "Ingresar copia al stock", en la columna de botones) se mueve a
+una fila título+combo al lado de la etiqueta "Movimientos de llaves"
+(`fila_titulo_movimientos`, mismo patrón ya usado para "Stock de llaves
+por profesional"/`fila_titulo_stock`).
+
+**Bug de alineación encontrado al mover el combo:** la fila
+título+combo queda más alta (23px, la altura del combo) que la
+etiqueta sola (15px) que antes usaba `_alto_hasta_primera_fila` para
+calcular cuánto espaciador ponerle arriba al primer botón del grupo
+("Ingresar copia al stock") — con el espaciador calculado contra la
+altura vieja, el botón quedaba 7px más arriba que la primera fila de
+datos de la tabla. Fix: `_alto_hasta_primera_fila` pasa a recibir un
+`int` (la altura ya resuelta) en vez de un `QLabel` — en el call site de
+Movimientos se le pasa `max(titulo_movimientos.sizeHint().height(),
+combo_filtro_movimientos.sizeHint().height())`. Confirmado con un
+script offscreen (`.mapToGlobal(.rect().topLeft()).y()` sobre el botón
+y sobre la tabla): antes del fix, botón en y=455 vs. primera fila de la
+tabla en y≈462 (7px de diferencia); después, y=463 vs. y≈462 (1px, la
+misma tolerancia que ya tenía esta pantalla en otras filas antes de
+esta ronda).
+
+Cadena de foco (`instalar_enter_avanza_foco`) actualizada para reflejar
+los dos cambios de layout (orden visual real, de arriba hacia abajo):
+sin `campo_observacion_acceso` (eliminado), y con
+`combo_filtro_movimientos` corrido a su nueva posición (antes de
+`campo_observacion_movimiento`, después de `combo_filtro_stock`).
+
+### Tests y verificación
+
+`tests/test_llaves.py` (negocio): `test_asignar_llave_sin_deposito`
+ampliado (`PeriodoImputado is None`); dos tests nuevos,
+`test_asignar_llave_con_deposito_guarda_periodo_imputado_en_el_
+movimiento`/`test_devolver_llave_con_reintegro_guarda_periodo_
+imputado_en_el_movimiento` (período dinámico vía `sumar_meses(periodo_
+actual(conn), 1)`, no un literal — `crear_cargo_especial` solo acepta
+el período actual o el siguiente, un literal fijo rompe según en qué
+período esté corriendo la suite); `test_devolver_llave_sin_reintegro_
+no_genera_cargo` ampliado (`PeriodoImputado is None`).
+
+`tests/test_gui_llaves.py`: `test_orden_de_foco_sigue_el_orden_visual_
+de_los_botones` actualizado a la cadena nueva; `test_columnas_de_
+deposito_cobrado_y_reintegrado_tienen_el_mismo_ancho` reescrito para el
+título en dos líneas (ya no exige que el ancho alcance para el título
+entero en una sola línea, sino para la palabra más larga de las tres:
+"Depósito"/"cobrado"/"reintegrado"); test nuevo `test_encabezado_de_
+deposito_cobrado_y_reintegrado_duplica_el_alto` (mismo criterio que el
+test análogo de Registrar pagos: `header.height() > fontMetrics().
+height()`); `test_tabla_movimientos_suma_columna_observacion` corregido
+al índice nuevo (7→8); test nuevo `test_tabla_movimientos_suma_columna_
+periodo_imputado` (asigna con depósito vía `_DialogoAsignar` monkeypar-
+cheado, confirma encabezado "Período\nimputado" en el índice 7 y el
+valor guardado en la celda).
+
+pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/negocio/llaves.
+py` y los dos archivos de test. Suite conjunta de `test_llaves.py`/
+`test_gui_llaves.py`/`test_migraciones.py`: 181 passed. Captura de
+pantalla offscreen (con `hoja_estilos()` aplicada) confirmó visualmente
+los 6 puntos: ancho igual en Depósito cobrado/reintegrado (73px cada
+una en la corrida sin estilos, 81px con estilos — el mismo valor en
+ambas columnas en los dos casos), encabezado de esas columnas y de
+Período imputado partido en dos líneas con el alto de la fila de
+encabezados duplicado, columna Período imputado ubicada entre Depósito
+reintegrado y Observación, cuadro de Observación de acceso ya no
+aparece debajo de "Accesos habilitados con la llave", tabla de
+Movimientos subida a continuación directa de la fila de arriba, y el
+filtro de profesional al costado de la etiqueta "Movimientos de
+llaves" con el mismo formato que "Stock de llaves por profesional".
+
+
+## Mensajes de categoría A: bug real — una llave imputada a otro período no aparecía en el detalle de ese período
+
+Bug real reportado por la clienta mientras revisaba el caso A3 Lucía
+de la ronda de arriba, con el caso testigo de A30 Morgana en la misma
+base real:
+
+> "Tengo llaves que registré en noviembre para imputar en el mes de
+> diciembre, como el caso de A30, no me la incluyó en el detalle, me
+> lo corroborás por favor..?"
+
+Investigado contra la base real: el depósito de A30 (`LlaveMovimiento.
+Fecha='2026-11-29'`) tanto en `movimiento_periodo_aislada` como en el
+propio `mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`)
+filtraba la tabla `LlaveMovimiento` por `Fecha LIKE 'AAAA-MM-%'` (la
+fecha REAL en que se cargó el movimiento) — a diferencia de
+`CargoEspecial`/`HistorialPagos`, en esas mismas dos funciones, que ya
+filtran por `PeriodoImputado` (a qué período se imputa económicamente,
+columna que existe justo para este caso: "Llaves: devolución monto/
+período default" de una ronda anterior). Una llave cargada a fin de
+noviembre con "Período a imputar" en diciembre quedaba buscándose
+siempre en el mes de su fecha real (noviembre), nunca en el período al
+que en verdad se imputó.
+
+**Fix:** las dos consultas de `LlaveMovimiento` en `mensajes.py` pasan
+de `Fecha LIKE ?` a `COALESCE(PeriodoImputado, substr(Fecha, 1, 7)) =
+?` — un movimiento con `PeriodoImputado` cargado (cualquiera creado con
+el código ya corregido de `asignar_llave`/`devolver_llave`) se cuenta
+en el período al que se imputó; uno viejo, de antes de que existiera
+esa columna (siempre `NULL`), sigue cayendo en el mes de su `Fecha`
+real, mismo comportamiento de siempre — el fallback no les cambia nada.
+`app/negocio/balance.py` (`fuera_de_liquidacion_periodo`, Panel de
+control) se deja SIN TOCAR a propósito: su propio docstring documenta
+que es un reporte deliberadamente "por Fecha real del mes" (qué pasó
+de verdad ese mes calendario), un concepto distinto al saldo imputado
+de un A — no es el mismo bug.
+
+**Caso A30 puntual (sin fix de código posible):** sus dos movimientos
+de llave en la base real tienen `PeriodoImputado = NULL` — quedaron
+creados con una versión de la app anterior a que existiera esta
+columna, así que no hay ningún período imputado que recuperar para
+ellos. El fix de código alcanza para toda llave que se registre de acá
+en adelante (una vez que la clienta actualice la app que tiene en uso),
+pero esos dos movimientos puntuales necesitan una corrección a mano
+si corresponde que entren en diciembre.
+
+Tests nuevos: `tests/test_mensajes.py`
+(`test_movimiento_periodo_aislada_llave_usa_periodo_imputado_no_fecha_real`,
+`test_movimiento_periodo_aislada_llave_sin_periodo_imputado_usa_la_fecha`,
+`test_detalle_aislada_deposito_de_llave_usa_periodo_imputado_no_fecha_real`
+— mismo escenario exacto: llave con `Fecha='2026-11-29'`/
+`PeriodoImputado='2026-12'`, confirma que no cuenta en noviembre y sí
+en diciembre; el segundo test confirma que sin `PeriodoImputado` sigue
+cayendo en el mes de la fecha, sin romper los tests preexistentes que
+nunca pasaban esta columna). pyflakes limpio en `app/negocio/
+mensajes.py` y el archivo de test. Suite conjunta de `test_mensajes.py`/
+`test_llaves.py`/`test_pagos.py`/`test_balance.py`/`test_panel_control.
+py`/`test_gui_mensajeria.py`/`test_gui_llaves.py`: 394 passed, 3 failed
+— los 3 son los ya documentados de `test_gui_mensajeria.py` por el
+reloj real del sandbox cerca de fin de mes (ver "Fallos conocidos del
+sandbox/contenedor" más arriba), ajenos a esta ronda.
+
+
+## Movimientos y tenencias de llaves: copiar al portapapeles el mensaje de categoría A al cargar una llave o un cargo especial
+
+Pedido explícito de la clienta:
+
+> "Recién cargué a un profesional categoría A una llave para el período
+> en curso, cuando completa el proceso me tiene que cargar en el
+> portapapeles el mensaje incluyendo esa llave que acabo de cargar,
+> mismo comportamiento para cuando quiera cargar un cargo especial."
+
+Patrón ya existente en el sistema, nunca extraído a un helper compartido
+(cada pantalla tiene su propia copia): `_actualizar_portapapeles_si_es_
+aislada` en Registrar pagos (`app/gui/pantallas/pagos.py`, ronda de
+"Horas aisladas: mensajes con importe desactualizado...") y
+`_copiar_mensaje_detalle` en Reservas aisladas — las dos regeneran y
+copian solas, sin que el operador tenga que volver a Centro de
+mensajería, el "DETALLE RESERVA {MES}" (`mensaje_detalle_reserva_
+aislada`, `app/negocio/mensajes.py`) de un profesional categoría A
+después de cualquier movimiento que lo afecte. Confirmado leyendo esa
+función: no tiene ningún chequeo interno de categoría (solo valida que
+el profesional exista) — es el llamador el que tiene que decidir
+cuándo corresponde copiar, igual que ya hace `pagos.py` con su propio
+`if profesional["CategoriaProfesional"] != "A": return`. Confirmado
+también que el mensaje SÍ incluye las líneas de depósito/reintegro de
+llave ("+ Depósito por llave .../- Reintegro depósito llave ...",
+`app/negocio/mensajes.py`, sección 1 del cuerpo del mensaje) — es
+exactamente lo que hace falta actualizar.
+
+**Llaves** (`app/gui/pantallas/llaves.py`, `_PanelLlaves`): método nuevo
+`_actualizar_portapapeles_si_es_aislada(self, id_profesional)` (mismo
+cuerpo que la versión de `pagos.py`: guard de categoría A, `mensaje_
+detalle_reserva_aislada(..., periodo=periodo_actual(self.conn))` en
+`try/except ValueError`, `QGuiApplication.clipboard().setText(...)`),
+llamado tanto desde `_asignar` (el caso pedido explícitamente) como
+desde `_registrar_devolucion` — una devolución también cambia la línea
+de reintegro del mismo mensaje, así que copiarla de nuevo ahí sigue el
+mismo criterio sin que la clienta tenga que pedirlo aparte. No se
+sumó a `_registrar_perdida`: la consulta de `mensaje_detalle_reserva_
+aislada` solo trae movimientos `Tipo IN ('Asignación', 'Devolución')`,
+una Pérdida no aparece nunca en ese mensaje, así que no habría nada que
+actualizar.
+
+**Cargos especiales** (`app/gui/pantallas/novedades.py`,
+`_PanelCargosEspeciales`): mismo método nuevo, mismo cuerpo, llamado al
+final de `_crear` (después de confirmar el alta y de la regeneración de
+liquidación si correspondía).
+
+Tests nuevos: `tests/test_gui_llaves.py`
+(`test_asignar_llave_a_categoria_a_actualiza_el_portapapeles`, confirma
+"DETALLE RESERVA" y "Depósito por llave" en el texto copiado;
+`test_asignar_llave_a_categoria_r_no_toca_el_portapapeles`, un R no
+dispara ninguna copia; `test_registrar_devolucion_a_categoria_a_
+actualiza_el_portapapeles`); `tests/test_gui_novedades.py`
+(`test_crear_cargo_especial_a_categoria_a_actualiza_el_portapapeles`,
+`test_crear_cargo_especial_a_categoria_r_no_toca_el_portapapeles`) —
+mismo mecanismo de monkeypatch de `QGuiApplication.clipboard()` ya usado
+en `tests/test_gui_pagos.py`. pyflakes limpio en `app/gui/pantallas/
+llaves.py`, `app/gui/pantallas/novedades.py` y los dos archivos de
+test. Suite conjunta de `test_gui_llaves.py`/`test_llaves.py`/`test_gui_
+novedades.py`/`test_gui_pagos.py`: 394 passed, sin fallos nuevos.
+
+
+## Llaves: nueva opción de Depósito "Ajuste (no se cobra pero se devuelve)"
+
+Pedido explícito de la clienta:
+
+> "Aparte de 'Déposito abonado' y 'Depósito bonificado' agregame una
+> tercer opción, 'Ajuste (no se cobra pero se devuelve)'. El
+> comportamiento es un mix entre las otras dos opciones, no se cobra,
+> pero recuerda que en el caso de reintegro de llaves hay que devolver
+> el depósito. Es para que esto me permita hacer ajustes fáciles por
+> llaves que me quedaron mal asignadas desde antes."
+
+Investigado el modelo antes de tocar código (`app/negocio/llaves.py`):
+`LlaveMovimiento.DepositoCobrado` servía dos propósitos a la vez — (1)
+decidir si `asignar_llave` genera un `CargoEspecial` real y (2)
+pre-tildar "Reintegrar depósito" en `_DialogoDevolucion`. El modo nuevo
+necesita separarlos: no genera cargo (como Bonificado) pero sí tiene
+que recordar que corresponde reintegrar (como Abonado) — no alcanza con
+reusar el booleano existente.
+
+**Modelo de datos:** columna nueva `LlaveMovimiento.AjusteSinCobro`
+(`INTEGER NOT NULL DEFAULT 0`, `schema.sql` + `_COLUMNAS_NUEVAS` en
+`app/db/migraciones.py`), significativa solo en una fila `Tipo=
+'Asignación'`. `DepositoCobrado` se queda en 0 para este modo (ningún
+cobro real: sigue siendo correcto para todo lo que ya lee ese campo
+como "plata efectivamente cobrada" — `balance.py`, `mensajes.py`, la
+columna "Dep. cobrado" de la tabla "Movimientos de llaves").
+
+**`asignar_llave`** (`app/negocio/llaves.py`) suma el parámetro
+`ajuste_sin_cobro: bool = False`. Con `True`: no llama a `crear_cargo_
+especial` (igual que `cobrar_deposito=False`), pero sí resuelve y
+guarda `MontoCobrado` (default `Llave.ValorDepositoActual`, igual que
+Abonado) y `AjusteSinCobro=1` — `MontoCobrado` ya era, antes de este
+cambio, el campo que `devolver_llave` usa como default del monto a
+reintegrar (`asignacion["MontoCobrado"] or 0.0`), así que **`devolver_
+llave` no necesitó ningún cambio**: una devolución sobre una asignación
+de Ajuste ya reintegra el monto guardado sin que el negocio tenga que
+saber en qué modo se asignó. `PeriodoImputado` se queda en blanco para
+Ajuste, mismo criterio que Bonificado (ninguno de los dos genera cargo
+que imputar).
+
+**GUI** (`app/gui/pantallas/llaves.py`):
+- `_DialogoAsignar.combo_deposito` suma la tercera opción. `_al_cambiar_
+  deposito` habilita `spin_monto` para "abonado" Y "ajuste" (antes solo
+  para "abonado") — el operador necesita poder fijar el importe
+  referencia para el reintegro futuro. `valores()` devuelve `ajuste_
+  sin_cobro` y resuelve `monto_cobrado` para cualquiera de los dos
+  modos que lo necesite. La restricción existente de categoría B
+  ("nunca paga depósito", fuerza Bonificado y deshabilita el combo
+  entero) no se tocó — no tiene sentido ofrecerle un modo de corrección
+  a una categoría que nunca cobra ni devuelve nada.
+- `_DialogoDevolucion`: el texto informativo "Depósito original: ..."
+  suma un tercer caso ("Ajuste (…), no se cobró nada pero corresponde
+  reintegrarlo") y `casilla_reintegro` arranca tildada tanto para
+  Abonado como para Ajuste (antes solo `DepositoCobrado`).
+- `texto_estado_deposito` (`app/negocio/llaves.py`) suma el parámetro
+  `ajuste_sin_cobro` y devuelve "Ajuste" — usado en la columna 2 de
+  "Stock de llaves por profesional" (antes solo Abonado/Bonificado).
+
+Tests nuevos: `tests/test_llaves.py`
+(`test_asignar_llave_con_ajuste_no_genera_cargo_pero_guarda_monto`,
+`test_asignar_llave_con_ajuste_y_monto_manual_distinto_al_default`,
+`test_devolver_llave_asignada_con_ajuste_reintegra_el_monto_guardado` —
+confirma explícitamente que `devolver_llave` no necesitó tocarse);
+`tests/test_gui_llaves.py`
+(`test_dialogo_asignar_ofrece_ajuste_con_monto_habilitado_y_sin_
+cobrar`, `test_asignar_con_ajuste_no_genera_cargo_especial`, `test_
+dialogo_devolucion_muestra_ajuste_y_pretilda_reintegro`). pyflakes
+limpio en `app/negocio/llaves.py`, `app/gui/pantallas/llaves.py`,
+`app/db/migraciones.py` y los dos archivos de test tocados. Suite
+conjunta de `test_llaves.py`/`test_gui_llaves.py`/`test_migraciones.
+py`: 196 passed. Suite más amplia (`test_balance.py`/`test_mensajes.
+py`/`test_gui_pagos.py`/`test_gui_novedades.py`, por los distintos
+lugares que leen columnas de `LlaveMovimiento`): 342 passed, sin
+fallos nuevos. Captura de pantalla offscreen (con `hoja_estilos()`
+aplicada) confirmó visualmente el combo con las tres opciones y "Monto
+cobrado" habilitado con Ajuste seleccionado.
+
+
+## Llaves: diálogo Asignar — bug real, el depósito no arrancaba siempre en "Abonado"
+
+Uno de cuatro pedidos sueltos de la clienta en un mismo mensaje (ver también
+reservas.md/disponibilidad.md para los otros tres de ese mismo mensaje).
+
+Investigado: `combo_profesional` en `_DialogoAsignar` usa
+`_opciones_profesional` (jerarquía de categoría B/R/A/E/X/C), así que
+con algún profesional B en el sistema, el combo arranca
+seleccionándolo a ÉL — y `_al_cambiar_profesional()`, llamada al final
+de `__init__` para dejar el estado inicial coherente, fuerza
+"Bonificado" y deshabilita el combo apenas se abre el diálogo, SIN que
+el operador haya tocado nada todavía. El diálogo parecía arrancar en
+"Bonificado" en vez de "Abonado" siempre que hubiera algún B, que es
+el caso común.
+
+**Fix:** se saca la llamada a `_al_cambiar_profesional()` del final de
+`__init__` — el combo "Depósito" se queda en su default hardcodeado
+("Abonado", habilitado) hasta que el operador elija un profesional a
+propósito (sigue conectada a `combo_profesional.currentIndexChanged`,
+así que cualquier cambio real de selección sigue forzando "Bonificado"
+para un B, como siempre). Red de protección agregada en `accept()`
+(override nuevo): vuelve a evaluar `_al_cambiar_profesional()` justo
+antes de cerrar con Aceptado — cubre el caso de que el operador deje
+el default (un B) sin tocar el combo y confirme directo, donde Qt
+nunca dispara `currentIndexChanged` (el índice nunca cambió).
+
+Tests: `tests/test_gui_llaves.py`:
+`test_dialogo_asignar_fuerza_bonificado_para_categoria_b` reescrito
+para ejercitar un cambio real de selección (pasa primero por R, ya que
+B queda preseleccionado por default); nuevos
+`test_dialogo_asignar_arranca_en_abonado_aunque_el_default_profesional_sea_categoria_b`
+y
+`test_dialogo_asignar_corrige_a_bonificado_al_confirmar_sin_tocar_el_combo`.
+
+
+## Llaves: Asignar precarga el profesional filtrado en "Movimientos de llaves"
+
+Tercer pedido de la misma ronda de "Centro de mensajería: dos bugs reales
+(violeta con plazo automático, R sin reservas vigentes)" (ver
+`docs/historial/grilla_mensajeria.md`).
+
+`_DialogoAsignar` (`app/gui/pantallas/llaves.py`) suma el parámetro
+`id_profesional_default` — si viene con un id, el combo "Profesional"
+arranca en ESE profesional (en vez de en el primero de la jerarquía de
+categorías de siempre). `_PanelLlaves._asignar` se lo pasa desde
+`self.combo_filtro_movimientos.currentData()` — con el filtro en "Todos
+los profesionales" (`None`), el diálogo se comporta exactamente igual
+que antes.
+
+Tests nuevos en `tests/test_gui_llaves.py`:
+`test_asignar_con_filtro_de_movimientos_activo_precarga_ese_
+profesional`, `test_asignar_sin_filtro_de_movimientos_no_precarga_
+ningun_profesional` (confirma que sin filtro, o pasando `None` a
+propósito, el combo queda igual que sin el parámetro nuevo).
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/negocio/
+mensajeria.py`, `app/gui/pantallas/mensajeria.py`, `app/gui/pantallas/
+llaves.py` y los tres archivos de test tocados. Suite conjunta de
+`test_liquidaciones.py`/`test_mensajeria_negocio.py`/`test_gui_
+mensajeria.py`/`test_gui_llaves.py`/`test_llaves.py`/`test_liquidacion_
+simulada.py`/`test_avance_mes.py`: 342 passed, 3 failed — los 3 son los
+ya documentados de `test_avance_mes.py` por el reloj real del sandbox
+(ver "Fallos conocidos del sandbox/contenedor" más arriba), confirmado
+reproduciéndolos igual con `git stash`, ajenos a esta ronda.
+

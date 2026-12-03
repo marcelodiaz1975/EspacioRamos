@@ -730,3 +730,120 @@ cobrar una transferencia.
 
 pyflakes limpio en `app/gui/pantallas/pagos.py`, `app/negocio/
 mensajes.py`, `app/negocio/plantillas_texto.py`.
+
+## Pagos: bug real — el aviso de "Restablecer descuentos" aparecía para cualquier categoría, no solo R
+
+Bug real reportado por la clienta:
+
+> "Estoy cargándole un pago a un profesional categoría A al período
+> anterior, me salta el avis de que si quiero reestablecerles los
+> descuentos, a los profesionales de esa categoría no se les hacen
+> descuentos. El aviso estaría válido para profesionales categoría R
+> unicamente, ya que los B no generan importes, a los E se los abona
+> los cabeza de equipo, a los X no se les hace mas descuento porque no
+> están mas en el espacio y a los C nunca se les generó importe
+> alguno."
+
+Investigado: `registrar_pago` (`app/negocio/pagos.py`) calcula
+`cruza_tolerancia` (el booleano que decide si la GUI de Registrar pagos
+pregunta "¿Restablecer el descuento por horas semanales...?",
+`_preguntar_restablecer_descuento`) solo mirando si `SaldoCuentaAnterior`
+pasó de estar por encima de `ToleranciaDeudaDescuento` a estar dentro —
+sin ningún chequeo de categoría. Ese descuento (DC-06 §5.2,
+`DescuentoSuspendidoPeriodo`) es un concepto que solo existe para la
+liquidación mensual de un R (`CATEGORIAS_CON_LIQUIDACION_MENSUAL =
+("R",)`) — para cualquier otra categoría, la pregunta no tiene nada que
+restablecer y no debería aparecer nunca, tal como lo resumió la clienta
+categoría por categoría.
+
+`resolver_profesional_para_cargo` (llamada al principio de
+`registrar_pago`) ya rechaza con `ValueError` un pago a B o C antes de
+llegar siquiera al cálculo de `cruza_tolerancia` — esas dos categorías
+nunca podían disparar el aviso por otra vía (defensa ya existente). Pero
+A y X sí pueden recibir un pago normalmente, y un E redirige su saldo al
+R cabeza de equipo (el `profesional` ya re-obtenido en `registrar_pago`
+después de `resolver_profesional_para_cargo` refleja esa redirección) —
+para esos tres casos (A, X, y un E que termina resolviendo a un R que
+cruza la tolerancia correctamente) no había ningún filtro.
+
+**Fix:** `cruza_tolerancia` solo se evalúa si, además de `es_mes_
+anterior`, `profesional["CategoriaProfesional"] == "R"` — un único `and`
+agregado al `if` existente, sin tocar el cálculo de cruce en sí. Como
+`profesional` ya es el del cabeza de equipo para un E (por la
+redirección previa), un E cuyo R cruza la tolerancia sigue preguntando
+normalmente — correcto, porque ahí sí hay un descuento real de ese R
+para restablecer.
+
+Tests nuevos: `tests/test_pagos.py`
+(`test_registrar_pago_no_cruza_tolerancia_para_categorias_que_no_son_r`,
+parametrizado A/E/X — B/C ya quedan afuera por el `ValueError` de
+`resolver_profesional_para_cargo`, no hace falta cubrirlos de nuevo
+acá); `tests/test_gui_pagos.py`
+(`test_registrar_pago_que_cruza_tolerancia_no_pregunta_para_categoria_a`,
+reproduce el escenario exacto reportado por la clienta a nivel de
+pantalla: un A con el mismo cruce de saldo que dispararía el aviso para
+un R, confirma que `preguntar_si_no` nunca se llama). pyflakes limpio en
+`app/negocio/pagos.py` y los dos archivos de test. Suite conjunta de
+`test_pagos.py`/`test_gui_pagos.py`/`test_liquidaciones.py`/`test_
+llaves.py`/`test_balance.py`/`test_panel_control.py`/`test_control_
+pagos.py`: 359 passed, sin fallos nuevos.
+
+
+## Registrar pagos: "Saldo anterior" resaltado si está pendiente + "Nuevo saldo anterior" en vivo
+
+Pedido explícito de la clienta:
+
+> "Si el profesional elegido para registrar un pago tiene un saldo
+> anterior pendiente quiero que la etiqueta 'Saldo anterior:' y el
+> importe esté en negrita y fuente roja. Agregame luego de esa una
+> linea que diga 'Nuevo saldo anterior:', ahi estaría el nuevo saldo
+> en el caso de que el pago se impute al período anterior, lo calcula
+> en vivo. Si el pago que empiezo a completar, es decir, cuando cargo
+> el importe, cancela ese saldo en su totalidad, que esa etiqueta
+> vuelva a ser sin negrita y en fuente negra."
+
+"Pendiente" es el mismo criterio ya usado en todo el sistema: saldo
+POSITIVO = el profesional debe (confirmado en `docs/historial/
+sistema.md`, "`Monto` CON SIGNO"); negativo = a favor del profesional,
+nunca "pendiente".
+
+`_PanelPagos._actualizar_saldos` (`app/gui/pantallas/pagos.py`) suma
+`self.etiqueta_nuevo_saldo_anterior` (nueva, justo debajo de `etiqueta_
+saldo_anterior`) y recalcula, en cada cambio de profesional/monto/
+período imputado: `imputa_a_anterior` (`periodo_imputado < periodo_
+actual(conn)`, mismo criterio que `app.negocio.pagos._campo_saldo`, sin
+importarlo — es privado) y `nuevo_saldo_anterior` (`saldo_anterior +
+monto` SOLO si `imputa_a_anterior`, si no queda igual al saldo anterior
+de siempre — un pago imputado al período actual nunca toca
+`SaldoCuentaAnterior`, mismo criterio que `_aplicar_pago`). `pendiente`
+(si la etiqueta "Saldo anterior" resalta) es `saldo_anterior > 0`, salvo
+que ESTE pago, imputado al período anterior, ya la cancele del todo
+(`nuevo_saldo_anterior <= 0`) — ahí vuelve al formato normal.
+
+`combo_periodo.currentIndexChanged` se conecta a `_actualizar_saldos`
+(antes no disparaba ningún refresco — nada dependía de qué período
+estuviera elegido en los saldos mostrados hasta esta ronda, porque
+"Saldo actual"/"Nuevo saldo" ya son el combinado y no les importa a qué
+campo se imputa el pago). `_fmt_saldo_label` suma el parámetro
+`pendiente_resaltado` — envuelve la etiqueta entera (prefijo + importe)
+en `<b><span style="color:{COLOR_ROJO};">...</span></b>` en vez del
+`<span>` normal solo sobre el importe.
+
+Tests nuevos en `tests/test_gui_pagos.py`:
+`test_saldo_anterior_pendiente_se_resalta_en_negrita_y_rojo`,
+`test_saldo_anterior_a_favor_no_se_resalta` (negativo, formato normal,
+sin cambios respecto a antes de esta ronda),
+`test_saldo_anterior_pendiente_vuelve_a_formato_normal_si_el_pago_lo_cancela`
+(imputado al período anterior, monto exacto para cancelarlo),
+`test_saldo_anterior_pendiente_sigue_resaltado_si_el_pago_no_se_imputa_al_periodo_anterior`
+(mismo monto, pero "Período actual": no lo cancela, sigue resaltado),
+`test_nuevo_saldo_anterior_se_calcula_en_vivo_si_se_imputa_al_periodo_anterior`,
+`test_nuevo_saldo_anterior_no_cambia_si_se_imputa_al_periodo_actual`.
+pyflakes limpio en `app/gui/pantallas/pagos.py` y el archivo de test.
+Suite conjunta de `test_pagos.py`/`test_gui_pagos.py`: 173 passed, sin
+fallos nuevos. Captura de pantalla offscreen (con `hoja_estilos()`
+aplicada) confirmó visualmente los dos estados: saldo anterior
+pendiente en negrita/rojo con "Nuevo saldo anterior" debajo, y el mismo
+profesional después de cancelarlo con un pago imputado al período
+anterior, volviendo al formato normal.
+

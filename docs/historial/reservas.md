@@ -4486,3 +4486,402 @@ con_su_color`, `test_botones_de_aisladas_quedan_igual_de_compactos_
 que_los_de_regulares`, ver CLAUDE.md "Fallos conocidos del sandbox/
 contenedor"), ajenos a esta ronda. pyflakes limpio en `app/gui/
 pantallas/reservas.py` y `tests/test_gui_reservas.py`.
+
+## Reservas aisladas: detalle de reservas del mes anterior, sin importe, si todavía no pasaron según la fecha real
+
+> "Quiero que en los mensajes de texto que se generan para
+> profesionales de categorías A las reservas del mes anterior al cual
+> estoy parado se detallen siempre y cuando sean iguales o posteriores
+> a la fecha real del día, pero sin importe, ya que el importe va a
+> estar incluído dentro del saldo anterior. Es decir, un ejemplo, si
+> estoy parado en diciembre, el profesional tuvo en noviembre una
+> reserva del 15/11 y otra en el 29/11, la fecha real es 29/11, y tiene
+> una reserva del 4/12, en el detalle tendría que salir la del 29/11
+> sin importe para que quede como recordatorio (el saldo va a estar
+> incluído en saldo anterior) y la del 4/12"
+
+`mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`) solo
+mostraba reservas del mes del mensaje (`del_mes`) y posteriores a ese
+mes (`posteriores`, ya sin importe) — nunca nada del mes ANTERIOR,
+asumiendo que ya quedó resumido en "Saldo pendiente mes anterior".
+Pero si el operador está parado adelante de la fecha real (avance de
+mes adelantado), puede haber reservas del mes anterior que, en la
+realidad del calendario, todavía no pasaron — pedido explícito: que
+sigan apareciendo como recordatorio, sin importe (ya está en el saldo
+anterior), filtradas por `Fecha >= fecha_real(conn)` (no `fecha_actual`,
+que en este escenario queda recortada al período operativo).
+
+`anteriores_recientes` (nuevo): reservas del mes `sumar_meses(periodo, -1)`
+con `Fecha >= fecha_real(conn)`. Se muestran en una sección nueva
+"_RECORDATORIO MES ANTERIOR_" (mismo formato itálico que "_RESERVAS
+POSTERIORES_"), ANTES del detalle del mes en curso (son cronológicamente
+anteriores) — sin `monto_fn` para las normales (mismo mecanismo que
+"posteriores", que ya omite el importe sin esto) y con el `_lineas_
+reservas_extraordinarias` nuevo parámetro `mostrar_monto=False` para
+las extraordinarias (antes esa función SIEMPRE mostraba el monto
+manual, sin forma de omitirlo — los otros 3 call sites existentes no
+pasan este parámetro, quedan con el comportamiento de siempre). También
+suman a `edificios_mencionados`/`unidades_mencionadas` (mención de
+dirección y placas), mismo criterio que el resto de las reservas
+mostradas en el mensaje.
+
+Tests nuevos en `tests/test_mensajes.py`:
+`test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_importe`
+(escenario exacto de la clienta: 15/11 no aparece, 29/11 sin importe,
+4/12 con importe, el recordatorio va antes del detalle del mes),
+`test_detalle_aislada_mes_anterior_antes_de_fecha_real_no_se_menciona`,
+`test_detalle_aislada_mes_anterior_extraordinaria_tambien_sin_importe`.
+pyflakes limpio. Suite de `test_mensajes.py`: 76 passed.
+
+
+## Reservas aisladas: corrección automática de "Período a imputar" para un mes ya cerrado + mensaje con títulos separados
+
+Dos pedidos de la clienta sobre Reservas aisladas/extraordinarias:
+
+> "Si yo estoy cargando una reserva aislada a un profesional R por el
+> mes anterior para que se impute y cargue a la liquidación del mes
+> actual, ejemplo, estoy parado en diciembre, cargo una reserva del
+> 30/11, no importa lo que ponga en período a imputar, quiero que lo
+> corrija al poner la fecha de la reserva para que se incluya dentro
+> de la liquidadación de diciembre para evitar errores. Creo que
+> tendría que setear 'Período siguiente' en ese caso, por mas que yo
+> haya puesto la otra opción.
+>
+> En el mensaje para profesionales de horas aisladas del mes anterior
+> por fechas aun vigentes que no tienen que tener el importe ya que el
+> saldo está incluído dentro del saldo anterior separame el título con
+> el recordatorio del mes anterior para esas reservas que queden y
+> otro título con el mismo formato que diga 'Reservas mes de {mes
+> actual}' con el detalle. Luego cuando no haya mas reservas del mes
+> anterior para recordar que el mensaje vuelva al formato habitual."
+
+### 1. "Período a imputar" se corrige solo para un mes ya cerrado
+
+`_resolver_periodo_imputar`/el `_crear()` de Reservas aisladas y
+extraordinarias (`app/gui/pantallas/reservas.py`) resolvían el combo
+"Período a imputar" ("actual"/"siguiente") siempre RELATIVO al mes de
+la fecha cargada — correcto para el caso normal, pero si esa fecha cae
+en un mes que YA CERRÓ (anterior al período operativo, ej. reserva del
+30/11 parada en diciembre) y el operador elige "actual" por error (o
+sin pensarlo), la reserva queda imputada a noviembre — una liquidación
+que ya no se vuelve a calcular nunca, así que esa reserva nunca entra
+a ninguna liquidación.
+
+`_periodo_imputado_resuelto` (nueva, compartida por el `periodo_
+imputado` que se graba en la `ReservaAislada` y por `_resolver_
+periodo_imputar`, que decide qué liquidación regenerar): si el mes de
+la reserva es anterior al período operativo vigente (`periodo_
+actual(conn)`), fuerza el período operativo actual sin importar qué
+haya elegido el operador en el combo — es el único período todavía
+abierto al que puede entrar. Para una reserva del mes en curso o
+futuro, sigue el comportamiento de siempre (combo "actual"/"siguiente"
+relativo al mes de la fecha).
+
+Test nuevo en `tests/test_gui_reservas.py`:
+`test_crear_reserva_aislada_de_mes_pasado_fuerza_periodo_siguiente_aunque_se_elija_actual`
+(reserva del 14/10 parada en noviembre, combo puesto a mano en
+"Período actual" — sin la corrección resolvería a octubre, un mes ya
+cerrado; confirma que queda imputada a noviembre igual). Test
+preexistente `test_columna_periodo_imputado_en_tabla_de_aisladas`
+actualizado (fija `PeriodoOperativoActual` al mismo mes de la fecha de
+prueba, para que elegir "actual" a propósito siga resolviendo a ese
+mismo mes y no al forzado por esta corrección).
+
+### 2. Mensaje de detalle: título propio para el recordatorio del mes anterior y otro para el detalle del mes en curso
+
+`mensaje_detalle_reserva_aislada` (`app/negocio/mensajes.py`) ya traía
+("Reservas aisladas: detalle de reservas del mes anterior", ronda
+anterior) una sección "_RECORDATORIO MES ANTERIOR_" sin importe
+seguida directo del detalle del mes en curso, sin ningún título que
+los separara — quedaba ambiguo cuál línea era cuál. Cuando hay
+recordatorio, se agrega ahora un segundo título, mismo formato
+itálico, "_RESERVAS MES DE {MES}_" (`mes_texto(mes).upper()`, mismo
+criterio que "FERIADOS MES DE ..."), antes del detalle del mes en
+curso. Sin ningún recordatorio (el caso de siempre, mes a mes normal),
+el mensaje sigue exactamente igual que antes — sin este segundo
+título, "el formato habitual".
+
+Tests en `tests/test_mensajes.py`:
+`test_detalle_aislada_mes_anterior_posterior_a_fecha_real_se_muestra_sin_importe`
+ampliado (confirma el segundo título y el orden: recordatorio → título
+nuevo → detalle del mes); test nuevo
+`test_detalle_aislada_sin_recordatorio_mes_anterior_no_agrega_titulo_de_reservas_del_mes`
+(sin recordatorio, ninguno de los dos títulos nuevos aparece).
+
+pyflakes limpio en `app/gui/pantallas/reservas.py`, `app/negocio/
+mensajes.py` y los archivos de test tocados.
+
+
+## Horas aisladas: bug real — una reserva agendada con anticipación no actualizaba su tarifa congelada al aplicar un aumento
+
+Pedido de la clienta:
+
+> "Cuando pase de un mes a otro, por las reservas que tenía agendadas,
+> las aisladas, los mensajes quedaron grabados con el importe del mes
+> anterior, en diciembre los cambié, al cambiarme me tendría que haber
+> actualizado eso."
+
+Investigado antes de tocar código: `ReservaAislada.ValorHoraAlMomento
+DeLaReserva` (`crear_reserva_aislada`, `app/negocio/reservas.py`)
+congela la tarifa del consultorio vigente AL MOMENTO DE CREAR la
+reserva — pedido explícito de una ronda anterior, para que una aislada
+tomada a fin de mes pero liquidada el mes siguiente use la tarifa de
+cuando se tomó, no la del mes en que se liquida. Confirmado con la
+clienta (`AskUserQuestion`) que el escenario reportado es el inverso de
+ese: una aislada agendada CON ANTICIPACIÓN (ej. tomada en noviembre
+para una fecha de diciembre) congela la tarifa de noviembre al crearla,
+y si diciembre trae un aumento DESPUÉS de tomada pero ANTES de que la
+reserva ocurra, esa tarifa queda vieja para siempre — el mensaje (y la
+liquidación) de diciembre debería reflejar la tarifa de diciembre,
+porque el servicio se presta en diciembre a ese precio.
+
+Las dos reglas no se contradicen: la tarifa que corresponde es siempre
+la vigente EN LA FECHA REAL de la reserva, nunca la del momento en que
+se la creó ni la del momento en que se la liquida — coincide con la
+tarifa de creación en el caso de siempre (se toma y se usa en el mismo
+mes, sin aumento de por medio) y con la congelada de la ronda anterior
+(aislada de fin de mes, liquidada el siguiente, sin aumento NUEVO
+después de tomada) pero no con una agendada con anticipación que sí
+sufre un aumento antes de ocurrir.
+
+Confirmado con la clienta (`AskUserQuestion`) el remedio: recalcular
+sola al confirmar un aumento (no dejar de congelar al crear la
+reserva, que reabriría el bug ya resuelto).
+
+**Fix:** `recalcular_valor_aisladas_agendadas(conn, *, id_consultorio,
+periodo, valor_hora_aislada)` nueva en `app/negocio/reservas.py` —
+actualiza `ValorHoraAlMomentoDeLaReserva` a la tarifa nueva para toda
+reserva CONFIRMADA de ese consultorio con `Fecha` dentro de `periodo` o
+en un mes posterior (nunca una de un mes YA CERRADO, anterior a
+`periodo` — esa sigue reflejando la tarifa vigente cuando efectivamente
+ocurrió). `confirmar_aumento` (`app/negocio/aumentos.py`) la llama por
+cada consultorio actualizado, justo después de grabar su `ValorHora
+AisladaActual` nuevo, pasándole ese mismo valor y el `periodo` del
+aumento.
+
+Tests nuevos: `tests/test_reservas.py`
+(`test_recalcular_valor_aisladas_agendadas_actualiza_las_del_periodo_
+en_adelante` — una aislada de diciembre se actualiza, una de noviembre
+imputada a diciembre no se toca; `test_recalcular_valor_aisladas_
+agendadas_no_toca_canceladas_ni_otro_consultorio`); `tests/test_
+aumentos.py` (`test_confirmar_aumento_actualiza_la_tarifa_congelada_
+de_aisladas_agendadas`, extremo a extremo: confirma el aumento y
+verifica la reserva del período afectado actualizada, la del mes
+anterior sin tocar). pyflakes limpio en `app/negocio/reservas.py`,
+`app/negocio/aumentos.py` y los dos archivos de test. Suite de `test_
+aumentos.py`: 32 passed. Suite de `test_reservas.py` (subconjunto
+nuevo): 2 passed. Suite conjunta más amplia (`test_aumentos.py`/`test_
+reservas.py`/`test_mensajes.py`/`test_liquidaciones.py`/`test_gui_
+aumentos.py`/`test_gui_reservas.py`): 507 passed, 2 failed — los 2 son
+los ya documentados de calibración de fuentes del sandbox (`test_gui_
+reservas.py`, alto de botón 23 vs. 22, ver "Fallos conocidos del
+sandbox/contenedor" más arriba), ajenos a esta ronda (confirmado
+reproduciéndolos también contra el código ya en el commit, sin ningún
+cambio de esta ronda relacionado a botones/estilos).
+
+
+## Horas aisladas: migración de reparación retroactiva para aumentos ya aplicados antes del fix anterior
+
+Seguimiento inmediato del punto anterior. La clienta adjuntó una BD
+real para verificar el fix recién cerrado:
+
+> "Caso testigo puntual, sigo viendo a profesional A14 con la reserva
+> de diciembre y el valor de noviembre"
+
+Investigado contra la base real: el fix anterior (`confirmar_aumento`
+llama a `recalcular_valor_aisladas_agendadas` en el momento de aplicar
+un aumento) protege cualquier aumento que se confirme DE ACÁ EN
+ADELANTE, pero no corrige, por sí solo, un aumento que YA se había
+confirmado antes de que ese fix existiera — exactamente el caso de A14:
+`AumentoAplicado` tenía una corrida para el período 2026-11 (consultorio
+2, de $5273 a $5484), y la `ReservaAislada` de A14 del 1/12 seguía con
+`ValorHoraAlMomentoDeLaReserva=5273` (la vieja), nunca actualizada
+porque esa corrida pasó antes del fix. Un escaneo más amplio de la
+misma base mostró 118 reservas de noviembre/diciembre en la misma
+situación (sobre 18 consultorios aumentados) — no era solo A14.
+
+**Fix:** `_recalcular_valor_aislada_de_aumentos_ya_aplicados` (nueva en
+`app/db/migraciones.py`, mismo patrón que `_inicializar_valor_aislada_
+al_momento_de_la_reserva` — corre en cada arranque, sin ninguna
+bandera de "ya corrí", desde `aplicar_migraciones`): repite, para cada
+`AumentoAplicadoDetalle` histórico (del más viejo al más nuevo — orden
+importante, ver abajo), el mismo cálculo que `confirmar_aumento` ya
+hace en vivo para un aumento nuevo, llamando a `recalcular_valor_
+aisladas_agendadas` (`app.negocio.reservas`, ya existente del fix
+anterior).
+
+La tarifa "nueva" que aplicó cada aumento histórico no quedó guardada
+directo (`AumentoAplicadoDetalle` solo guarda el valor PREVIO, para
+poder deshacer el aumento con `deshacer_ultimo_aumento`) — se
+reconstruye como el `ValorAisladaActualPrevio` del PRÓXIMO aumento que
+tocó ese mismo consultorio (si hubo uno después: ES, por definición, la
+tarifa que dejó el aumento anterior), o si no la `ValorHoraAisladaActual`
+vigente HOY del consultorio (este fue el último aumento que lo tocó).
+El orden del más viejo al más nuevo importa porque la llamada de un
+aumento más viejo (`Fecha >= su propio período`) también alcanza fechas
+posteriores al período del aumento siguiente — si se aplicara después,
+pisaría con la tarifa vieja un rango que el aumento más nuevo ya había
+corregido bien; procesando en orden cronológico, el más nuevo corre
+último y su rango (más angosto, Fecha >= su propio período) termina
+ganando sin que el más viejo lo vuelva a tocar después.
+
+Idempotente por diseño, no por bandera: una vez que una reserva ya
+tiene el valor correcto (por este backfill, o porque `confirmar_
+aumento` ya la cubrió en vivo con el fix anterior), repetir el cálculo
+da el mismo resultado — confirmado corriendo `aplicar_migraciones` dos
+veces seguidas contra la base real sin que cambie nada en la segunda.
+
+Confirmado contra la base real adjunta: antes del fix, 118 reservas de
+noviembre/diciembre con la tarifa desactualizada (incluida la de A14,
+$5273 en vez de $5484); después, 0 — y las 14 reservas de OCTUBRE
+(anteriores al período del aumento, 2026-11) quedaron sin tocar, como
+corresponde.
+
+Tests nuevos en `tests/test_migraciones.py`:
+`test_aplicar_migraciones_recalcula_valor_aislada_de_un_aumento_ya_
+aplicado` (el caso real de A14: una reserva de diciembre se actualiza a
+la tarifa nueva, una de octubre —anterior al período del aumento— no se
+toca), `test_aplicar_migraciones_con_dos_aumentos_usa_la_tarifa_
+intermedia_correcta` (dos aumentos consecutivos sobre el mismo
+consultorio, confirma que una reserva fechada ENTRE los dos queda con
+la tarifa que dejó el primero, no con la del segundo ni con la actual
+de hoy), `test_aplicar_migraciones_recalcula_valor_aislada_es_
+idempotente`. pyflakes limpio en `app/db/migraciones.py`,
+`app/negocio/reservas.py` (sin cambios de código, solo el import nuevo)
+y el archivo de test. Suite de `test_migraciones.py`: 47 passed. Suite
+conjunta de `test_migraciones.py`/`test_reservas.py`/`test_aumentos.py`/
+`test_mensajes.py`/`test_liquidaciones.py`: 296 passed, sin fallos
+nuevos.
+
+**Seguimiento inmediato, mismo hilo:** mientras se cerraba lo de
+arriba, la clienta reportó el mismo síntoma por otra vía:
+
+> "Otro bug, para los profesionales R a los cuales les agendé reservas
+> aisladas para diciembre, como R2 Portillo, también incluye en el PDF
+> de la liquidación la reserva aislada con el valor anterior."
+
+Investigado contra la misma base real: R2 Portillo tenía el mismo
+patrón exacto que A14 (tres reservas de noviembre/diciembre con
+`ValorHoraAlMomentoDeLaReserva` desactualizado). Es la MISMA causa raíz,
+no un bug aparte — `calcular_liquidacion` (`app/negocio/liquidaciones.
+py`) lee ese campo con el mismo `COALESCE(ra.ValorHoraAlMomentoDeLa
+Reserva, c.ValorHoraAisladaActual)` que ya usa `mensaje_detalle_reserva_
+aislada`, así que la migración de arriba (que corrige la columna en la
+tabla, sin filtrar por categoría de profesional) ya corrige el PDF de
+un R igual que el mensaje de un A — confirmado corriendo la migración
+contra una copia fresca de la base real: las 3 reservas de R2 Portillo
+pasaron de sus valores viejos (4111/5278/4329) a los nuevos (4276/
+5490/4503) sin tocar nada de código aparte.
+
+Test nuevo en `tests/test_migraciones.py`:
+`test_aplicar_migraciones_corrige_tambien_el_monto_de_la_liquidacion_
+de_un_r` (profesional R con reserva regular + una aislada agendada con
+tarifa vieja, confirma que `calcular_liquidacion(...).total_aisladas_
+mes_en_curso` refleja la tarifa nueva después de `aplicar_migraciones`,
+sin ningún cambio en `liquidaciones.py`). Suite de `test_migraciones.
+py`: 48 passed.
+
+
+## Cuatro pedidos sueltos: título del mensaje de aisladas, depósito default en Llaves, ítem default en Extraordinarias, bug de Oferta con VigenciaFin dentro del mes buscado
+
+Cuatro pedidos de la clienta, cada uno sobre una pantalla distinta:
+
+> "Reservas aisladas: en el mensaje para reservas aisladas en lugar de
+> 'Recordatorio reservas aisladas' poné como título 'RESERVAS MES DE
+> {mes anterior}'.
+>
+> Movimientos y tenencias de llaves: que en el cuadro de diálogo de
+> asignar copia al profesional por defecto depósito esté siempre como
+> Depósito abonado.
+>
+> Reservas extraodinarias: que en el cuadro de diálgo 'Item a cargar'
+> el valor por defecto precargado sea 'Reserva extraordinaria'.
+>
+> Oferta de consultorios: estoy generando una oferta por opciones de
+> una hora los viernes entre 15 y 18hs. Tengo un consultorio, el 2 del
+> 9no 'C' que se libera en enero, la consulta es a partir de
+> diciembre, me lo está mostrando como alternativa. No tendría que
+> hacerlo, adjunto BD."
+
+### 1. Mensaje de aisladas: segundo título con el nombre del mes anterior
+
+El título "_RECORDATORIO MES ANTERIOR_" (de la ronda anterior,
+"Reservas aisladas: corrección automática de 'Período a imputar'...")
+pasa a nombrar el mes igual que el título que ya tiene al lado
+("_RESERVAS MES DE {MES}_" para el mes en curso): queda
+"_RESERVAS MES DE {MES ANTERIOR}_" (`mes_texto` sobre el mes de
+`sumar_meses(periodo, -1)`, ya calculado en `prefijo_mes_anterior`).
+Mismo criterio exacto que el título del mes en curso, solo que nombra
+el mes que corresponde.
+
+Tests actualizados en `tests/test_mensajes.py` (los 6 que comparaban
+contra el título viejo, todos con `periodo="2026-12"` → mes anterior
+noviembre): reemplazados por `_RESERVAS MES DE NOVIEMBRE_`.
+
+
+## Reservas extraordinarias: "Ítem a cargar" arranca precargado
+
+Uno de cuatro pedidos sueltos de la clienta en un mismo mensaje (ver también
+llaves.md/disponibilidad.md para los otros tres de ese mismo mensaje).
+
+`_PanelReservaExtraordinaria.campo_item` (`QLineEdit`) se dejaba vacío
+en `_resetear_formulario` (solo el placeholder gris "Qué se está
+cobrando") — pasa a precargarse con el texto literal "Reserva
+extraordinaria", tanto al construir la pantalla como en cada
+`reiniciar()`/alta siguiente.
+
+Test nuevo en `tests/test_gui_reservas.py`:
+`test_campo_item_arranca_precargado_en_reserva_extraordinaria`. Ajustado
+`test_crear_reserva_extraordinaria_sin_item_no_crea_nada` (el default
+precargado ya no cuenta como "campo vacío" para esa validación — el
+test ahora lo vacía a mano antes de intentar crear sin ítem).
+
+
+## Reservas regulares: no avisar por una aislada existente en feriado/día no laborable + Licencias ya resuelto
+
+Pedido de la clienta sobre Reservas regulares:
+
+> "Creé una reserva regular para un profesional por los lunes de 9 a
+> 12hs para diciembre. Al crearla me tiró el aviso de que hay una
+> reserva aislada en ese horario para el lunes 7/12, no hace falta que
+> me avise porque ese día es un día especial, un día no laborable, ahi
+> los horarios en principio se dan como que los profesionales no los
+> trabajan. En el caso de que yo si quisiera aparte de la reserva
+> regular asignarle horas aisladas para ese bloque ahi si me tiene que
+> tirar el aviso y el bloqueo, pero con las horas regulares no hace
+> falta ya que en principio los profesionales no trabajan ese día salvo
+> aviso fehaciente por parte del mismo."
+
+Investigado: `verificar_conflicto_aisladas_futuras` (`app/negocio/
+reservas.py`, llamada desde `crear_reserva_regular`) avisa (sin
+bloquear, DC-08 §3.4) por cualquier aislada YA confirmada que se
+superponga con el horario de la regular nueva, dentro de su vigencia —
+sin mirar si esa ocurrencia puntual cae en un feriado/día no laborable.
+Ya existía el criterio inverso (`verificar_conflictos_aislada`, usada al
+crear una aislada NUEVA): ahí, si el día es feriado, una reserva
+regular existente se considera "libre" todo el día y ni siquiera avisa
+— pero nunca se había aplicado en esta otra dirección.
+
+**Fix:** `verificar_conflicto_aisladas_futuras` descarta (no genera
+`Conflicto`) cualquier aislada cuya `Fecha` sea `es_feriado_relevante`
+(mismo criterio/import ya usado en `verificar_conflictos_aislada`, sin
+duplicar lógica). El segundo pedido de la clienta (crear una aislada
+NUEVA para ese mismo bloque sigue avisando/bloqueando igual que
+siempre) no necesitó ningún cambio: `verificar_conflictos_aislada`
+nunca se tocó, y su chequeo aislada-contra-aislada (distinto del
+aislada-contra-regular que sí se descarta en feriado) sigue corriendo
+siempre, sin excepción por feriado — eso es justo lo que pidió que
+siguiera bloqueando.
+
+Test nuevo en `tests/test_reservas.py`:
+`test_reserva_regular_sobre_aislada_en_feriado_no_avisa` (escenario
+exacto: aislada confirmada un lunes marcado "Día no laborable", crea la
+regular nueva sobre ese mismo horario, confirma `advertencias == []`).
+pyflakes limpio en `app/negocio/reservas.py` y el archivo de test.
+Suite de `test_reservas.py`: 78 passed. Suite conjunta de `test_gui_
+reservas.py`/`test_feriados.py`/`test_lista_espera.py`/`test_oferta_
+busqueda.py`: 277 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox (`test_gui_reservas.py`, ver
+"Fallos conocidos del sandbox/contenedor" más arriba), ajenos a esta
+ronda.
+

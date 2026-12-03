@@ -499,3 +499,339 @@ sandbox/contenedor" más arriba), ajeno a esta ronda. pyflakes limpio
 en `app/pdf/valores_pdf.py`, `app/pdf/liquidacion_pdf.py`, `app/db/
 migraciones.py`, `app/gui/pantallas/profesionales.py` y los tres
 archivos de test tocados.
+
+## Documentación de los profesionales: preguntar si borrar el archivo original al subirlo al legajo
+
+Pedido explícito de la clienta:
+
+> "Cuando se sube un archivo de un profesional al legajo a traves del
+> sistema, que este pregunte si quiere borrar el archivo desde donde se
+> está levantando hacia la nueva ruta, por defecto que esté seteado en
+> 'Si'."
+
+Investigado antes de tocar código: `agregar_documento` (`app/negocio/
+documentacion_profesional.py`) ya hacía `shutil.copy2(origen, destino)` —
+una COPIA, nunca un move — así que el archivo original elegido en el
+`QFileDialog` siempre quedaba sin tocar en su carpeta de origen después
+de subirlo al legajo (`Profesionales/{código}/Documentación`). No había
+ningún mecanismo previo de "preguntar si borrar" en ningún otro flujo de
+subida de archivos del sistema (Gestor de archivos/`imagenes.py`
+tampoco lo tiene) — es una pieza nueva, acotada a esta pantalla puntual
+como pide el encabezado del pedido.
+
+**Negocio:** `agregar_documento` suma el parámetro `borrar_origen: bool
+= False` — con `True`, intenta `origen.unlink()` DESPUÉS de que la
+copia ya se completó, envuelto en `try/except OSError: pass`. La acción
+principal (subir el archivo al legajo) ya es un éxito en ese punto; si
+el borrado del original falla (en uso, permisos, lo que sea) no tiene
+sentido deshacer la copia ni interrumpir con un error por un paso
+secundario de limpieza que es best-effort — queda documentado así en el
+docstring de la función.
+
+**GUI** (`app/gui/pantallas/profesionales.py`, `_PanelProfesionales.
+_agregar_documento`): después de confirmar el diálogo de Categoría (y
+antes de llamar a `agregar_documento`), un `QMessageBox.question` nuevo
+pregunta "¿Querés borrar «{nombre del archivo}» de su ubicación de
+origen una vez copiado al legajo?" con botones Sí/No y
+`defaultButton=QMessageBox.StandardButton.Yes` — pedido explícito del
+default en "Sí". La respuesta se pasa directo como `borrar_origen` a
+`agregar_documento`; si el usuario elige "No", el archivo original
+queda intacto, igual que el comportamiento de siempre antes de esta
+ronda.
+
+Tests nuevos: `tests/test_documentacion_profesional.py`
+(`test_agregar_documento_con_borrar_origen_elimina_el_archivo_
+original`, `test_agregar_documento_sin_borrar_origen_deja_el_archivo_
+original`, `test_agregar_documento_con_borrar_origen_no_falla_si_no_se_
+puede_borrar` — monkeypatchea `Path.unlink` para forzar un `OSError` y
+confirma que ni la copia ni el archivo original quedan afectados por el
+fallo); `tests/test_profesionales.py`
+(`test_agregar_documento_pregunta_por_defecto_si_borrar_el_original_y_
+lo_borra` — captura los argumentos reales de la llamada a
+`QMessageBox.question` y confirma que el último es `QMessageBox.
+StandardButton.Yes`, el `defaultButton`; `test_agregar_documento_
+respondiendo_no_deja_el_archivo_original`). Los tests preexistentes de
+`_agregar_documento` (`test_agregar_documento_lo_copia_y_lo_lista` y
+los demás, que usan la fixture `_sin_dialogos_modales` ya existente —
+responde "Sí" a cualquier `QMessageBox.question`) siguen pasando sin
+tocarlos: ninguno verificaba el archivo de origen después de subir, así
+que el borrado automático que ahora dispara esa respuesta "Sí" no les
+rompe ninguna aserción.
+
+pyflakes limpio en `app/negocio/documentacion_profesional.py`,
+`app/gui/pantallas/profesionales.py` y los dos archivos de test
+tocados. Suite conjunta de `test_documentacion_profesional.py`/`test_
+profesionales.py`/`test_imagenes.py`/`test_archivos_generados.py`: 186
+passed, 1 failed — el fallo (`test_pantalla_profesionales_botones_
+quedan_a_la_mitad_del_alto_default`) es el ya documentado de
+calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
+contenedor" más arriba), confirmado reproduciendo igual con `git
+stash` (sin ningún cambio de esta ronda), ajeno a esta ronda.
+
+
+## Profesionales: selector de "Plazo de pago extendido" arranca en el día 7 del período operativo
+
+Pedido explícito de la clienta:
+
+> "Que el selector de fecha del plazo extendido arranque a los 7 días
+> del mes y año donde estoy parado, es decir, si estoy en diciembre,
+> que arranque el 7/12."
+
+Seguimiento directo de la ronda anterior ("Profesionales:
+PlazoPagoExtendido pasa a QDateEdit"), que dejó el campo arrancando en
+el sentinel "(sin fecha)" (`_FECHA_SIN_DATO`) para cualquier
+profesional sin un plazo ya cargado. `_al_abrir_dialogo`
+(`app/gui/pantallas/profesionales.py`) suma, al final (después del
+bloque de `campo_saldo_actual`): si `dialogo._entradas
+["PlazoPagoExtendido"].date() == _FECHA_SIN_DATO` (campo vacío, sea
+alta nueva o edición de un profesional que nunca tuvo este plazo
+cargado), lo setea a `QDate(año, mes, 7)` con año/mes de `periodo_
+actual(conn)` (el período OPERATIVO vigente, no la fecha real del
+sistema) — un profesional que YA tiene una fecha real guardada la
+conserva tal cual, sin pisarla (el chequeo es sobre el sentinel, no
+incondicional).
+
+Test existente `test_plazo_pago_extendido_es_un_selector_de_fecha_sin_
+valor_por_defecto` renombrado a `..._es_un_selector_de_fecha` (ya no
+aplica el "sin valor por defecto" — el sentinel como tal sigue
+existiendo para un profesional editado que de verdad no tiene plazo,
+pero `_al_abrir_dialogo` ya no lo deja ahí en el alta). Test nuevo:
+`test_plazo_pago_extendido_arranca_en_el_dia_7_del_periodo_operativo`.
+pyflakes limpio. Suite de `test_profesionales.py`: 87 passed, 1 failed
+— el ya documentado de calibración de fuentes del sandbox, ajeno a
+esta ronda.
+
+
+## Caso Matesanz: bug real — el default del día 7 en "Plazo de pago extendido" se guardaba solo, silenciando recargo y reversión de descuento
+
+Bug real reportado por la clienta:
+
+> "Caso Matesanz
+> * Ajusté el saldo anterior al real, por ende le quedó un saldo
+>   pendiente mayor al de la tolerancia.
+> * Me regenera la liquidación pero sin los ajustes y la reversión de
+>   los descuentos"
+
+Investigado sin base real adjunta esta vez (ninguna de las copias ya
+usadas en rondas anteriores, en el scratchpad, tenía un registro para
+"Matesanz") — se reconstruyó la causa completa a partir del código.
+Primero se confirmó que ni el editor de Profesionales (`_al_actualizar_
+profesional`) ni "Reinicio de prueba" (`ajustar_saldo_anterior`, el
+mecanismo real detrás de "ajustar el saldo anterior al real") disparan
+por sí solos ninguna regeneración de liquidación al tocar `SaldoCuenta
+Anterior` — así que la regeneración que vio la clienta tuvo que venir
+de otro campo que SÍ dispara `regenerar_si_corresponde`: los tres de
+`campos_plazo` (`PlazoPagoExtendido`/`MotivoPlazoExtra`/`DiaPlazoExtendido
+Automatico`).
+
+**Causa raíz:** el pedido de la ronda anterior (#178, "que el selector
+de fecha del plazo extendido arranque a los 7 días del mes y año donde
+estoy parado") se había implementado con `entrada_plazo.setDate(QDate
+(año, mes, 7))` en `_al_abrir_dialogo` — eso no solo MOSTRABA esa fecha
+en el campo, la dejaba como su valor REAL. Abrir la ficha de Matesanz
+para corregir el saldo (o cualquier otra cosa, sin tocar "Plazo de
+pago extendido" porque no había motivo para mirarlo) y guardar sin
+fijarse en ese campo le otorgaba, de rebote, un plazo extendido para
+el día 7 del período operativo que nadie pidió — `PlazoPagoExtendido`
+pasaba de vacío a esa fecha, lo que disparaba `regenerar_si_corresponde`
+("me regenera la liquidación", exactamente lo reportado) con ese plazo
+ya vigente. Dentro de esa regeneración, `calcular_liquidacion`/`plazo_
+extendido_vigente` ve el plazo vigente (hoy operativo <= el día 7) y
+fuerza `saldo_sigue_atrasado = False` sin importar cuánto saldo haya
+—suprimiendo en silencio TANTO el recargo (`ajuste_saldo_atrasado`)
+COMO la reversión del descuento por horas semanales (`reversion_
+descuento`), los dos dependen del mismo flag — exactamente los dos
+síntomas reportados juntos.
+
+**Fix:** mismo patrón ya resuelto para este síntoma exacto en Licencias/
+Reservas regulares (`_FiltroCalendarioArrancaHoy`, `reservas.py`, "el
+selector de fecha hasta... me lleva al año 2000"): re-paginar SOLO el
+popup del calendario al mostrarse, sin tocar el valor real del campo
+mientras siga en el sentinel `_FECHA_SIN_DATO`. `_FiltroCalendario
+PlazoArrancaEnPeriodo` (nueva, `app/gui/pantallas/profesionales.py`) —
+mismo mecanismo (`QObject`/`eventFilter` sobre `Show`), parametrizado al
+día 7 del período OPERATIVO en vez de "hoy real" (pedido original de
+#178, no es lo mismo que la fecha real del sistema si hay un avance de
+mes adelantado de por medio). `_al_abrir_dialogo` instala este filtro en
+vez de llamar a `.setDate(...)` — el campo se queda en "(sin fecha)"
+hasta que el operador elija una fecha a mano (o la tipee), y solo ahí
+`dialogo.valores()["PlazoPagoExtendido"]` deja de ser `None`.
+
+Tests en `tests/test_profesionales.py`: `test_plazo_pago_extendido_
+arranca_en_el_dia_7_del_periodo_operativo` (de #178) reescrito para
+confirmar la página del POPUP (mismo patrón que el test de Licencias en
+`test_gui_novedades.py`) en vez de `dialogo.valores()`; test nuevo
+`test_plazo_pago_extendido_no_se_guarda_solo_con_el_default_del_dia_7`
+(sin tocar el campo, `valores()["PlazoPagoExtendido"]` sigue vacío);
+test nuevo de punta a punta `test_editar_profesional_sin_tocar_plazo_
+no_suprime_recargo_en_la_liquidacion` (el caso real de Matesanz: R con
+`SaldoCuentaAnterior` por encima de la tolerancia, se edita sin tocar el
+plazo, confirma que `calcular_liquidacion` sigue con `pierde_descuento_
+horas=True` y el recargo calculado — ninguno de los dos se suprime).
+
+pyflakes limpio en `app/gui/pantallas/profesionales.py` (el import de
+`QDate` quedó sin uso tras sacar el `.setDate(...)`, se reemplaza por
+`QEvent`/`QObject` para el filtro nuevo) y el archivo de test. Suite de
+`test_profesionales.py`: 92 passed, 1 failed — el ya documentado de
+calibración de fuentes del sandbox (`test_pantalla_profesionales_
+botones_quedan_a_la_mitad_del_alto_default`), ajeno a esta ronda. Suite
+conjunta de `test_liquidaciones.py`/`test_mensajeria_negocio.py`/`test_
+gui_mensajeria.py`/`test_gui_panel_control.py`: 243 passed, sin fallos
+nuevos.
+
+**Hallazgo aparte al correr la suite completa tras este fix:** dos
+tests de `test_catalogos.py` (`test_crear_fecha_especial_del_mes_en_
+curso_avisa_y_regenera`/`test_eliminar_fecha_especial_del_mes_en_curso_
+regenera_sin_preguntar_de_nuevo`) fallaban — confirmado con un
+worktree en el commit anterior a este fix que YA fallaban ahí
+también, así que no tienen relación con el caso Matesanz. Causa:
+quedaron sin actualizar en la ronda de "Liquidaciones: no generar/
+persistir liquidaciones que dan $0" (`omitir_si_cero`) — el profesional
+de prueba (`_crear_profesional_r`) no tiene ninguna reserva ni saldo,
+así que el feriado de prueba no le cambia nada económico y la
+regeneración resulta un no-op idéntico a la emisión anterior, que el
+guardarraíl correctamente no persiste (la garantía real que prueban,
+"se regenera sin pedir una segunda confirmación", seguía cumpliéndose
+igual — solo la cantidad de emisiones esperada quedó desactualizada).
+Mismo ajuste que ya se había aplicado a los otros tres tests
+afectados por esa ronda (`test_aumentos.py`/`test_gui_porcentajes_
+fecha_especial.py`/`test_gui_pagos.py`, ver esa sección más arriba):
+se le da al profesional un `SaldoCuentaAnterior` real (no $0) para que
+la liquidación nunca caiga en el guardarraíl. Suite de `test_
+catalogos.py`: 60 passed.
+
+
+## Profesionales: bug real — editar "Saldo cuenta anterior" sin tocar el combinado corrompía el bucket del período en curso
+
+Bug real reportado por la clienta, casos testigo R81 Matesanz y R2
+Portillo:
+
+> "Caso Matesanz R81: Ajuste su saldo anterior para generar una nueva
+> liquidación, el archivo generado es por un total de $304974
+> (correcto), pero en el centro de mensajería y en la cuenta del
+> profesional veo que el saldo actual es de $347198.
+>
+> Caso Portillo R2: Saldo de cuenta actual quedó como -$10953 en el
+> centro de mensajería y en la saldo actual del profesional como el
+> caso anterior. Liquidación generada por $90846 (correcta)."
+
+Investigado contra la base real adjunta: confirmado en los dos casos
+que el PDF/la liquidación están bien (`total = SaldoCuentaAnterior +
+MontoGenerado` de la última emisión coincide exacto con lo que dice la
+clienta: Matesanz -752+305726=304974, Portillo -2211+93057=90846), pero
+el campo crudo `SaldoCuentaActual` de cada uno (347950 y -8742) ya NO
+coincide con lo que haría falta para que el combinado mostrado
+(`saldo_actual_mostrado`, Centro de mensajería y la ficha) diera ese
+mismo total — está inflado/corrido por exactamente la diferencia entre
+el `SaldoCuentaAnterior` viejo y el nuevo que la clienta tipeó.
+
+**Causa raíz:** `_al_abrir_dialogo` (`app/gui/pantallas/profesionales.
+py`) calcula el texto de "Saldo cuenta actual" (el combinado editable,
+de la ronda "campo 'Saldo cuenta actual' edita el combinado") UNA SOLA
+VEZ al abrir el diálogo, con `saldo_actual_mostrado(conn, registro)` —
+nunca se vuelve a tocar. Si el operador corrige el campo SEPARADO
+"Saldo cuenta anterior" (el crudo, "lo que quedó del mes anterior")
+pero no toca también "Saldo cuenta actual" (porque no hay ningún
+motivo visible para hacerlo — ese campo ya muestra "el número
+correcto" a simple vista), `_al_guardar_profesional` resuelve el
+bucket crudo nuevo como `combinado_mostrado - nuevo_anterior`. Con el
+combinado desactualizado (todavía calculado contra el anterior VIEJO),
+esa resta termina sumándole al bucket del período en curso la MISMA
+diferencia que se le restó al anterior — el combinado que queda
+guardado no cambia un centavo (sigue siendo el viejo), pero el campo
+crudo se corrompe en silencio por esa diferencia completa. Caso real
+de Matesanz: antes de su corrección, `SaldoCuentaAnterior` tenía un
+remanente de $41472 (el arrastre de un overcharge histórico de
+$42224 ya documentado en una ronda anterior, "R81 Matesanz: ...
+corrección manual pendiente") — al corregirlo a -$752 (la baja de esos
+mismos $42224) sin retocar "Saldo cuenta actual", esos $42224 quedaron
+sumados de más al bucket del período en curso.
+
+**Fix:** mientras el operador edite "Saldo cuenta anterior" en el
+mismo diálogo, "Saldo cuenta actual" (el combinado) lo sigue EN VIVO
+por la misma diferencia (`editingFinished`, no cada tecla — para no
+interrumpir mientras todavía está escribiendo un número negativo o
+incompleto) — así el bucket del período en curso queda preservado
+salvo que el operador TAMBIÉN pise el combinado a mano después (ese
+valor nuevo gana, igual que siempre, mismo criterio que ya regía para
+la alerta de ajuste manual de #127).
+
+Tests nuevos en `tests/test_profesionales.py`: `test_al_editar_saldo_
+anterior_el_combinado_lo_sigue_en_vivo` (confirma que el campo
+combinado se actualiza solo al perder el foco de "Saldo cuenta
+anterior"), `test_editar_saldo_anterior_sin_tocar_el_combinado_
+preserva_el_bucket_del_periodo_en_curso` (de punta a punta: edita solo
+el anterior, guarda, confirma que el bucket crudo del período en curso
+queda exactamente igual que antes — el bug que reproducía esto a mano,
+revirtiendo el fix, deja el bucket corrompido). pyflakes limpio en
+`app/gui/pantallas/profesionales.py` y el archivo de test. Suite de
+`test_profesionales.py`: 94 passed, 1 failed — el ya documentado de
+calibración de fuentes del sandbox, ajeno a esta ronda. Suite conjunta
+de `test_liquidaciones.py`/`test_pagos.py`/`test_gui_pagos.py`: 338
+passed (total de las 4 suites), mismo único fallo pre-existente.
+
+**Corrección de los datos ya corrompidos (no un cambio de código, una
+acción puntual para la clienta):** con el fix ya aplicado, para que el
+combinado vuelva a coincidir con la última liquidación emitida alcanza
+con reabrir la ficha de cada profesional, dejar "Saldo cuenta anterior"
+tal cual está (ya es el valor correcto en los dos casos) y escribir en
+"Saldo cuenta actual" el total de la liquidación recién emitida en vez
+del valor viejo que todavía muestra:
+- R81 Matesanz: escribir **$304974** en "Saldo cuenta actual" (hoy
+  muestra $347198) y guardar.
+- R2 Portillo: escribir **$90846** en "Saldo cuenta actual" (hoy
+  muestra -$10953) y guardar.
+
+Con el fix aplicado, guardar así deja el bucket crudo del período en
+curso en el valor correcto (305726 y 93057 respectivamente, el mismo
+`MontoGenerado` de la última emisión) sin tocar nada más.
+
+
+## Profesionales: bug real — "Plazo de pago extendido" era texto libre, se guardaba y se autodestruía
+
+Cuatro pedidos de la clienta, todos sobre el seguimiento de la ronda
+anterior ("Centro de mensajería: dos bugs reales... + default de
+profesional filtrado en Llaves"), caso testigo R26 Amato — ver
+`docs/historial/grilla_mensajeria.md` para los otros tres (mensaje de
+violeta, naranja/rojo unificados, nuevo marrón para R) de ese mismo
+mensaje:
+
+> "Cargo el plazo a R26 Amato, lo seteo en 7, confirma el movimiento,
+> vuelvo a ingresar, lo veo en 7, voy al centro de mensajería, no está
+> en violeta, vuelvo a ingresar a la ficha del profesional y el 7 no
+> está mas en el campo, está en blanco."
+
+### 1. Bug real: "Plazo de pago extendido" era texto libre — tipear "7" se guardaba y se autodestruía
+
+Investigado antes de tocar código: `Campo("PlazoPagoExtendido", ...)`
+en `_campos_profesional` (`app/gui/pantallas/profesionales.py`) no
+tenía `tipo="fecha"` — a diferencia de todos los demás campos de fecha
+del sistema, era un `QLineEdit` plano. El sistema SÍ guarda una fecha
+ISO real en este campo cada vez que lo escribe él mismo (Centro de
+mensajería, `_aplicar_plazos_extendidos_automaticos` al avanzar de
+mes) — pero nada impedía que la clienta tipeara, a mano desde la
+ficha, cualquier texto. Confirmado el bug exacto: tipeó "7" (pensando
+en "7 días", no una fecha) → `date.fromisoformat("7")` tira
+`ValueError` en `_plazo_vigente`/`plazo_extendido_vigente` (atrapado,
+tratado como "no vigente" — por eso nunca se vio violeta) → el próximo
+refresco de Centro de mensajería corre `limpiar_plazos_vencidos_o_
+regularizados`, que trata "no vigente" como "hay que borrar el plazo"
+y lo vacía solo — de ahí la sensación de "el campo se borró sin
+motivo" al volver a entrar a la ficha.
+
+**Fix:** `Campo("PlazoPagoExtendido", "Plazo de pago extendido (hasta
+qué día)", tipo="fecha", formato_fecha="dd-MM-yyyy")` — mismo
+`QDateEdit` que "Fecha de contacto", sin `default_hoy` (campo
+opcional, arranca en "(sin fecha)" como cualquier fecha no obligatoria
+de este sistema). Ya no se puede cargar nada que no sea una fecha
+real — el bug queda estructuralmente imposible, no solo parcheado.
+
+Tests: `tests/test_profesionales.py`
+(`test_plazo_pago_extendido_es_un_selector_de_fecha_sin_valor_por_
+defecto`, `test_plazo_pago_extendido_guarda_la_fecha_elegida`, `test_
+editar_profesional_con_plazo_pago_extendido_cargado_lo_muestra`); el
+test preexistente `test_editar_plazo_pago_extendido_regenera_
+liquidacion_enviada` actualizado (`.setText("2026-12-31")` →
+`.setDate(QDate(2026, 12, 31))`, mismo patrón que el resto de los
+campos `tipo="fecha"` de este archivo).
+

@@ -625,3 +625,268 @@ ya existente para el caso análogo de profesionales. pyflakes limpio en
 de `tests/test_gui_novedades.py`/`tests/test_licencias.py`: 158
 passed.
 
+
+## Vacaciones: selector de fecha arranca en 1/1 del año que viene (o hoy) + recalcular si cambia la reserva regular
+
+Tres pedidos de la clienta sobre `_PanelVacaciones` (`app/gui/pantallas/
+novedades.py`) y el modelo de negocio de `vacaciones.py`:
+
+> "Si yo estoy parado en diciembre, y tengo que cargar vacaciones para
+> 2027, quiero que el selector de fecha arranque seteado en el 1/1/27.
+> Si ya llegaramos a estar en el 2027, que ese selector arranque en el
+> día de la fecha real. Si yo tengo a un profesional que me confirmó
+> vacaciones ahora para enero, las registro, si luego ese profesional
+> me modifica la reserva, el sistema debe detectar que hay vacaciones
+> agendadas y debe rehacer el cálculo de las mismas en base a la
+> reserva vigente al período de vacaciones."
+
+### 1-2. Desde/Hasta arrancan en 1/1 del año elegido si es futuro, en hoy si es el actual
+
+`campo_desde`/`campo_hasta` arrancaban siempre en el día de hoy, sin
+importar qué "Año calendario a imputar" (`spin_anio`, admite cualquier
+año, "para consultar años anteriores o cargar por adelantado el que
+viene") estuviera elegido — cargar vacaciones de 2027 parado en
+diciembre de 2026 los dejaba en una fecha de 2026, que ni siquiera
+entra en el año que se está imputando.
+
+`_actualizar_fecha_default_por_anio` (nueva): si el año elegido es
+POSTERIOR al año de `fecha_actual(conn).year`, el default pasa a ser el
+1/1 de ESE año; si es el año en curso (el caso de siempre), sigue
+siendo hoy. Se llama desde `reiniciar()` (entrada a la solapa/F5 —
+siempre resuelve a "hoy", porque ahí el año recién se acaba de resetear
+al actual) y desde `_anio_cambio()` (cuando el operador cambia el año a
+mano — el único momento en que puede resolver a un 1/1 futuro).
+
+Tests nuevos en `tests/test_gui_novedades.py`:
+`test_fecha_default_vacaciones_arranca_en_hoy_cuando_el_anio_es_el_actual`,
+`test_fecha_default_vacaciones_salta_al_1_de_enero_si_se_elige_un_anio_futuro`,
+`test_fecha_default_vacaciones_vuelve_a_hoy_si_se_corrige_el_anio_al_actual`.
+
+### 3. Modificar la reserva regular después de agendar una vacación dejaba sus valores congelados y desactualizados
+
+`crear_vacacion` (`app/negocio/vacaciones.py`) congela
+`ValorSemanalAlMomentoDelRegistro`/`ValorBonificado`/`FraccionSemana
+Consumida`/los dos `Cupo*Porcentaje` en base a la reserva regular
+VIGENTE AL MOMENTO DE REGISTRAR la vacación (`fecha_actual(conn)`, "hoy").
+Si el profesional modifica después esa reserva (otro horario, otro
+día) para un período que incluye o es posterior a una vacación ya
+agendada, esos valores quedan leyendo una reserva que ya no corre más
+— nada los recalculaba.
+
+`simular_vacacion` suma dos parámetros nuevos, ambos con default que
+preserva el comportamiento de siempre (`crear_vacacion` no los pasa):
+`fecha_referencia_horas` (qué fecha usar para "reserva vigente" al
+calcular horas semanales/valor semanal — default "hoy", pero
+`recalcular_vacacion` pasa el FechaDesde de la propia vacación, "la
+reserva vigente al período de vacaciones" tal cual lo pidió la
+clienta) y `excluir_id_vacacion` (para que el cupo "ya consumido" del
+año no cuente la fracción que esta misma vacación ya tenía guardada —
+si no, se duplicaría al recalcular). `_semanas_consumidas_en_anio` 
+suma el mismo parámetro de exclusión.
+
+`recalcular_vacacion(conn, id_vacacion)` (nueva): repite el cálculo de
+`simular_vacacion` para una vacación YA EXISTENTE con esos dos
+parámetros, y graba el resultado sobre la misma fila (sin tocar
+FechaDesde/FechaHasta). `recalcular_vacaciones_profesional(conn,
+id_profesional)` (nueva): recalcula todas las vacaciones "agendadas"
+de ese profesional —`FechaHasta >= fecha_actual(conn)`, una vacación ya
+terminada no se toca, ya se usó para liquidar un período cerrado— en
+orden cronológico (para que el cupo "ya consumido" que ve cada una ya
+refleje el recálculo de las anteriores del mismo año).
+
+Se llama desde `_PanelReservasRegulares._modificar_seleccionada`
+(`app/gui/pantallas/reservas.py`), justo después de que
+`modificar_reserva_regular` se aplica con éxito — "si luego ese
+profesional me modifica la reserva" es específicamente el botón
+"Modificar reserva" de Reservas regulares, no se tocó el camino de
+Crear/Eliminar.
+
+Tests nuevos en `tests/test_vacaciones.py`:
+`test_recalcular_vacacion_refleja_la_reserva_modificada_despues_de_registrarla`,
+`test_recalcular_vacaciones_profesional_solo_toca_las_que_no_terminaron`,
+`test_recalcular_vacacion_no_duplica_su_propia_fraccion_en_el_cupo`. Test
+nuevo en `tests/test_gui_reservas.py`:
+`test_modificar_reserva_regular_recalcula_las_vacaciones_agendadas_del_profesional`
+(crea una reserva Lunes 1hs, agenda una vacación a futuro sobre ese
+Lunes, modifica la reserva a 3hs vía "Modificar reserva", confirma que
+el `ValorBonificado` de la vacación ya agendada pasa a reflejar las
+3hs nuevas).
+
+pyflakes limpio en `app/gui/pantallas/novedades.py`,
+`app/gui/pantallas/reservas.py`, `app/negocio/vacaciones.py` y los tres
+archivos de test tocados. Suite conjunta de `test_vacaciones.py`/
+`test_gui_novedades.py`/`test_gui_reservas.py`/`test_liquidaciones.py`/
+`test_reservas.py`: ver corrida final antes de este commit.
+
+
+## Montos: bug real — tipear el decimal con "." en vez de "," lo multiplicaba por 100
+
+Bug real reportado por la clienta sobre "Monto" de Cargos especiales:
+
+> "Cuando pongo en monto el número con el punto con decimales no me lo
+> toma, si con coma, tiene que ser con punto."
+
+Investigado: `spin_monto` (`_PanelCargosEspeciales`, `app/gui/pantallas/
+novedades.py`) era un `QDoubleSpinBox` plano, sin ningún parseo propio —
+Qt resuelve el separador decimal de lo tipeado según el locale del
+sistema operativo donde corre la instalación. Confirmado con un repro
+forzando el locale a español/argentino (`QLocale`, decimal en ","): "." se
+lee como separador de MILES, no como decimal — tipear "150.50" quedaba
+en 15050 (el monto multiplicado por 100), silenciosamente, sin ningún
+error. Con el locale "C" del sandbox (decimal en ".") el mismo caso no
+reproduce, por eso no se había detectado antes.
+
+**Bug más amplio de lo reportado:** `_SpinMonto`/`_SpinMoneda`
+(duplicadas en `reservas.py`/`pagos.py`/`configuracion.py` — el widget
+de moneda "$ 1.234,56" que usan Reserva extraordinaria, Registrar pagos,
+Llaves y los campos de moneda de Configuración general) tenían la
+MISMA falla por otra vía: su propio `valueFromText` hacía `texto.
+replace(".", "").replace(",", ".")` sin condición — asumía siempre "."
+de miles y "," de decimal, así que un "." tipeado como decimal (ej.
+"150.50") se leía igual mal (15050), con o sin el locale del sistema de
+por medio. Mismo bug, en más pantallas de las que reportó la clienta.
+
+**Fix, de alcance general** (mismo criterio que toda convención subida
+a `estilos.py`: un bug confirmado en una pantalla que se repite en otras
+se arregla en el mecanismo compartido, no pantalla por pantalla):
+`parsear_moneda(texto)` nueva en `app/negocio/formato.py` (inverso de
+`formatear_moneda`) — acepta "," O "." como decimal sin ambigüedad: el
+separador decimal es el ÚLTIMO "," o "." tipeado, siempre que tenga 1 o
+2 dígitos después (ningún monto real tiene 3 o más decimales); un único
+separador seguido de 3 dígitos (ej. "1.234") se interpreta como de
+miles, no como decimal. Soporta además "$"/"-$" (lo que ya antepone
+`formatear_moneda` al re-editar un valor cargado).
+
+Aplicado a:
+- `_SpinMonto`/`_SpinMoneda` (`reservas.py`/`pagos.py`/`configuracion.
+  py`): `valueFromText` pasa a delegar en `parsear_moneda` en vez de su
+  propio reemplazo de caracteres.
+- `_SpinImporteControlPagos` (`control_pagos.py`): tenía su PROPIO
+  override puntual para aceptar "." además de "," (pedido explícito de
+  la clienta en una ronda anterior, solo para los campos "Importe" de
+  Control de pagos) — queda redundante una vez que `_SpinMonto` ya
+  acepta los dos en todo el sistema, así que se sacó (la clase se deja,
+  vacía, por si hace falta volver a diferenciarla).
+- `SpinMontoSimple` (nueva, `app/gui/widgets/spin_monto.py`): mismo
+  parseo (`parsear_moneda`), pero sin la presentación completa de moneda
+  de `_SpinMonto` (sin "$", sin separador de miles en pantalla) — para
+  los campos de monto que ya se mostraban "pelados" con un
+  `QDoubleSpinBox` plano antes de esta ronda y la clienta no pidió
+  cambiarles el formato visual, solo la aceptación del ".". Reemplaza al
+  `QDoubleSpinBox` plano en los 5 campos de monto reales del sistema que
+  lo usaban: `spin_monto` de Cargos especiales (el reportado),
+  `spin_monto` de `_DialogoRefinanciarPlan` y de `_PanelPlanesPago`
+  ("Monto a refinanciar", `pagos.py`), `spin_saldo` de
+  `_DialogoAjustarSaldo` (Reinicio de prueba) y `spin_valor_maximo`
+  ("Valor máximo por hora regular", Oferta de consultorios). Otros
+  `QDoubleSpinBox` planos del sistema (porcentajes, horas, MB) no son
+  montos y no comparten este bug — no se tocaron.
+
+Tests nuevos: `tests/test_formato.py` (`test_parsear_moneda_acepta_
+punto_como_decimal`, el caso real reportado, más coma, separador de
+miles con cada decimal, un solo separador con 3 dígitos → de miles,
+negativo con formato moneda completo, vacío); `tests/test_gui_novedades.
+py` (`test_spin_monto_de_cargo_especial_acepta_punto_como_decimal`);
+`tests/test_gui_pagos.py` (`test_spin_monto_refinanciar_y_planes_pago_
+aceptan_punto_como_decimal`); `tests/test_gui_reinicio_prueba.py`
+(`test_dialogo_ajustar_saldo_acepta_punto_como_decimal`); `tests/
+test_gui_oferta.py` (`test_spin_valor_maximo_acepta_punto_como_
+decimal`). Los tests de `_SpinImporteControlPagos` preexistentes
+(`tests/test_gui_control_pagos.py`, acepta "1500.50"/"1500,50") siguen
+pasando igual, ahora heredados de `_SpinMonto` en vez de su propio
+override.
+
+pyflakes limpio en `app/negocio/formato.py`, `app/gui/widgets/spin_
+monto.py` (nuevo), `app/gui/pantallas/reservas.py`/`pagos.py`/
+`configuracion.py`/`control_pagos.py`/`novedades.py`/`oferta.py`/
+`reinicio_prueba.py` y los cinco archivos de test tocados. Suite
+conjunta de `test_formato.py`/`test_gui_novedades.py`/`test_gui_pagos.
+py`/`test_gui_reinicio_prueba.py`/`test_gui_oferta.py`/`test_gui_
+control_pagos.py`/`test_gui_configuracion.py`/`test_gui_llaves.py`/
+`test_gui_reservas.py`/`test_control_pagos.py`/`test_reinicio_prueba.
+py`/`test_pagos.py`: 855 passed, 3 failed — los 3 son los ya
+documentados de calibración de fuentes del sandbox (`test_gui_oferta.
+py`/`test_gui_reservas.py`, ver "Fallos conocidos del sandbox/
+contenedor" más arriba), ajenos a esta ronda.
+
+
+## Registro de ausencias/Cargos especiales: cartel al tocar "Modificar" avisando que anuló y precargó el formulario
+
+Pedido de la clienta sobre Cargos especiales:
+
+> "Modificar cargo espacial lo elimina, no abre cuadro de diálogo para
+> modificar algún registro."
+
+Y sobre Licencias:
+
+> "El botón modificar reserva elimina la reserva, eso debe pasar en
+> todas las solapas del registro de ausencias, corroborar."
+
+Investigado antes de tocar nada: el mecanismo de "Modificar" en las
+cuatro solapas (Vacaciones/Licencias/Ausencias/Cargos especiales) es el
+MISMO, intencional, desde varias rondas atrás (documentado más arriba
+en este mismo archivo y en `docs/historial/novedades.md`) — anula el
+registro seleccionado y precarga el formulario de arriba con sus datos
+para dar de alta la versión corregida, nunca abrió un cuadro de diálogo
+aparte en ninguna de las cuatro. El hueco real: no mostraba NINGÚN
+cartel en el momento de tocar "Modificar" (el aviso de éxito real llega
+recién al volver a tocar "Crear...", de una ronda anterior que
+documentaba explícitamente por qué no se avisaba antes: "avisar ahí
+sería prematuro") — sin mirar que el formulario se completó solo, da la
+sensación de que el botón "solo borró" el registro.
+
+Confirmado con la clienta (`AskUserQuestion`, antes de tocar código):
+de las tres opciones (agregar un cartel al anular, cambiar a un diálogo
+modal, dejarlo como está) elige la primera — mantener el mecanismo
+actual, sumando el aviso que faltaba.
+
+**Fix:** cada uno de los cuatro `_modificar_seleccionada` (`app/gui/
+pantallas/novedades.py`) agrega, después de precargar el formulario, un
+`QMessageBox.information` nuevo (mismo título que ya usaba el método,
+"Modificar {vacaciones/licencia/ausencia/cargo especial}") con el texto
+"{Vacación/Licencia/Ausencia/Cargo especial} anulad{a/o}. Corregí los
+datos en el formulario y volvé a tocar '{Crear.../Cargar...}' para
+confirmar los cambios." — ningún cambio en la lógica de datos (anular +
+precargar sigue igual), solo el cartel nuevo al final de cada método.
+
+Tests nuevos en `tests/test_gui_novedades.py`:
+`test_modificar_vacacion_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_licencia_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_ausencia_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_modificar_cargo_especial_avisa_que_se_anulo_para_corregir_y_
+reconfirmar` (cada uno monkeypatchea `QMessageBox.information` para
+capturar el texto, en vez de usar el default no-op de la fixture
+`_sin_dialogos_modales`, y confirma que aparece exactamente un cartel
+con "anulad{a/o}" en el texto). pyflakes limpio en `app/gui/pantallas/
+novedades.py` y el archivo de test. Suite de `test_gui_novedades.py`:
+153 passed. Suite conjunta de `test_vacaciones.py`/`test_licencias.py`/
+`test_ausencias.py`/`test_pagos.py`/`test_liquidaciones.py`: 176
+passed, sin fallos nuevos.
+
+
+## Licencias: selector de año en Hasta — ya estaba resuelto
+
+Pedido de la clienta:
+
+> "El botón modificar reserva elimina la reserva, eso debe pasar en
+> todas las solapas del registro de ausencias, corroborar. El selector
+> de año en hasta que esté por defecto en el año en curso del mes en
+> donde estoy parado virtualmente."
+
+Investigado antes de tocar nada: el campo "Hasta" de Licencias arranca
+en el sentinel `_FECHA_SIN_DATO` (`QDate(2000, 1, 1)`, "(sin fecha)") —
+el hallazgo real de la clienta que esto describe ("el selector de
+fecha hasta... me lleva al año 2000") ya se investigó y arregló en una
+ronda anterior: `_instalar_calendario_arranca_hoy`/
+`_FiltroCalendarioArrancaHoy` (`app/gui/pantallas/reservas.py`, ya
+importado en `novedades.py` para Licencias) re-paginea el popup del
+calendario a `fecha_actual(conn).year`/`.month` — "hoy operativo", el
+mes del período virtual en donde está parado el operador, no el año
+real del sentinel ni siquiera la fecha real del sistema si hay un
+avance de mes adelantado de por medio — mientras el campo siga en
+"(sin fecha)", sin tocar su valor real. Ya hay un test que confirma
+exactamente esta garantía: `test_licencias_hasta_calendario_arranca_
+hoy_mientras_este_en_sin_fecha` (`tests/test_gui_novedades.py`). No
+hacía falta ningún cambio de código — este pedido coincide exactamente
+con ese fix ya cerrado.
+

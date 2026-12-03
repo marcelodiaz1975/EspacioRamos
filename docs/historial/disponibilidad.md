@@ -2007,3 +2007,130 @@ passed, 1 failed — el fallo es el ya documentado de calibración de
 fuentes del sandbox (`test_grilla_reserva_alto_para_que_el_scroll_
 horizontal_no_tape_la_ultima_fila`, ver CLAUDE.md, "Fallos conocidos
 del sandbox/contenedor"), ajeno a esta ronda.
+
+## Oferta de consultorios: bug real — un consultorio con dos ventanas libres separadas por un tramo ocupado solo ofrecía la primera
+
+Bug real reportado por la clienta, con su base real adjunta para
+investigar:
+
+> "Tengo una oferta de consultorios para hacer, por un pedido de una
+> hora regular para los jueves o los viernes entre 15 y 18hs. Cuando
+> la marco, no me ofrece una hora de los viernes de 17 a 18hs que se
+> libera en diciembre sobre el consultorio 3 del 15 'H'."
+
+Investigado contra una copia de la base real: el consultorio 3 de "15
+'H'" (`IdConsultorio=18`) tenía, los viernes, una reserva de 16 a 17hs
+de otro profesional (sin fecha de fin) y una de 17 a 18hs que terminaba
+el 30-11 (`VigenciaFin='2026-11-30'`) — esa última se libera justo al
+entrar diciembre, el mes que busca por defecto una Oferta Regular
+(`fecha_inicio_default`: 1er día del mes siguiente al período en
+curso). Confirmado que `_reserva_relevante`/`_termina_pronto`
+(`app/negocio/grilla.py`, de una ronda anterior) ya excluían bien esa
+reserva de diciembre — el 17-18 SÍ calculaba como libre.
+
+**Causa raíz real:** con "Cantidad de horas dentro del rango" tildada
+(pedido de "una hora", no el bloque de 15 a 18hs entero),
+`_mejor_bloque_individual` (`app/negocio/oferta_busqueda.py`)
+encontraba, para el consultorio 18 un viernes de diciembre, DOS
+ventanas libres separadas por la reserva de 16-17 (15-16 libre, 16-17
+ocupado, 17-18 libre) — pero la función devolvía un solo bloque por
+consultorio (el primero que alcanzaba el mínimo probando de más largo
+a más corto), así que siempre ganaba 15-16 y el 17-18 (el que se
+acababa de liberar, el que de verdad le importaba ofrecer) nunca se
+mostraba. El mecanismo de "cada consultorio ofrece su propio bloque"
+(de una ronda anterior) ya resolvía el caso de consultorios DISTINTOS
+tapándose entre sí, pero no contemplaba que un mismo consultorio
+pudiera tener más de una ventana libre separada por un hueco ocupado
+en el medio.
+
+**Fix:** `_mejor_bloque_individual` se reemplaza por `_bloques_libres_
+individual`, que devuelve TODOS los sub-rangos maximales libres de
+ese consultorio dentro de lo pedido (no solo el primero) — cada uno,
+si alcanza el mínimo, se ofrece como una alternativa "verde" propia.
+`_opciones_individuales_por_consultorio` itera ahora sobre la lista
+completa en vez de un único bloque. Confirmado contra la base real:
+el consultorio 18 ahora aparece dos veces en la búsqueda (15-16 y
+17-18), y buscando "Jueves o Viernes" juntos con el mínimo de 1 hora
+ambos días pasan a tener alternativas (antes la combinación entera
+quedaba sin ninguna, al no encontrar el 17-18 que hacía falta para que
+Viernes calificara con la cobertura mínima que correspondía — ver
+`resolver_busqueda`: "Regular: todos los días pedidos tienen que
+coincidir").
+
+Test nuevo en `tests/test_oferta_busqueda.py`:
+`test_cantidad_horas_minimas_ofrece_los_dos_bloques_de_un_mismo_
+consultorio` (mismo escenario exacto: un consultorio con 16-17
+ocupado dentro de una búsqueda de 15 a 18hs con 1 hora mínima,
+confirma que se ofrecen 15-16 Y 17-18 del mismo consultorio). Los
+tests preexistentes de "cantidad de horas mínimas" (un solo bloque por
+consultorio, el más largo posible, nunca fuera del rango pedido)
+siguen pasando sin tocarlos — ninguno tenía un consultorio con dos
+ventanas libres separadas, así que el caso nuevo no les pisa nada.
+pyflakes limpio en `app/negocio/oferta_busqueda.py` y el archivo de
+test. Suite conjunta de `test_oferta_busqueda.py`/`test_oferta_
+busqueda_whatsapp.py`/`test_pdf_oferta_busqueda.py`/`test_gui_oferta.
+py`/`test_grilla.py`/`test_grilla_pdf.py`/`test_lista_espera.py`/
+`test_pdf_propuesta.py`/`test_pdf_disponibilidad.py`: 336 passed, 1
+failed — el fallo es el ya documentado de calibración de fuentes del
+sandbox (`test_grilla_reserva_alto_para_que_el_scroll_horizontal_no_
+tape_la_ultima_fila`, ver "Fallos conocidos del sandbox/contenedor"
+más arriba), ajeno a esta ronda.
+
+
+## Oferta de consultorios: bug real — VigenciaFin dentro del mes buscado no garantiza un hueco libre ese mes para el día de semana pedido
+
+Uno de cuatro pedidos sueltos de la clienta en un mismo mensaje (ver también
+reservas.md/llaves.md para los otros tres de ese mismo mensaje).
+
+Bug real reportado por la clienta, con su base real adjunta para
+investigar: un consultorio con una reserva regular de los viernes
+cuya `VigenciaFin` caía el 31/12 (un jueves) se ofrecía como
+alternativa "verde" para una búsqueda Regular desde diciembre — pero
+el último viernes antes del 31/12 es el 25/12, y el próximo ya es
+1/1/27: ningún viernes de diciembre queda realmente libre, el
+consultorio recién se libera en enero.
+
+Investigado: `oferta_busqueda._ocupado_regular` reutilizaba
+`grilla.calcular_ocupacion_regular`, que trata cualquier `VigenciaFin`
+dentro del mes activo (o el siguiente) como "liberado" para TODO ese
+mes — aproximación a propósito para la vista humana de Disponibilidad/
+Propuesta (`grilla._termina_pronto`, con su propio caso real
+documentado: "VigenciaFin en el último día del mes activo"). Para una
+búsqueda atada a un día de semana puntual, esa aproximación mensual
+puede estar directamente mal si el patrón semanal no alinea con el
+límite de mes: el consultorio del caso real nunca tiene ningún viernes
+libre en diciembre, pero `calcular_ocupacion_regular` lo daba por
+liberado igual.
+
+**Fix:** `_ocupado_regular` deja de reutilizar `calcular_ocupacion_
+regular` (que sigue sin tocarse — la usan el PDF de Disponibilidad y
+Propuesta con su propio criterio, pensado para revisión humana, caso
+distinto) y recorre cada fecha REAL de `dia_semana` dentro de
+[`fecha_desde` si cae en el mes buscado, fin de mes] contra
+`ReservaRegular.VigenciaInicio`/`VigenciaFin` directo. El slot queda
+ocupado para el mes solo si TODAS esas fechas están cubiertas (por una
+reserva sola o por más de una combinada sin dejar ningún hueco) — si
+queda al menos una ocurrencia libre dentro del mes, alcanza para poder
+arrancar el compromiso semanal nuevo desde ahí, así que se sigue
+ofreciendo ese mismo mes (mismo criterio que ya tenía aceptado la
+clienta para "VigenciaFin cae justo el último día del mes activo": no
+exige que esté libre desde el día 1 del mes).
+
+Tests nuevos en `tests/test_oferta_busqueda.py`:
+`test_regular_no_ofrece_un_consultorio_si_ninguna_ocurrencia_del_dia_esta_libre_este_mes`
+(el caso real exacto: viernes con VigenciaFin 31/12, sin alternativas
+en diciembre, sí en enero) y
+`test_regular_ofrece_un_consultorio_si_la_ultima_ocurrencia_del_dia_coincide_con_la_liberacion`
+(caso borde opuesto: la última ocurrencia del día pedido en el mes ya
+cae después de la liberación — sigue ofreciéndose ese mismo mes).
+pyflakes limpio en `app/negocio/oferta_busqueda.py` y el archivo de
+test. Suite conjunta de `test_oferta_busqueda.py`/`test_oferta_
+busqueda_whatsapp.py`/`test_pdf_oferta_busqueda.py`/`test_gui_oferta.
+py`/`test_grilla.py`/`test_grilla_pdf.py`/`test_lista_espera.py`/
+`test_pdf_propuesta.py`/`test_pdf_disponibilidad.py`: ver corrida final
+antes de este commit.
+
+pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/gui/pantallas/
+reservas.py`, `app/negocio/mensajes.py`, `app/negocio/oferta_busqueda.
+py` y los archivos de test tocados de los cuatro puntos.
+

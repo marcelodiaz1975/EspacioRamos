@@ -1049,3 +1049,685 @@ mes actual, mes anterior, caso sin feriado que no cambia, firma de
 tests preexistentes que las llamaban). Suite: 52 passed. pyflakes
 limpio en `app/pdf/liquidacion_pdf.py` y `tests/test_pdf_
 liquidacion.py`.
+
+## Liquidaciones: bug real — el plazo de pago extendido no frenaba el recargo ni la reversión del descuento
+
+Bug real reportado por la clienta, con base real adjunta para investigar:
+
+> "Tengo a profesionales R38 y R54, los dos tienen plazo extendido
+> hasta el día 15 configurado en su ficha, me genera la liquidación con
+> recargos y reversión de descuentos, eso recién lo tiene que aplicar
+> cuando vence ese plazo extendido."
+
+Investigado contra la base real: R38/R54 tienen `Profesional.
+DiaPlazoExtendidoAutomatico = 15` cargado en la ficha (el campo que
+`_aplicar_plazos_extendidos_automaticos`, `app/negocio/avance_mes.py`,
+usa para materializar `PlazoPagoExtendido` solo al avanzar de mes), pero
+`PlazoPagoExtendido` seguía en `NULL` para el período vigente — el
+campo nunca llegó a materializarse para este período (configurado
+después del último avance, o por cualquier otro motivo no cubierto por
+ese mecanismo). `calcular_liquidacion` (`app/negocio/liquidaciones.py`)
+nunca miraba NINGUNO de los dos campos: `saldo_sigue_atrasado =
+saldo_anterior > tolerancia` decidía solo por el saldo, sin ninguna
+excepción por plazo extendido — de ahí salen tanto el recargo
+(`ajuste_saldo_atrasado`) como la reversión del descuento por horas
+semanales (`reversion_descuento`, vía `pierde_descuento`). `Plazo
+PagoExtendido` SÍ se usaba en otro lado (`mensajeria.py`, para la
+coloración de Centro de mensajería), pero nunca en el motor de cálculo
+de la liquidación en sí.
+
+**Fix:** antes de fijar `pierde_descuento`, se evalúa si hay un plazo
+extendido vigente (hoy operativo <= la fecha límite) por CUALQUIERA de
+dos vías — alcanza con una:
+- `PlazoPagoExtendido` ya materializado, tal cual.
+- `DiaPlazoExtendidoAutomatico` de la ficha, resuelto DIRECTO contra el
+  día del período que se está liquidando (no el de la última vez que se
+  materializó `PlazoPagoExtendido`) — este es el que resuelve el caso
+  real de R38/R54, sin depender de que el próximo avance de mes vuelva
+  a materializarlo.
+
+Si cualquiera de las dos está vigente, `saldo_sigue_atrasado` se fuerza
+a `False` para esta liquidación — ambos efectos (recargo y reversión)
+quedan sin aplicar mientras dure la gracia, sin tocar `ajuste_pct`/
+`tolerancia` ni ningún otro cálculo. Vencido el plazo (cualquiera de
+las dos fuentes, o sin ninguna configurada), vuelve a evaluarse por
+tolerancia tal cual, igual que siempre. `limpiar_plazos_vencidos_o_
+regularizados` (`mensajeria.py`, coloración de Centro de mensajería) no
+se tocó — sigue siendo un mecanismo aparte.
+
+Confirmado contra la base real: antes del fix, R38 daba `pierde_
+descuento_horas=True` (reversión $354.813,50, recargo $24.453,81) y R54
+`pierde_descuento_horas=True` (reversión $143.965,44, recargo
+$15.443,46) para diciembre, con "hoy operativo" en 2026-12-01 (dentro
+del plazo hasta el 15); después del fix, los dos dan `pierde_descuento_
+horas=False`, reversión y recargo en $0.
+
+Tests nuevos en `tests/test_liquidaciones.py`:
+`test_plazo_extendido_vigente_no_pierde_descuento_ni_recarga`/`test_
+plazo_extendido_vencido_vuelve_a_perder_descuento_y_recargar`
+(`PlazoPagoExtendido` materializado, vigente/vencido),
+`test_dia_plazo_extendido_automatico_protege_aunque_no_este_
+materializado`/`test_dia_plazo_extendido_automatico_vencido_vuelve_a_
+recargar` (el caso real de R38/R54: solo `DiaPlazoExtendidoAutomatico`
+configurado, `PlazoPagoExtendido` en `None`). pyflakes limpio en
+`app/negocio/liquidaciones.py` y el archivo de test. Suite de `test_
+liquidaciones.py`: 60 passed. Suite conjunta de `test_liquidacion_
+simulada.py`/`test_mensajeria_negocio.py`/`test_avance_mes.py`/`test_
+pdf_liquidacion.py`/`test_gui_panel_control.py`/`test_gui_mensajeria.
+py`: 248 passed, 6 failed — los 6 son los ya documentados del reloj
+real del sandbox (3 de `test_avance_mes.py`, 3 de `test_gui_
+mensajeria.py` cerca de fin de mes, ver "Fallos conocidos del sandbox/
+contenedor" más arriba), ajenos a esta ronda.
+
+
+## Archivo de liquidaciones: "Recordatorios varios" — reemplazo de 2 líneas por 3 nuevas
+
+Pedido explícito de la clienta sobre la sección "Recordatorios varios
+para el profesional" del PDF de liquidación:
+
+> "En la sección 'Recordatorios varios para el profesional'
+> reemplazame las lineas que empiezan con 'Abonar el total...' y 'Los
+> saldos pendiente...' por las siguientes tres manteniendo el orden
+> que te pongo acá.
+>
+> * 'El importe máximo de tolerancia que puede quedar pendiente de un
+>   mes a otro es de $ {importe tolerancia}.'
+> * 'Excediendo ese tope no se aplican los descuentos por cantidad de
+>   horas semanales reservadas y los saldos pendientes reciben un
+>   ajuste del {porcentaje ajuste}% para mantener los mismos
+>   actualizados.'
+> * 'Por inconvenientes en completar el pago dentro del mes liquidado
+>   comunicarse con el administrador para arreglar un plazo extendido
+>   antes del comienzo del nuevo mes.'"
+
+`_recordatorios` (`app/pdf/liquidacion_pdf.py`) armaba esas dos líneas
+viejas con un único parámetro (`ajuste_pct`, ya leído de
+`Configuracion.PorcentajeAjusteSaldoAtrasado` en el call site). Pasa a
+recibir también `tolerancia` (`Configuracion.ToleranciaDeudaDescuento`,
+el mismo campo que ya usa `calcular_liquidacion`/`registrar_pago` para
+decidir si un saldo "cruza" el umbral) y `decimales` (ya calculado en
+el call site, `decimales_configurados(conn)`) para poder formatear el
+importe con `formatear_moneda` (mismo helper que el resto del documento,
+"$ 1.234,56") en vez de armar el signo "$" a mano. Las tres líneas
+nuevas reemplazan a las dos viejas en el orden exacto pedido — ningún
+otro cambio en la sección (las líneas de Placas, que van antes, siguen
+igual).
+
+Test nuevo en `tests/test_pdf_liquidacion.py`:
+`test_recordatorios_varios_reemplaza_las_dos_lineas_viejas_por_las_tres_nuevas`
+(confirma que las dos líneas viejas ya no aparecen, que las tres nuevas
+aparecen en el orden pedido, y que el importe/porcentaje configurados
+se ven reflejados en el texto real del PDF). pyflakes limpio en
+`app/pdf/liquidacion_pdf.py` y el archivo de test. Suite conjunta de
+`test_pdf_liquidacion.py`/`test_liquidaciones.py`/`test_liquidacion_
+simulada.py`/`test_pagos.py`/`test_gui_pagos.py`: 294 passed, sin
+fallos nuevos.
+
+
+## Liquidaciones: tres casos testigo de la clienta — Luisina Romano, R90 Coltro, R81 Matesanz
+
+Tres pedidos de la clienta en un mismo mensaje, cada uno con su propia
+base real/PDFs adjuntos para investigar:
+
+> "Caso testigo, a la profesional Luisina Romano, que la tengo como
+> categoría R aún a pesar de que no tiene mas horas en el espacio, se
+> le estan generando liquidaciones en cero, corregir eso.
+>
+> Revisame el caso de R90 Coltro, adjunto liquidación, me incluyó horas
+> agregadas a la reserva regular en el mes pasado, esas horas creo que
+> las había seteado para corregir la liquidación del mes de noviembre,
+> creo que con eso estaba, puede que haya algún error humano de mi
+> parte, pero verificalo con la BD y el archivo generado en este mes
+> por favor.
+>
+> Revisame el caso R81 Matesanz, yo le cargué unas horas aisladas del
+> 11-11 a imputar en el mes de diciembre, y eso me regeneró una
+> liquidación. Yo le había mandado una liquidación a la profesional,
+> ella abonó por eso, y luego quedo una deuda mayor ya que imputó al
+> mismo período esas horas aisladas. Adjunto el archivo que se le envió
+> a ella y el que me regeneró el sistema a mi sin darme cuenta."
+
+### Luisina Romano: no es un bug — es una decisión de datos pendiente
+
+Investigado contra la base real: Luisina Romano sigue cargada como
+categoría R (`CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)`) sin
+`ReservaRegular` activa ni saldo — cualquier liquidación calculada para
+ella da $0, correctamente (no hay ningún cálculo erróneo). El problema
+real es otro: una vez que existe AL MENOS UNA fila en
+`LiquidacionEmitida` para ella en algún período (de cuando sí tenía
+horas), cualquier disparador que "regenera todas las liquidaciones ya
+emitidas del período" (ej. `_regenerar_liquidaciones_si_corresponde` en
+`configuracion.py`, o el de `porcentajes_fecha_especial.py`) la vuelve
+a tocar para siempre, generando una fila nueva en $0 cada vez — no hay
+forma de que el sistema "deje de generarle liquidaciones" mientras
+siga categorizada R, porque esa categorización es justamente la que
+dispara el mecanismo.
+
+**No es un cambio de código que corresponda hacer de este lado**: la
+corrección real es una decisión sobre SUS datos (recategorizarla a B/X
+según corresponda, desde la ficha en Profesionales, una vez
+confirmado que no va a volver a tomar horas) — no algo que deba
+tocarse por código sin que la clienta decida el nuevo estado real de
+la profesional. Comunicado en el chat, sin cambios de código.
+
+### R90 Coltro: bug real confirmado — `VigenciaInicio` no distingue "cuándo se cargó" de "qué fecha dice"
+
+Investigado contra la base real y los dos PDFs adjuntos (liquidación de
+noviembre vs. la generada este mes): confirmado que a Coltro se le
+incluyeron de más, en la liquidación de diciembre, horas que YA habían
+sido cobradas en la de noviembre — una reserva regular nueva, cargada
+DESPUÉS de emitir y enviar la liquidación de noviembre pero con
+`VigenciaInicio` fechada unos días ANTES de ese envío (la clienta la
+había cargado, según su propia sospecha, "para corregir la liquidación
+de noviembre" — confirmado: es exactamente lo que pasó).
+
+**Causa raíz:** `_ids_reservas_tardias`/`_calcular_horas_regulares_
+agregadas` (`app/negocio/liquidaciones.py`) decidían si una
+`ReservaRegular` era "tardía" (cargada después de emitir/enviar la
+liquidación del mes, así que sus horas se excluyen del bruto de ESE mes
+y se agregan aparte al mes SIGUIENTE) comparando `VigenciaInicio`
+(la fecha que el operador tipeó como inicio de vigencia) contra
+`fecha_corte` (la `FechaEmision` de la liquidación Enviada) — pero
+`VigenciaInicio` es la fecha que la reserva DICE que empieza a regir,
+no la fecha en la que efectivamente se cargó en el sistema. Una reserva
+cargada el 5 de diciembre con `VigenciaInicio` puesta unos días ANTES
+del envío de noviembre (ej. para que "ya estuviera corrigiendo
+noviembre") queda, con ese criterio, calificada como "no tardía" para
+noviembre (su VigenciaInicio no supera `fecha_corte` de noviembre) —
+PERO el mes siguiente (diciembre), al recorrer el rango de fechas con
+el mismo criterio, su VigenciaInicio SÍ queda del lado "agregada" (la
+comparación original era `VigenciaInicio > fecha_corte_del_mes_
+siguiente`, que cae del lado equivocado para una fecha vieja) — el
+resultado neto es que esas horas terminan contándose DOS VECES: una
+vez (correctamente) en el bruto normal de diciembre por rango de
+fechas, y otra vez como "Horas regulares agregadas" del mes anterior
+que se suman aparte.
+
+**Fix:** columna nueva `ReservaRegular.FechaCarga` (`TEXT`, nullable —
+`schema.sql` + `_COLUMNAS_NUEVAS` en `migraciones.py`), que separa
+"cuándo se cargó el registro" de "qué fecha dice que empieza" — mismo
+patrón ya probado en este sistema para el mismo tipo exacto de bug
+(`FeriadoTrabajado.FechaCarga`, usado para decidir si un feriado trabajado
+entra en la liquidación del mes del feriado o se traslada al siguiente,
+según cuándo se cargó, no la fecha del feriado en sí). `crear_reserva_
+regular` (`app/negocio/reservas.py`) graba `FechaCarga=fecha_actual
+(conn).isoformat()` al crear. `_ids_reservas_tardias`/`_calcular_horas_
+regulares_agregadas` pasan a filtrar por `FechaCarga IS NOT NULL AND
+FechaCarga > fecha_corte` (ya no por `VigenciaInicio`) — una reserva sin
+`FechaCarga` (cualquiera de antes de esta ronda, migrada con `NULL`)
+nunca se considera tardía, preservando el comportamiento de siempre
+para todo lo ya cargado en el sistema.
+
+Tests nuevos en `tests/test_liquidaciones.py` (`_crear_reserva` suma
+parámetro `fecha_carga=None`, default `vigencia_inicio` — preserva el
+comportamiento de los tests existentes que no les importa esta
+distinción): `test_reserva_cargada_con_anticipacion_y_luego_enviada_
+no_se_duplica_el_mes_siguiente`, `test_reserva_cargada_antes_de_
+enviar_pero_con_vigencia_futura_no_se_duplica` (reproduce el caso exacto
+de Coltro: cargada ANTES de enviar la liquidación del mes, pero con
+`VigenciaInicio` posterior a esa `FechaEmision` — la combinación que
+rompía con el criterio viejo). pyflakes limpio en `app/db/schema.sql`,
+`app/db/migraciones.py`, `app/negocio/reservas.py`, `app/negocio/
+liquidaciones.py` y el archivo de test. Suite conjunta de `test_
+liquidaciones.py`/`test_reservas.py`/`test_migraciones.py`/`test_gui_
+reservas.py`: 398 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox (`test_gui_reservas.py`, alto de
+botón 23 vs. 22), confirmados ajenos a esta ronda.
+
+### R81 Matesanz: ya estaba resuelto en el código — overcharge histórico en la BD de la clienta, corrección manual pendiente
+
+Investigado contra la base real y los tres PDFs adjuntos (liquidación
+de noviembre enviada a la profesional, la que el sistema regeneró sola,
+y la de diciembre actual): la `ReservaAislada` en cuestión (Fecha
+2026-11-11, 8hs) tiene `PeriodoImputado='2026-12'` correctamente
+guardado en la base — tal como la clienta dice haberlo cargado. La
+liquidación de noviembre, sin embargo, SÍ quedó regenerada y reenviada
+el mismo día (11-11) con un monto $42.224 más alto, exactamente el
+valor de esa aislada a la tarifa de noviembre — y la de diciembre
+VUELVE a incluirla (correctamente, como "Horas aisladas trabajada en
+noviembre", ya a la tarifa actualizada de diciembre, $43.920) — es
+decir, en los documentos reales que tiene la clienta, esa reserva
+quedó cobrada DOS VECES.
+
+**Confirmado que el código ACTUAL ya lo resuelve bien**, sin necesidad
+de ningún cambio: existe ya un fix de una ronda anterior (caso testigo
+R51 Laura Garrido, `_aisladas_periodo` en `app/negocio/liquidaciones.py`)
+que excluye del cálculo de un período cualquier aislada con
+`PeriodoImputado` explícito a OTRO período, aunque esa liquidación se
+recalcule después de cargada — ya cubierto por el test existente
+`test_aislada_imputada_al_periodo_siguiente_no_se_cuenta_en_el_mes_de_
+su_fecha`. Recalculando la liquidación de noviembre de Matesanz con el
+código de HOY contra la copia de su base real (`calcular_liquidacion`,
+migraciones aplicadas): `aisladas_mes_en_curso` da vacío — la aislada
+queda correctamente excluida de noviembre. La duplicación que ve la
+clienta en sus PDFs reales tuvo que generarse con una versión del
+sistema ANTERIOR a que ese fix (de una ronda previa a esta) llegara a
+su instalación — no es algo que el código de hoy vuelva a producir.
+
+**Lo que sí queda pendiente, y no es un cambio de código sino una
+corrección puntual de datos**: la liquidación de noviembre YA enviada
+y YA cobrada de más quedó con un saldo $42.224 más alto del que
+correspondía, y ese excedente se trasladó como deuda al período
+siguiente (diciembre) en el traspaso de saldos del avance de mes.
+Comunicado en el chat: para corregirlo hace falta un ajuste manual
+puntual del saldo de Matesanz por ese mismo importe (mismo mecanismo ya
+existente, "Profesionales: campo 'Saldo cuenta actual' edita el
+combinado... alerta antes de guardar ajuste manual") — no algo que
+pueda resolverse solo actualizando el sistema, porque el dinero de más
+ya quedó facturado y cobrado en un documento real que la profesional
+pagó.
+
+Ningún test nuevo hizo falta para este caso (el test que ya prueba este
+mecanismo, mencionado arriba, ya cubre exactamente este escenario) —
+cierra solo con la verificación empírica contra la base real.
+
+
+## Liquidaciones: que las que dan $0 no se generen (seguimiento directo de Luisina Romano)
+
+Pedido explícito de la clienta, seguimiento directo del caso Luisina
+Romano investigado en la ronda anterior:
+
+> "Si podes agregar que las liquidaciones que dan cero no se generen
+> genial."
+
+`emitir_liquidacion` (`app/negocio/liquidaciones.py`) suma el parámetro
+`omitir_si_cero: bool = False` (default que no cambia nada para ningún
+llamador existente que no lo pase explícitamente). Con `True`: si
+`liquidacion.total` (el mismo importe de "Liquidación a abonar" del PDF,
+ya redondeado) da $0 Y el delta a acreditar contra la emisión anterior
+TAMBIÉN es $0 (`monto_generado - monto_generado_anterior == 0`), no se
+persiste ninguna fila nueva en `LiquidacionEmitida` ni se toca
+`SaldoCuentaActual` — se levanta `LiquidacionCeroError` (subclase de
+`ValueError`) en su lugar. Las DOS condiciones son necesarias, no solo
+el total: si `monto_generado` cambió de verdad contra la emisión
+anterior (ej. de $5000 a $0 porque se dio de baja la reserva), saltear
+la emisión dejaría `SaldoCuentaActual` desactualizado para siempre —
+el guardarraíl tiene que ser inofensivo (un no-op real), nunca esconder
+un cambio real. Tampoco alcanza con que `monto_generado` sea $0 solo:
+un profesional sin actividad este mes pero con un saldo anterior
+pendiente real sigue emitiéndose siempre (el chequeo es sobre el TOTAL
+a abonar, no sobre lo generado en el período, para no ocultar una
+deuda arrastrada).
+
+**Acotado a propósito a los disparadores SILENCIOSOS/en lote** —
+`regenerar_si_corresponde` (y, por extensión, cualquier pantalla que lo
+use para una regeneración en cadena: Configuración general,
+Porcentajes de días especiales) y los dos barridos de `confirmar_
+aumento`/`deshacer_ultimo_aumento` (`app/negocio/aumentos.py`) son los
+únicos que pasan `omitir_si_cero=True` — son justo el mecanismo que
+re-tocaba a Luisina Romano (y a cualquier R sin actividad) cada vez que
+CUALQUIER cosa ajena a ella cambiaba (un aumento, un cambio de
+configuración), generando una fila nueva en $0 sin que nada hubiera
+cambiado de verdad para ese profesional en particular.
+
+Una acción EXPLÍCITA del operador sobre un profesional puntual nunca
+pasa este parámetro — ni el botón "Emitir liquidaciones" (`app/gui/
+pantallas/liquidacion.py`) ni tildar "Enviada" en Centro de mensajería
+(`app/gui/pantallas/mensajeria.py`). Confirmado con la suite de tests
+existente que esto es necesario, no solo una decisión de alcance:
+varios tests (`test_marcar_enviada_emite_liquidacion_genera_pdf_y_
+baja_a_gris` y análogos) ejercitan exactamente el caso de un
+profesional "verde" (al día, $0 real) que necesita poder marcarse
+Enviada para pasar a gris — bloquear esa emisión rompería ese flujo
+real y ya probado, que no tiene nada que ver con el desperdicio que
+reportó la clienta.
+
+### Ajustes a tests preexistentes por el nuevo guardarraíl
+
+Tres tests que usaban un profesional "de utilería" (sin ninguna
+reserva/saldo, puro $0 todo el tiempo) para ejercitar la MECÁNICA de
+una regeneración en lote, sin que el cambio bajo prueba tuviera ningún
+efecto real sobre ese profesional en particular, necesitaron ajuste —
+no porque el fix esté mal, sino porque esos fixtures representaban
+justo el caso que ahora se omite a propósito:
+
+- `tests/test_aumentos.py::test_cantidad_liquidaciones_a_regenerar_
+  coincide_con_lo_que_confirmar_aumento_regenera`: los dos profesionales
+  de utilería pasan a tener una reserva real en el consultorio
+  aumentado, para que el aumento tenga un efecto real sobre ellos (antes
+  el aumento no les cambiaba nada: $0 antes y después).
+- `tests/test_gui_porcentajes_fecha_especial.py::test_guardar_con_
+  cambios_regenera_liquidaciones_ya_emitidas`: el profesional pasa a
+  tener un saldo anterior real (`SaldoCuentaAnterior=5000`), mismo
+  motivo.
+- `tests/test_gui_pagos.py::test_eliminar_pago_mes_anterior_regenera_
+  liquidacion_del_mes_en_curso`/`test_deshacer_ultimo_mes_anterior_
+  regenera_liquidacion_del_mes_en_curso`: revertir el pago de "Período
+  anterior" devuelve a este profesional a $0 real (sin ningún otro
+  movimiento) — la tercera emisión que estos tests esperaban ya no se
+  genera (sería idéntica a la segunda, un no-op real), pero la garantía
+  real que prueban (la liquidación del mes en curso queda marcada como
+  no enviada) la sigue cumpliendo la segunda emisión, que nunca llegó a
+  marcarse Enviada — se ajustó el `assert len(emisiones)` de 3 a 2, sin
+  tocar el resto de cada test.
+
+Tests nuevos en `tests/test_liquidaciones.py`: `test_emitir_
+liquidacion_con_omitir_si_cero_no_persiste_si_da_cero` (caso testigo
+Luisina Romano exacto), `test_emitir_liquidacion_sin_omitir_si_cero_
+persiste_igual_si_da_cero` (el default sigue sin tocar nada),
+`test_emitir_liquidacion_con_omitir_si_cero_no_omite_si_hay_saldo_
+pendiente_real`, `test_emitir_liquidacion_con_omitir_si_cero_no_omite_
+si_el_delta_es_real` (confirma que `SaldoCuentaActual` no queda
+desactualizado), `test_regenerar_si_corresponde_no_regenera_si_sigue_
+dando_cero` (a nivel del disparador silencioso real).
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/negocio/
+aumentos.py` y los cuatro archivos de test tocados. Suite conjunta de
+`test_liquidaciones.py`/`test_aumentos.py`/`test_gui_liquidacion.py`/
+`test_gui_aumentos.py`/`test_mensajeria_negocio.py`/`test_gui_
+mensajeria.py`/`test_profesionales.py`/`test_gui_configuracion.py`/
+`test_gui_porcentajes_fecha_especial.py`/`test_reservas.py`/`test_
+migraciones.py`/`test_gui_reservas.py`/`test_pagos.py`/`test_gui_
+pagos.py`/`test_balance.py`/`test_panel_control.py`/`test_gui_panel_
+control.py`: 1086 passed, 3 failed — los 3 son los ya documentados de
+calibración de fuentes del sandbox, ajenos a esta ronda.
+
+
+## PDF: plural "trabajada" → "trabajadas" en horas aisladas de más de una hora
+
+Pedido explícito de la clienta, con PDF real adjunto para mostrar el
+caso:
+
+> "Dice en uno de los archivos 'Horas aisladas trabajada en
+> noviembre...', tendría que decir 'Horas aisladas trabajadas en
+> noviembre...'. Corregir el plural del trabajada/s."
+
+`_texto_aislada` (`app/pdf/liquidacion_pdf.py`) ya pasaba la PALABRA a
+plural ("Horas aisladas") cuando el bloque dura más de una hora, pero
+el VERBO ("trabajada") se quedaba fijo en singular — nunca concordaban
+entre sí. Fix: si `palabra` es plural y `verbo == "trabajada"`, pasa a
+"trabajadas" ("a trabajar", el otro verbo posible, es invariante — no
+hace falta tocarlo).
+
+Test nuevo en `tests/test_pdf_liquidacion.py`:
+`test_horas_aisladas_plural_del_mes_anterior_usa_el_verbo_en_plural`.
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 58 passed.
+
+
+## Cinco pedidos sueltos: X39 Casagrande (no era bug), refinar omitir_si_cero, recordatorio de placas por mes, violeta sin check de envío, PDF sin reservas vencidas
+
+Cinco pedidos de la clienta en un mismo mensaje, con una base real y un
+PDF real adjuntos para investigar el primero y el último:
+
+> "Le imputé un pago a una profesional que pasé a X que en diciembre ya
+> no va a reservar mas, X39 Casagrande, antes R99, pagó el total
+> liquidado de noviembre $42224, y veo que le quedó un saldo de $1267.
+> De donde surgió esa diferencia..?
+>
+> De las liquidaciones que dan cero, no generar/persistir siempre y
+> cuando no haya horarios activos ni otros conceptos. Puede ser que una
+> liquidación de cero por mera casualidad conciliando todos los items,
+> si hay items involucrados ahi si generarla igual.
+>
+> En las liquidaciones de los profesionales, en el recordatorio donde se
+> dice en que posición del tablero están las placas, que solo figuren
+> las placas donde tienen horas regulares activas y horas aisladas
+> tomadas en el mes en curso, no anteriores, en el mes de la liquidación
+> en si. Por ejemplo, liquidación de diciembre, se rinde una hora del
+> 11/11 en el 9no C, esa no; se rinde una hora a tomar en el 15 "H" el
+> 15/12, esa si, es para que el profesional recuerde donde tiene las
+> placas que pudiera necesitar.
+>
+> A los profesionales en violeta en la grilla de mensajería deshabilitale
+> el check de envío, solo se pueden enviar cuando se ponen en marrón, es
+> decir cuando pagan o cuando vence el plazo, lo que ocurra antes.
+>
+> En los archivos de las liquidaciones no quiero que se detallen las
+> reservas vencidas. Ejemplo, R17, me muestra las reservas que
+> terminaron el 30/11 para cuando la liquidación es del 12/2026. Es mas,
+> creo que te había pedido que todas las reservas regulares que
+> terminan, al avanzar de mes, las depure, las elimine, tanto de la
+> tabla de reservas como de los detalles de los archivos."
+
+### 1. X39 Casagrande (ex R99): no es un bug — el 3% de recargo por atraso se calculó y acreditó antes de que pagara
+
+Investigado contra la base real adjunta: el 3% de recargo
+(`ajuste_saldo_atrasado`, `Configuracion.PorcentajeAjusteSaldoAtrasado`,
+se aplica cuando `SaldoCuentaAnterior > ToleranciaDeudaDescuento` y no
+hay plazo extendido vigente) se calculó y acreditó a `SaldoCuentaActual`
+en una regeneración de diciembre — justo cuando se le estaba dando de
+baja la `ReservaRegular` al pasarla de R99 a X39, antes de que
+registrara su pago. El saldo combinado pasó de $42.224 (el total del PDF
+de noviembre que ya tenía en mano) a $43.491 (con el recargo ya
+incluido) — pagó el monto viejo del PDF, no el nuevo con recargo, y
+quedó $1.267 pendiente (la diferencia exacta entre $43.491 y $42.224).
+El sistema calculó correctamente según sus propias reglas de negocio ya
+documentadas (plazo extendido/tolerancia/recargo) — no hay ningún
+cambio de código que corresponda acá, el pendiente es real y hay que
+cobrarlo o ajustarlo a mano si corresponde condonarlo.
+
+### 2. Refinar `omitir_si_cero`: no omitir si el $0 surge de conciliar ítems reales
+
+Seguimiento directo de la ronda anterior ("Liquidaciones: no generar/
+persistir liquidaciones que dan $0"): el guardarraíl original omitía
+cualquier liquidación en $0, sin distinguir "no hay nada" (caso Luisina
+Romano) de "hay ítems reales que casualmente se cancelan entre sí" (ej.
+un cargo especial Crédito que cancela justo el bruto del mes) — la
+clienta pidió explícitamente que el segundo caso siga
+generándose/persistiéndose igual, aunque el total sea $0.
+
+`Liquidacion.sin_actividad` (nueva, `app/negocio/liquidaciones.py`):
+`True` solo si NO hay un solo ítem/concepto involucrado este período (ni
+horas regulares activas, ni aisladas, ni cargos, ni feriados, ni
+vacaciones/licencias, ni recargo por atraso) — distingue "nada que
+liquidar de verdad" del caso de conciliación casual. `emitir_
+liquidacion`'s chequeo de `omitir_si_cero` suma esta propiedad como
+tercera condición obligatoria (además de `total == 0` y `delta == 0` que
+ya tenía) — solo omite el caso de verdad vacío.
+
+Test nuevo en `tests/test_liquidaciones.py`: `test_emitir_liquidacion_
+con_omitir_si_cero_no_omite_si_da_cero_por_casualidad_con_items` (un
+cargo especial Crédito que cancela exactamente el bruto de una reserva
+regular, confirma que con `omitir_si_cero=True` NO se omite ni se lanza
+`LiquidacionCeroError`). Los cuatro tests preexistentes de `omitir_si_
+cero` (con profesionales sin actividad real, como Luisina Romano) siguen
+pasando sin tocarlos — `sin_actividad` evalúa `True` para esos casos
+igual que antes. pyflakes limpio. Suite conjunta de `test_
+liquidaciones.py`/`test_aumentos.py`/`test_gui_liquidacion.py`/`test_
+gui_aumentos.py`/`test_gui_porcentajes_fecha_especial.py`/`test_gui_
+pagos.py`: 327 passed.
+
+### 3. PDF de liquidación: recordatorio de placas solo con actividad del mes en curso
+
+`_recordatorios` (`app/pdf/liquidacion_pdf.py`) listaba TODAS las placas
+activas del profesional (`Placa.Activo = 1`), sin mirar si todavía tenía
+algo vigente en esa unidad — un profesional con una placa en una unidad
+donde ya no reserva nada (ni horas regulares activas, ni una aislada de
+este mes) seguía viendo el recordatorio de esa posición, sin sentido
+como "dónde puede necesitar la placa este mes".
+
+Fix: antes de listar cada placa, se calcula el conjunto de `IdUnidad`
+con actividad real DENTRO del mes de esta liquidación — unión de (a)
+unidades con una `ReservaRegular` vigente (`VigenciaInicio <=
+ultimo_dia AND (VigenciaFin IS NULL OR VigenciaFin >= primer_dia)`,
+mismo criterio de "vigente este período" ya usado en el resto del
+sistema) y (b) unidades con una `ReservaAislada` Confirmada con `Fecha`
+dentro de ese mismo mes (no de meses anteriores, aunque esa aislada se
+siga detallando en el cuerpo del documento por arrastre de saldo). Solo
+las placas de esas unidades se listan en el recordatorio.
+
+Test nuevo en `tests/test_pdf_liquidacion.py`: `test_recordatorio_de_
+placas_solo_lista_unidades_con_actividad_del_mes_en_curso` (cuatro
+unidades: con hora regular vigente, con una regular ya vencida, con una
+aislada del mes ANTERIOR, con una aislada DE ESTE mes — confirma que
+solo las dos primeras... la vigente y la del mes en curso, aparecen).
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 189 passed (junto
+con `test_liquidaciones.py`/`test_pdf_placas.py`/`test_placas.py`).
+
+
+### 5. PDF de liquidación: bug real — "Bloques de horarios regulares reservados" mostraba reservas ya vencidas
+
+Bug real reportado por la clienta, con PDF real adjunto para investigar
+(caso testigo R17 Méndez): `_bloques_horarios` (`app/pdf/liquidacion_
+pdf.py`) traía TODAS las `ReservaRegular` que alguna vez tuvo el
+profesional, sin ningún filtro de vigencia — un bloque con
+`VigenciaFin='2026-11-30'` seguía apareciendo en la liquidación de
+diciembre, que ya no le corresponde (el horario terminó antes de que
+empezara ese mes).
+
+Fix: `_bloques_horarios` suma los parámetros `primer_dia`/`ultimo_dia`
+(el rango del mes que se está liquidando, ya calculado en `generar_pdf_
+liquidacion`) y filtra `VigenciaInicio <= ultimo_dia AND (VigenciaFin IS
+NULL OR VigenciaFin >= primer_dia)` — mismo criterio de "vigente este
+período" que el resto del sistema. Los dos tests unitarios de `_tabla_
+bloques_horarios` que llamaban a `_bloques_horarios` directo (sin una
+liquidación real detrás) se actualizaron para pasar el rango del
+período de prueba.
+
+Test nuevo en `tests/test_pdf_liquidacion.py`: `test_pdf_liquidacion_
+no_detalla_una_reserva_regular_ya_vencida` (una reserva vencida ANTES
+del período liquidado no aparece, una vigente durante el período sí).
+pyflakes limpio. Suite de `test_pdf_liquidacion.py`: 57 passed.
+
+**Pendiente, sin implementar — necesita confirmación de la clienta**: el
+segundo pedido de este punto ("que al avanzar de mes depure/elimine las
+reservas regulares que terminan, de la tabla y de los archivos")
+describe un mecanismo que, investigado, nunca llegó a implementarse en
+ningún lugar del código (ni `avance_mes.py` ni `reinicio_prueba.py`
+tocan `ReservaRegular` por vigencia). El síntoma reportado (la reserva
+vencida apareciendo en el PDF) ya queda resuelto con el fix de arriba,
+sin borrar nada — pero la clienta también pidió explícitamente borrar
+las filas de `ReservaRegular` de la base al avanzar de mes, algo
+destructivo e irreversible que puede complicar una auditoría o un
+recálculo de una liquidación de un período ya cerrado que dependa de
+esos registros históricos. Se le preguntó en el chat si de verdad
+quiere ese borrado y, si es así, con qué margen de antigüedad — queda
+pendiente de su respuesta antes de tocar código para esa parte.
+
+### Seguimiento: "los ajustes por saldos atrasados solo a R, no a X" + volumen de datos acumulados
+
+Dos preguntas de la clienta sobre lo de arriba, en el mismo hilo:
+
+> "Los ajustes por saldos atrasados solo se hacen a profesionales
+> categoría R, a los X no. Corregir.
+>
+> Cuanto puede ocupar y/o alentizar el sistema la acumulación de
+> registros de reservas aisladas y regulares por mucho tiempo..?
+> Mucho tiempo puede ser años."
+
+**El recargo ya es exclusivo de R — no era un bug, confirmado contra la
+base real**: `ajuste_saldo_atrasado` (el 3% recargo) solo se calcula
+DENTRO de `calcular_liquidacion` (`app/negocio/liquidaciones.py`) —
+confirmado por búsqueda que ningún otro módulo del sistema (`avance_
+mes.py`, `pagos.py`, `liquidacion_simulada.py`) lo toca ni lo recalcula
+por su cuenta. Esa función rechaza con `ValueError` cualquier categoría
+fuera de `CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)` antes de llegar
+a calcular nada — estructuralmente IMPOSIBLE que se compute para X (ni
+para A/B/E/C). Reconstruyendo la cronología exacta de X39 Casagrande
+contra la base real (`LiquidacionEmitida`/`HistorialPagos`, por
+timestamp): los dos últimos regenerados de diciembre con el recargo ya
+incluido (`MontoGenerado≈1267`) se generaron el 2026-12-01 a las 11:05
+y 12:12 — ambos TUVIERON que correr con ella todavía categoría R (si
+ya hubiera sido X, `calcular_liquidacion` habría tirado `ValueError` y
+no habría ninguna fila nueva). El pago que registra el saldo pendiente
+se cargó recién a las 19:22 ese mismo día, y el pase a X39 ocurrió en
+algún momento después de eso — nunca antes de que el recargo ya
+estuviera acreditado como R. El $1.267 pendiente es dinero real debido
+(el recargo ya corrido mientras era R, que su pago del monto viejo del
+PDF no llegó a cubrir), no un cargo que el sistema le siga aplicando
+ahora que es X.
+
+Test nuevo en `tests/test_liquidaciones.py`:
+`test_ajuste_saldo_atrasado_no_puede_calcularse_para_categoria_x` (un
+X con `SaldoCuentaAnterior=42224`, el mismo monto real del caso, de
+sobra para disparar el recargo si el guardarraíl no existiera, confirma
+`ValueError`) — deja la garantía explícita y nombrada para este caso
+puntual, más allá del test genérico preexistente (`test_categorias_
+sin_liquidacion_propia_lanzan_error`, que ya cubre las 5 categorías sin
+liquidación propia). pyflakes limpio. Suite de `test_liquidaciones.py`:
+69 passed.
+
+**Volumen de datos acumulados (sin cambio de código, respondido en el
+chat):** investigado el tamaño real de una base de producción (~200
+profesionales, 209 `ReservaRegular` activas, 151 `ReservaAislada`,
+2124 `LiquidacionEmitida` — ~0,6 MB el archivo completo) y confirmado
+que NINGUNA de las dos tablas de reservas tiene un índice propio más
+allá de la clave primaria (`CREATE INDEX` no aparece ni una vez en
+`schema.sql`) — cualquier consulta que filtre por `IdProfesional`/
+`Fecha`/`IdConsultorio` hace un escaneo completo de la tabla. Dicho
+esto, SQLite escanea una tabla de texto/números simple a una velocidad
+muy alta (decenas de miles de filas por milisegundo en hardware
+moderno): aun con varios años de `ReservaAislada` acumulada (la que
+más crece, una fila por turno puntual — a un ritmo generoso de
+decenas por profesional por año, unos pocos miles de filas al año en
+total) el archivo seguiría pesando unos pocos MB y cada consulta
+puntual tardaría milisegundos, no segundos. `ReservaRegular` crece
+mucho más lento (una fila por horario fijo que se da de alta o se
+corrige, no por ocurrencia semanal). La tabla que de verdad crece más
+rápido en la práctica es `LiquidacionEmitida` (una fila por cada
+reemisión/regeneración, no solo una por mes — la base real ya tiene
+2124 filas) — por lejos la candidata a pesar más con el tiempo, aunque
+tampoco representa un problema real a la escala de MB/filas que
+maneja este sistema. Conclusión: ningún volumen de años de uso normal
+de este sistema (reservas + liquidaciones) llega a un tamaño o
+velocidad de consulta que vaya a notarse — si alguna vez se nota una
+pantalla lenta, la solución apropiada sería sumar índices puntuales a
+las columnas que se filtran seguido (`IdProfesional`, `Fecha`), no
+purgar datos históricos. No hace falta ningún cambio de código ni de
+schema para esto hoy.
+
+### Pedido nuevo: revertir el recargo pendiente al pasar un profesional de R a X
+
+Pedido explícito de la clienta, seguimiento directo del caso X39
+Casagrande:
+
+> "Se puede hacer que al pasar el profesional de R a X verifique y
+> revierta ese ultimo ajuste de saldo si es que se hizo..? En este caso
+> de Casagrande, al pasarla a X en diciembre, tendría que chequear si
+> lo hizo con un saldo que derivó en un ajuste, si es el caso lo tiene
+> que revertir. Se puede..?"
+
+`recargo_pendiente_de_revertir(conn, id_profesional, periodo)` nueva en
+`app/negocio/liquidaciones.py`: busca la ÚLTIMA `LiquidacionEmitida` de
+ese profesional para el período — si no hay ninguna, devuelve 0.0; si
+la última YA se envió (`EstadoEnvio == "Enviada"`), también devuelve
+0.0 a propósito (el recargo ya quedó comunicado en un documento real,
+revertirlo en silencio sería tan riesgoso como el bug que originó este
+pedido — corregirlo ahí queda para un ajuste manual, mismo criterio que
+R81 Matesanz más arriba); si no, recalcula `calcular_liquidacion` para
+ese período (el profesional TODAVÍA es R en la base en este punto —
+tiene que llamarse ANTES de guardar el cambio de categoría) y devuelve
+su `ajuste_saldo_atrasado`.
+
+`_al_guardar_profesional` (`app/gui/pantallas/profesionales.py`, el
+hook que corre ANTES de persistir cualquier alta/edición de
+Profesional) suma, justo antes de `return valores`: si `registro`
+existía como categoría R y la categoría nueva es X, llama a esta
+función — si devuelve un importe distinto de 0, lo resta de
+`valores["SaldoCuentaActual"]` (que en ese punto ya es el bucket real
+resuelto por el bloque de arriba, sea el crudo preservado o el ajustado
+a mano) y avisa con un `QMessageBox.information` cuánto se revirtió y
+por qué. Corre DESPUÉS del bloque de "Saldo cuenta actual"/alerta de
+ajuste manual (para que el revert se aplique sobre el valor final que
+se va a guardar, sin importar si el operador también tocó el saldo a
+mano en la misma edición) y ANTES de guardar (el profesional sigue
+siendo R en la base hasta que `valores` se persista, así que `calcular_
+liquidacion` adentro de `recargo_pendiente_de_revertir` todavía puede
+recalcularlo sin romper).
+
+Tests nuevos en `tests/test_liquidaciones.py`:
+`test_recargo_pendiente_de_revertir_devuelve_el_recargo_de_la_ultima_
+emision_no_enviada` (caso real de Casagrande: `SaldoCuentaAnterior=
+42224`, 3% de recargo, confirma que devuelve el mismo importe que
+`calcular_liquidacion`), `test_recargo_pendiente_de_revertir_da_cero_
+si_la_ultima_emision_ya_se_envio`, `test_recargo_pendiente_de_revertir_
+da_cero_sin_ninguna_emision`. Tests nuevos en `tests/test_
+profesionales.py` (mismo patrón ya usado en este archivo para `_al_
+guardar_profesional`, llamándola directo sin pasar por los widgets del
+diálogo): `test_al_guardar_profesional_de_r_a_x_revierte_el_recargo_
+pendiente` (confirma que `SaldoCuentaActual` queda en $0 y que se avisa
+con `QMessageBox.information`), `test_al_guardar_profesional_de_r_a_x_
+no_toca_nada_si_la_liquidacion_ya_se_envio`.
+
+pyflakes limpio en `app/negocio/liquidaciones.py`, `app/gui/pantallas/
+profesionales.py` y los dos archivos de test. Suite de `test_
+liquidaciones.py`: 72 passed. Suite de `test_profesionales.py`: 161
+passed, 1 failed — el ya documentado de calibración de fuentes del
+sandbox (`test_pantalla_profesionales_botones_quedan_a_la_mitad_del_
+alto_default`), ajeno a esta ronda. Suite conjunta más amplia (`test_
+pagos.py`/`test_gui_pagos.py`/`test_avance_mes.py`/`test_mensajeria_
+negocio.py`/`test_gui_mensajeria.py`/`test_aumentos.py`/`test_gui_
+liquidacion.py`): 412 passed, 3 failed — los 3 son los ya documentados
+de `test_avance_mes.py` por el reloj real del sandbox, ajenos a esta
+ronda.
+

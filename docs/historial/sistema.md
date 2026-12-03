@@ -2797,3 +2797,348 @@ tocados. Suite conjunta de `tests/test_gui_widget_planilla_flotante.
 py`/`tests/test_planilla_flotante.py`/`tests/test_main_window.py`:
 128 passed (más el artefacto ya documentado de fin de proceso, sin
 afectar el resultado de ningún test).
+
+## Panel de control: edad entre paréntesis en la línea de cumpleaños
+
+Pedido explícito de la clienta: "Que me aparezca entre paréntesis la
+edad que cumple el profesional al final de la linea" (solapa "Avance
+de período, backup, y vista rápida", cuadrito de cumpleaños/días de
+profesión).
+
+`EventoProximo` (`app/negocio/panel_control.py`) suma el campo `edad:
+int | None = None` — solo se completa para un cumpleaños (`proxima.
+year - nacimiento.year`, la edad que cumple ESE día), nunca para un
+día de profesión (no tiene edad, queda en `None`). `actualizar()`
+(`app/gui/pantallas/panel_control.py`) agrega `" ({edad})"` al final
+de la línea cuando `e.edad is not None`, después del `escape(e.
+descripcion)` y antes de cerrar el posible `<span>` de resaltado de
+"hoy" — el formato de la línea en sí (día de semana abreviado, fecha,
+descripción) no cambió.
+
+Tests: `tests/test_panel_control.py` (+2: `test_cumpleanos_proximo_
+muestra_la_edad_que_cumple`, `test_dia_de_profesion_no_tiene_edad`).
+`tests/test_gui_panel_control.py`: los dos tests existentes que
+comparan el texto exacto de la línea (`test_tarjeta_cumpleanos_
+resalta_el_que_cae_hoy`, `test_tarjeta_cumpleanos_lista_profesionales_
+y_dias_de_profesion`) actualizados con "(36)" al final de la línea de
+Virginia Lo Veci. pyflakes limpio en `app/negocio/panel_control.py`,
+`app/gui/pantallas/panel_control.py` y los dos archivos de test
+tocados. Suite conjunta de `test_panel_control.py`/`test_gui_panel_
+control.py`: 107 passed (el único fallo visto en una corrida suelta,
+`test_actualizar_reloj_no_dispara_actualizar_completo_en_el_mismo_
+dia`, no reprodujo en corridas posteriores — depende del reloj real
+del sandbox contra un `QTimer` de 1 segundo corriendo en vivo, mismo
+tipo de fragilidad ya documentada para otros archivos, ajena a esta
+ronda).
+
+
+## Panel de control: estadísticas en base a montos a generar (no a liquidaciones emitidas) + horas aisladas de categoría A ya confirmadas aunque no se envió el mensaje
+
+> "Al avanzar de mes entiendo que las estadísticas que aparecen en el
+> panel de control van en base a las liquidaciones emitidas, quiero
+> que lo que aparezca ahi sea en base a los montos a generar, no
+> importa si se emitieron o no las liquidaciones. Lo mismo las horas
+> aisladas de los profesionales A, por mas que no les haya enviado el
+> mensaje, es decir cuando están en celeste en el centro de mensajería,
+> aunque esten de azul o celeste ya las contemple de entrada como
+> estadística confirmada."
+
+### Liquidaciones (categoría R): bug real confirmado
+
+`_desglose_liquidaciones_periodo` (`app/negocio/panel_control.py`,
+alimenta "Total liquidado"/"Balance del negocio"/"Monto a cobrar" del
+cuadrito "Estadísticas principales") acotaba el recálculo a los
+profesionales con una fila en `LiquidacionEmitida WHERE Periodo =
+periodo` — un profesional R con reservas/cargos cargados pero que
+TODAVÍA no emitió su liquidación de este período quedaba afuera del
+cuadrito entero. Fix: la lista de profesionales a recalcular pasa a
+ser TODO profesional de `CATEGORIAS_CON_LIQUIDACION_MENSUAL` ("R"), sin
+mirar `LiquidacionEmitida` — `calcular_liquidacion` es un cálculo puro
+(no depende de que exista una emisión previa), así que no hace falta
+que haya una fila emitida para poder recalcularla.
+
+Test nuevo en `tests/test_panel_control.py`:
+`test_desglose_liquidaciones_incluye_profesional_que_todavia_no_emitio_su_liquidacion`
+(profesional R con reserva regular cargada, SIN ninguna `Liquidacion
+Emitida`, confirma que el cuadrito ya lo contempla).
+
+### Horas aisladas (categoría A): ya estaba resuelto
+
+Investigado antes de tocar nada: `fuera_de_liquidacion_periodo`
+(`app/negocio/balance.py`, alimenta "Horas aisladas por fuera de la
+liquidación" del Panel de control) y `_horas_aisladas_periodo`
+(`app/negocio/panel_control.py`, "Cantidad horas aisladas mensuales")
+ya leen directo `ReservaAislada WHERE Estado = 'Confirmada'` por
+fecha, sin mirar en ningún momento `EstadoMensajeriaPeriodo.
+MensajeAisladaGenerado` (el campo que decide si un profesional A se ve
+celeste o azul en el Centro de mensajería) — no hacía falta ningún
+cambio de código, la garantía que pidió la clienta ya estaba.
+
+Test nuevo en `tests/test_balance.py` (deja la garantía explícita, no
+solo investigada):
+`test_fuera_de_liquidacion_periodo_cuenta_aisladas_aunque_no_se_haya_enviado_el_mensaje`
+(reserva Confirmada sin ninguna fila en `EstadoMensajeriaPeriodo` para
+ese profesional/período — sigue "celeste" — confirma que igual cuenta).
+
+pyflakes limpio en `app/negocio/panel_control.py` y los dos archivos de
+test. Suite conjunta de `test_liquidaciones.py`/`test_balance.py`/
+`test_panel_control.py`/`test_gui_panel_control.py`: 176 passed.
+
+
+## Avance de mes: bug real — categoría A terminaba con el saldo invertido (no sumaba el bruto de sus aisladas)
+
+Bug real reportado por la clienta, con base real adjunta para investigar:
+
+> "Hice el avance de mes de noviembre a diciembre, la profesional A3
+> Lucia tenía un saldo de noviembre en contra de $44122, al hacer el
+> avance de mes arrancó como que el saldo es de $43821 a favor de
+> ella."
+
+Investigado contra la base real: `_traspasar_saldos`
+(`app/negocio/avance_mes.py`, Paso 2 del avance de mes) hace
+`SaldoCuentaAnterior_nuevo = SaldoCuentaAnterior + SaldoCuentaActual`
+para TODOS los profesionales por igual — correcto para categoría R
+(`SaldoCuentaActual` se acredita con lo generado al emitir su
+liquidación, `liquidaciones.emitir_liquidacion`), pero roto para
+categoría A: un A nunca tiene liquidación mensual propia
+(`CATEGORIAS_CON_LIQUIDACION_MENSUAL = ("R",)`), así que nada acredita
+nunca ese campo con el bruto de sus aisladas — el único mecanismo que
+lo toca es `pagos.registrar_pago`, que le RESTA el pago. Confirmado
+contra la base real de Lucía: noviembre tenía $91.122 de reservas
+aisladas y $47.000 de pagos ya registrados (`movimiento_periodo_
+aislada` = 91.122 − 47.000 = $44.122, el número exacto que dio la
+clienta); pero `SaldoCuentaActual` solo había acumulado los `-47.000`
+de los pagos (nunca los +91.122 del bruto), así que el traspaso sumó
+ese campo tal cual y dejó a Lucía con -$43.821 (a favor) en vez de con
+los +$44.122 que realmente debía.
+
+Esto es el mismo concepto ya resuelto para MOSTRAR el saldo
+(`pagos.saldo_actual_mostrado`, que para un A calcula el bucket en vivo
+con `mensajes.movimiento_periodo_aislada` en vez de leer `SaldoCuenta
+Actual`) pero nunca se aplicó al TRASPASO real de fin de mes — el
+traspaso seguía usando el campo crudo para las cuatro categorías por
+igual.
+
+**Fix:** `_traspasar_saldos` pasa a recibir `periodo_cerrado` (ya
+disponible en `avanzar_mes`, antes no se lo pasaba) y, para cada
+profesional, el "bucket" a sumar es: `movimiento_periodo_aislada(conn,
+id, periodo_cerrado)` si es categoría A, `SaldoCuentaActual` para el
+resto — mismo criterio exacto que `saldo_actual_mostrado`, aplicado
+ahora también al traspaso real, no solo a la pantalla.
+
+Test nuevo en `tests/test_avance_mes.py`:
+`test_traspaso_de_saldo_categoria_a_usa_el_movimiento_real_del_periodo_no_saldo_cuenta_actual`
+(profesional A con `SaldoCuentaActual` seteado a un valor "trampa"
+deliberadamente absurdo (-$999.999) para que el test falle fuerte si
+el traspaso volviera a mirar ese campo; reserva aislada + un pago
+parcial, confirma que `SaldoCuentaAnterior` termina en el `movimiento_
+periodo_aislada` real, no en el campo crudo). pyflakes limpio. Suite
+conjunta de `test_avance_mes.py`/`test_gui_reservas.py`/`test_mensajes.
+py`/`test_pagos.py`/`test_liquidaciones.py`/`test_reservas.py`: sin
+fallos nuevos más allá de los ya documentados del sandbox (reloj real
+y calibración de fuentes).
+
+
+## Conciliación de las estadísticas de la Vista rápida contra la planilla de la clienta
+
+Pedido explícito de la clienta, con una planilla propia (volcando a mano
+todos los conceptos de todas las liquidaciones del período) y una base
+real adjuntas para corroborar el cuadrito "Estadísticas principales mes
+en curso" de Panel de control ítem por ítem:
+
+> "Del primer cuadro, los items [...] me coinciden. En el item
+> 'Reservas aisladas' por $357894, si yo sumo las aisladas dentro de
+> las liquidaciones tengo $355709.44, es decir $2184.56 de diferencia.
+> Este concepto sería en realidad 'Reservas aisladas mes anterior'. En
+> el item 'Feriados trabajados' por $16470, si yo sumo lo que tengo da
+> $20973, lo que no incluye creo que es lo de R30 Suarez, por $4503.
+> Este concepto en realidad serían Reservas aisladas mes en curso. Si
+> una reserva aislada cae en un feriado, ya sea en el mes anterior o
+> en el mes en curso, estaría bueno hacer el desglose. En el item
+> 'Otros ajustes' por $30936.70 yo tengo $0.44 de diferencia [...].
+> Dentro de esa cuenta no contempla una reserva extraordinaria que le
+> hice al profesional R18 Galán, fijate si se puede incluír el
+> concepto. [...] Lo que marcás como 'Horas aisladas por fuera de la
+> liquidación' mas 'Otros conceptos por fuera de la liquidación' me
+> coincide con la diferencia [...] de los profesional A [...] Lo que
+> no entiendo porque o de donde desglosaste esos $20000."
+
+Investigado a fondo contra la base real adjunta, recalculando con el
+código actual (`calcular_liquidacion`/`_desglose_liquidaciones_
+periodo`/`fuera_de_liquidacion_periodo`) para reproducir cada número
+exacto de su planilla. **Conclusión general: no hay ningún bug — las
+dos cuentas cierran centavo a centavo contra la base real** (ver
+detalle de cada ítem abajo); las diferencias que encontró vienen de su
+propia planilla, no del sistema. Se aprovechó el pedido del desglose
+por mes de "Feriados trabajados" para implementarlo (único cambio de
+código de esta ronda).
+
+### "Reservas aisladas" ($357894) y "Feriados trabajados" ($16470): confirmado que son correctos, no "mes anterior"/"mes en curso"
+
+`aisladas_en_liquidaciones` ("Reservas aisladas") es la suma de TODAS
+las aisladas de la liquidación de cada R — mes anterior Y mes en
+curso juntos — que no caen en un feriado; las que sí caen en feriado
+se suman a `feriados_trabajados` en su lugar (`_desglose_
+liquidaciones_periodo`, pedido de una ronda anterior: "cuando un
+profesional R trabaja un feriado se termina cargando como una Reserva
+Aislada... para que la sumatoria de este cuadrito refleje el concepto
+real"). NO es "mes anterior" como supuso la clienta — es la suma de
+los dos meses, sea cual sea.
+
+Recalculando contra la base real: aisladas de noviembre (mes anterior)
+sin feriado = $314.961; aisladas de diciembre (mes en curso) sin
+feriado = $42.933 (R2 Portillo $16.470 + R18 Galán $21.960 + R30
+Suárez $4.503); total = **$357.894**, exacto. "Feriados trabajados" =
+la única aislada que cae en un feriado real: R81 Matesanz, 2026-12-07
+("Puente turístico"), $16.470 — exacto también.
+
+**R30 Suárez, el caso puntual que generaba la duda:** su aislada de
+diciembre es del **2026-12-02** — ese día NO es feriado (los feriados
+de diciembre en la base son 7, 8, 24, 25 y 31) — así que el sistema la
+clasifica correctamente como "Reservas aisladas" común, no como
+"Feriados trabajados". La columna "Feriado dic" de su propia planilla
+etiquetaba esta fila como si fuera un feriado trabajado sin serlo —
+de ahí la diferencia de $4503 que encontró ahí.
+
+**R18 Galán, la reserva extraordinaria que creía faltante:** SÍ está
+incluida — `_aisladas_periodo` ya trae las reservas `EsExtraordinaria`
+con su `MontoExtraordinario` (confirmado en la base real: $21.960,
+2026-12-13, no es feriado) como parte de `aisladas_mes_en_curso`, así
+que ya forma parte de los $357.894 de "Reservas aisladas". No hacía
+falta ningún cambio de código — ya estaba.
+
+El $2184.56 de diferencia que vio la clienta es, en definitiva, que su
+columna "Aisaladas nov" (como el nombre indica, solo noviembre) no
+suma las aisladas de DICIEMBRE que no caen en feriado — para conciliar
+a mano, hay que sumar también "Aisaladas nov" + "Feriado dic" (la de
+Suárez, que es una aislada común, no un feriado) + "Res.extraord" (la
+de Galán) + cualquier otra aislada de diciembre sin columna propia (la
+de Portillo).
+
+### "Feriados trabajados": desglose por mes implementado (pedido explícito)
+
+Pedido explícito de la clienta ("si una reserva aislada cae en un
+feriado... estaría bueno hacer el desglose"): `DesgloseLiquidaciones`
+(`app/negocio/panel_control.py`) separa `feriados_trabajados` en dos
+campos nuevos, `feriados_trabajados_mes_anterior`/`..._mes_en_curso`
+— `feriados_trabajados` pasa a ser una `@property` (suma de los dos),
+así que el `.total`/los tests que ya la usaban combinada no se
+tocaron. `_desglose_liquidaciones_periodo` separa el loop de aisladas
+en dos (uno por `aisladas_mes_anterior`, otro por `aisladas_mes_en_
+curso`) para acumular cada uno en su campo correspondiente, sumando
+también `liq.total_feriados_trabajados_mes_anterior`/`_mes_en_curso`
+(la tabla `FeriadoTrabajado` real, que ningún formulario usa hoy, ver
+ronda anterior) a su campo que corresponde. El cuadrito de Panel de
+control reemplaza la línea única "Feriados trabajados: ..." por dos:
+"Feriados trabajados mes anterior: ..."/"...mes en curso: ...".
+
+Tests nuevos en `tests/test_panel_control.py`: el test existente que
+ya cubría una aislada en feriado del mes en curso suma dos asserts
+confirmando que cae del lado correcto; `test_desglose_liquidaciones_
+separa_feriados_trabajados_por_mes` (nuevo, mismo escenario pero con
+el feriado en el mes ANTERIOR, confirma que cae del otro lado).
+`tests/test_gui_panel_control.py`: la lista de etiquetas esperadas en
+`test_tarjeta_estadisticas_principales_muestra_las_lineas_de_las_tres_
+secciones` actualizada a las dos líneas nuevas.
+
+### "Otros ajustes" ($30936.70): el $0.44 de diferencia es "frozen vs. en vivo", ya documentado
+
+Recalculado contra la base real: `reversion_descuento` ($19.165,40) +
+`ajuste_saldo_atrasado` ($11.773,98) + `ajuste_redondeo` (**-$2,68**,
+no -$3,12 como en su planilla) = $30.936,70 — exacto contra el
+cuadrito. La clienta había armado su cuenta manual con el "Redondeo"
+que figura en los PDF ya emitidos (-$3,12, un valor FROZEN de cuando
+se generó cada archivo), mientras que el cuadrito de Panel de control
+recalcula TODO en vivo con los valores de HOY (pedido de una ronda
+anterior, "quiero que lo que aparezca ahí sea en base a los montos a
+generar, no importa si se emitieron o no las liquidaciones") — ya
+documentado que puede no coincidir centavo a centavo con un PDF ya
+emitido si algo cambió después de emitirlo (docstring de
+`_desglose_liquidaciones_periodo`). Los $0.44 son exactamente esa
+pequeña deriva de redondeo entre el PDF viejo y el recálculo de hoy —
+no hay ningún concepto faltante ni ningún bug.
+
+### "Horas aisladas por fuera de la liquidación" + "Otros conceptos por fuera de la liquidación" ($305.896): confirmado, con el desglose de los $20.000
+
+`fuera_de_liquidacion_periodo` (`app/negocio/balance.py`), categoría
+A: `aisladas_normales` ($285.896) + `otros_conceptos` ($20.000) =
+exactamente $305.896 — coincide con el "Total" que la propia planilla
+de la clienta ya había calculado (fila 20, columna E) cruzando el
+saldo actual menos el saldo anterior de todos los profesionales A, tal
+como ella intuyó.
+
+Los $20.000 de "Otros conceptos" (depósitos/reintegros de llaves +
+cargos especiales sin llave, `IdLlave IS NULL`, para categoría A) se
+desglosan, contra la base real, en dos profesionales:
+- **A4 Parodi**: $6.000 — una Asignación de llave con depósito
+  cobrado.
+- **A30 Morgana**: $14.000 — dos Asignaciones nuevas con depósito
+  cobrado ($8.000 + $6.000), más dos Devoluciones de llaves previas
+  que NO restan nada porque quedaron marcadas `DepositoReintegrado=0`
+  (no correspondía reintegrar esos depósitos puntuales, aunque el
+  campo `MontoReintegrado` tenga un valor guardado — el código solo
+  resta si el flag de reintegro está prendido).
+
+pyflakes limpio en `app/negocio/panel_control.py`, `app/gui/pantallas/
+panel_control.py` y los dos archivos de test. Suite de `test_panel_
+control.py`/`test_gui_panel_control.py`: 109 passed. Suite conjunta
+más amplia (`test_balance.py`/`test_liquidaciones.py`/`test_reinicio_
+prueba.py`): 209 passed, sin fallos nuevos.
+
+
+## Avance de mes: sacar pregunta de aumento + Procesando + bug del badge de período
+
+Siete pedidos de la clienta sobre "Avanzar de mes" (Panel de control) y
+la solapa Aumentos:
+
+> "La pregunta para evaluar un aumento al querer avanzar de mes sacala.
+> Estoy en noviembre, quiero pasar a diciembre, me ofrecer un aumento
+> para noviembre, no me sirve el recordatorio, ya pasé todo el mes y
+> sería una locura impementar un aumento cuando precisamente lo que
+> quiero es pasar a una nueva etapa. La pregunta de confirmar el avance
+> transpasando todos los saldos y todo eso si dejala. Agregame el
+> relojito de arena y la leyenda de procesando mientras hace todo lo que
+> tiene que hacer. No me actualizó abajo en el borde inferior derecho el
+> período al terminar el proceso. Quise aplicar aumentos apenas avancé
+> de mes, el período que me ofrecía era el anterior, el 2026-11, tiene
+> que pasar al 2026-12, que es adonde ahora estoy parado. Cerré el
+> sistema y me pasó a ese mes, pero para evitar errores y confusiones
+> que me lo cambie de entrada. No se pueden modificar valores del
+> períodos anteriores o posteriores, solo del mes en el cual estoy
+> parado. Revisando bien, me aplicó los aumentos sin el cartel de alerta
+> de proceso completado. Que aparezca el cartel."
+
+### 1-2. Sacar la pregunta de "¿evaluar un aumento?", dejar la confirmación del avance
+
+`_avanzar_mes` (`app/gui/pantallas/panel_control.py`) tenía, antes de la
+confirmación de avance, una pregunta "¿Querés evaluar un aumento...?"
+que cancelaba el avance si se respondía que sí — eliminada entera (no
+tiene sentido ofrecer un aumento para el período que se está cerrando).
+La confirmación del avance en sí (traspaso de saldos, cuotas, snapshot)
+sigue sin cambios. `porcentaje_aumento_del_periodo` queda sin usar en
+este archivo (se saca del import) — `avanzar_mes` (negocio) lo sigue
+consultando solo por su cuenta para el snapshot, sin que la GUI tenga
+que pasárselo.
+
+### 3. Indicador "Procesando..." durante el avance
+
+`avanzar_mes(...)` se envuelve en `with Procesando(self, "Avanzando de
+mes..."):` (mismo widget compartido que ya usa Configuración general
+para "Regenerando liquidaciones...") — es un único paso, no un loop, así
+que no hay `tick()` por vuelta: el cartel se muestra al entrar (ya fuerza
+un `processEvents()`) y se cierra solo al salir del `with`, cubriendo
+toda la duración del proceso.
+
+### 4. Bug real: el badge de período no se actualizaba sin cambiar de Sección
+
+`VentanaPrincipal._actualizar_badge_periodo` (barra de estado) solo se
+llama desde `_cambiar_seccion` — avanzar de mes sin salir de Panel de
+control nunca disparaba ese refresco, así que el badge quedaba con el
+período viejo hasta reiniciar la app o cambiar de Sección. Fix: al final
+de `_avanzar_mes`, `getattr(self.window(), "_actualizar_badge_periodo",
+None)` (y lo mismo para `_actualizar_barra_fecha_ficticia`, por las
+dudas de que el avance haya destrabado el aviso de "avance adelantado")
+— `getattr` con default porque esta pantalla también se instancia sola
+en los tests, sin ventana principal real detrás (mismo criterio que
+`lista_espera.py`/`self.window()`).
+

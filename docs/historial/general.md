@@ -5378,3 +5378,354 @@ maximizado_ademas_del_reiniciar_propio_del_panel` (confirma que
 conviven el refresco propio del panel Y el reafirmado, no que uno pisa
 al otro). pyflakes limpio en `main_window.py`. Suite de `tests/test_
 main_window.py`: 51 passed.
+
+## General: grilla ve el mes anterior si la fecha real no lo alcanzó + explicación de sincronización + 4 opciones ante base desactualizada + barra roja a la altura del título
+
+Varios pedidos "General" juntos:
+
+> "Quiero que en las visualizaciones de las grillas, si estoy parado en
+> diciembre por ejemplo pero estoy en fecha real de noviembre, que me
+> permita ver las grillas de ese mes, el anterior. Siempre con el mes
+> donde estoy parado por defecto. Cuando la fecha real pase a diciembre
+> ahi ya no, que se muestre como opción de diciembre para adelante.
+>
+> Quiero que me expliques el tema del archivo de la BD y la
+> sincronización. Ponele que yo tengo un archivo de BD anterior a la
+> última que se sincronizó, quiero levantar ese copia si o si, por
+> cualquier cosa, porque no puedo acceder a la cuenta de drive por un
+> hackeo o lo que fuere, hoy por hoy tengo totalmente bloqueada esa
+> posibilidad..?
+>
+> Mas allá de tu respuesta, me gustaría que si manualmente pongo en la
+> carpeta donde levanta el programa una BD anterior a la sincronizada,
+> que me de cuatro opciones: 1) acceder al sistema con esa BD solo
+> lectura como para que no pise la sincronizada (no hace falta
+> contraseña maestra, lo que se trabaja queda ahi, se cierra, y al
+> volver a abrir el sistema me haría la misma pregunta); 2) que el
+> sistema me obligue a seleccionar el backup sincronizado ya sea
+> localmente o en la carpeta de drive para que de ahi en mas siga con
+> el manejo habitual; 3) Salir, abortar el ingreso al sistema; 4)
+> Opción de pisar el sincronizado con una copia anterior, con dos
+> pantallas de alerta previos recordando lo peligroso de la acción, con
+> contraseña maestra obligatoria en este caso.
+>
+> Una consulta por algo que no probé hasta ahora, estoy usando el
+> sistema en una notebook con una resolución de 1920x1080, ponele que
+> instalo el programa en una computadora en la cual estoy usando una
+> resolución menor o mayor, va a afectar la distribución de los
+> elementos en pantalla que trabajamos..?
+>
+> Quiero que la barra roja de avance mes adelantado esté a la altura
+> del nombre de cada formulario, no en la linea superior, desde la
+> mitad hasta la punta derecha, asi queda a la par de la etiqueta y no
+> baja el contenido de la solapa en la visualizción por esa linea
+> extra"
+
+### 1. Grilla operativa: opción de ver el mes anterior si la fecha real todavía no lo alcanzó
+
+`GrillaOperativaWidget.combo_periodo` (`app/gui/widgets/grilla_operativa.py`,
+compartido por Reservas regulares/aisladas, Oferta, Novedades×3 y la
+pantalla "Grilla operativa") solo ofrecía desde `periodo_actual(conn)`
+hacia adelante (13 meses). Si "Avanzar de mes" ya dejó al sistema
+parado en un período que la fecha real todavía no alcanzó
+(`not puede_avanzarse_mes(conn)`, mismo chequeo que usa Avance de mes
+para saber si está "adelantado"), ahora se antepone una opción extra
+con el período anterior — el default sigue siendo siempre el período
+donde está parado, nunca el anterior. Apenas la fecha real alcanza el
+período operativo, la opción deja de ofrecerse sola (se decide una
+sola vez, al construir el widget — mismo criterio ya existente de este
+combo, que tampoco se reconstruye a mitad de sesión por otros motivos).
+
+Tests nuevos en `tests/test_gui_grilla_operativa.py`:
+`test_combo_periodo_ofrece_el_mes_anterior_si_la_fecha_real_no_lo_alcanzo`/
+`test_combo_periodo_no_ofrece_el_mes_anterior_una_vez_que_la_fecha_real_lo_alcanza`
+(mismo patrón `_congelar_hoy_real` de `test_avance_mes.py`, pisando
+`date.today()` en `dias`/`avance_mes`).
+
+### 2. Explicación de sincronización (sin cambio de código)
+
+Respondido en el chat: el sistema no tiene integración con la API de
+Drive — `Configuracion.CarpetaBackup` es una carpeta local que el
+cliente de escritorio de Google Drive sincroniza por su cuenta,
+`app/negocio/backup.py` solo copia archivos ahí adentro.
+`Configuracion.UltimoBackupPropio` (dentro de la base, no la fecha de
+archivo) guarda qué backup "dice ser" esta base; al arrancar se
+compara contra el backup más nuevo que haya en la carpeta sincronizada
+(`hay_backup_mas_reciente_sin_sincronizar`). El escenario de la
+clienta (reemplazar a mano el archivo de base por uno viejo, sin poder
+acceder a la cuenta de Drive) ya disparaba este mismo chequeo —
+confirmado y resuelto con las 4 opciones del punto siguiente.
+
+### 3. Diálogo de base desactualizada: de 3 a 4 opciones
+
+`DialogoBaseDesactualizada` (`app/gui/dialogos_seguridad.py`) tenía
+"Restaurar y continuar" / "Continuar sin sincronizar" (con contraseña
+maestra, persistente vía archivo marcador) / "Salir". La única vía de
+escape (B) mezclaba dos intenciones distintas que la clienta pidió
+separar:
+
+- **Restaurar y continuar** (sin cambios): el camino recomendado.
+- **Ver solo lectura (copia temporal)** (nuevo): sin contraseña — no
+  hace falta, no puede dañar nada. `gui_main._abrir_en_solo_lectura`
+  copia el archivo viejo a una carpeta temporal descartable y arranca
+  sobre ESA copia, nunca sobre el archivo real ni nada sincronizado.
+  No es un archivo SQLite realmente abierto en modo de solo lectura
+  (`file:...?mode=ro`): `init_database`/`sembrar_valores_por_defecto`
+  corren migraciones y siembra en cada arranque, que necesitan poder
+  escribir — una base vieja puede estar atrasada varias migraciones, y
+  abrirla de verdad en solo lectura rompería el arranque mismo.
+  Trabajar sobre una copia descartable da la misma garantía que
+  importa sin ese problema. `activar_modo_sin_sincronizar` se aplica
+  sobre la COPIA (nunca sobre el archivo real), así que si de todas
+  formas se tocara algún botón de backup en esa sesión, `generar_
+  backup` se niega. Al cerrar, la copia se pierde — el archivo viejo
+  real queda sin tocar, así que el próximo arranque repite el mismo
+  cartel, tal como pidió la clienta.
+- **Pisar lo sincronizado con esta copia** (nuevo, el más peligroso):
+  hace que esta copia vieja pase a ser la versión "oficial" que ven
+  todas las instalaciones de ahí en más — llama a `generar_backup(conn)`
+  directo, que sube un backup nuevo (más reciente que cualquier otro
+  ya sincronizado) con los datos de esta copia. Dos pantallas de
+  alerta previas (`QMessageBox.warning`, Sí/No con default en No) más
+  contraseña maestra obligatoria — el único de los cuatro caminos con
+  doble confirmación, por ser el único que puede hacer perder datos de
+  otras instalaciones.
+- **Salir del programa** (sin cambios).
+
+Tests actualizados/nuevos en `tests/test_gui_dialogos_seguridad.py`
+(renombrados de `_elegir_sin_sincronizar` a `_elegir_solo_lectura`/
+`_elegir_pisar_sincronizado`, uno nuevo por cada combinación de las
+dos alertas + contraseña) y `tests/test_gui_main.py`
+(`test_abrir_en_solo_lectura_copia_el_archivo_y_no_toca_el_original`,
+confirma que el archivo original queda intacto después de escribir en
+la copia).
+
+### 4. Resolución de pantalla (sin cambio de código)
+
+Respondido en el chat: la ventana arranca siempre maximizada, así que
+no depende de 1920x1080; los anchos/altos calibrados pixel a pixel son
+para el contenido, no para llenar la pantalla — en una resolución
+mayor sobra espacio (stretches), en una menor la mayoría de los
+paneles están dentro de un `QScrollArea`. No se esperan elementos
+cortados o inaccesibles en otra resolución.
+
+### 5. Barra roja de avance adelantado/fecha ficticia: de fila propia arriba de todo a overlay a la altura del título
+
+`VentanaPrincipal._barra_fecha_ficticia` (`app/gui/main_window.py`) era
+una fila propia (`QLabel` de ancho completo) arriba de navegación +
+contenido, agregando una línea que empujaba todo el resto hacia abajo
+cuando estaba visible (modo fecha ficticia o avance adelantado). Pedido
+explícito de la clienta: que quede "a la par" del título Nivel 1
+(`tituloPantalla`) de la pantalla mostrada, "desde la mitad hasta la
+punta derecha", sin agregar ninguna fila.
+
+Pasa a ser un widget flotante (`QLabel(self)`, sin padre en ningún
+layout — geometría puesta a mano con `setGeometry`/`raise_()`, nunca
+`addWidget`). `_reposicionar_barra_fecha_ficticia` (nuevo) ubica la
+barra en cada cambio de sección/texto (`_actualizar_barra_fecha_
+ficticia`) y en `resizeEvent` (nuevo, override de `VentanaPrincipal`):
+busca el `tituloPantalla` de `self._pila.currentWidget()`
+(`findChild`, cualquier pantalla real del sistema tiene exactamente
+uno, por convención), calcula la mitad del ancho de esa pantalla y
+pone la barra desde ahí hasta el borde derecho, a la altura Y y con el
+alto del título. Sin ningún `tituloPantalla` a la vista (la pantalla
+de ícono inicial, antes de elegir cualquier sección) el aviso no deja
+de mostrarse — es independiente de qué sección esté elegida — solo
+usa el borde superior del área de contenido como referencia en ese
+caso puntual.
+
+El texto real (bastante largo: "⚠ AVANCE DE MES ADELANTADO — Período
+operativo: ... (fecha real de hoy: ...) ⚠") puede no entrar en la
+mitad derecha disponible, sobre todo con la ventana no maximizada — se
+elide con puntos suspensivos (`QFontMetrics.elidedText`, mismo recurso
+que ya usa el resto del sistema para columnas angostas) y el texto
+completo queda como *tooltip*.
+
+La llamada inicial a `_actualizar_barra_fecha_ficticia()` en
+`VentanaPrincipal.__init__` tuvo que moverse a DESPUÉS de
+`setCentralWidget(contenedor)` (antes corría antes) — `mapTo` tira un
+warning de Qt y devuelve cualquier cosa si `self._pila` todavía no es
+descendiente real de `self` en ese momento.
+
+Tests nuevos/actualizados en `tests/test_main_window.py`: `_secciones()`
+pasa a construir cada pantalla de prueba con un `tituloPantalla` real
+(`_pantalla_con_titulo`, mismo mínimo que cualquier pantalla real —
+antes eran `QWidget()` pelados, sin nada a lo que alinearse); los tests
+que comparaban `.text()` exacto de la barra pasan a comparar contra
+`toolTip() or text()` (`_texto_completo_barra_fecha_ficticia`, el texto
+puede venir elidido); test nuevo
+`test_barra_fecha_ficticia_queda_a_la_altura_del_titulo_y_ocupa_la_mitad_derecha`
+(geometría real: mismo Y y alto que el título, X desde la mitad de la
+pantalla hasta el borde derecho, no vive en el layout del central
+widget). Captura de pantalla offscreen (modo fecha ficticia, Panel de
+control) confirmó visualmente el resultado.
+
+Suite conjunta de `test_gui_grilla_operativa.py`/`test_gui_dialogos_
+seguridad.py`/`test_gui_main.py`/`test_main_window.py`/`test_backup.py`:
+todos passed, sin fallos nuevos.
+
+
+## General: versión "SistemaDF v.2026.12" + selectores en cascada que empujan contenido hacia abajo
+
+Pedido explícito de la clienta:
+
+> "Nombre de la nueva versión del programa 'SistemaDF v.2026.12'. Hay
+> algunos selectores en cascada que corren los elementos para abajo
+> cuando se depliegan, por ejemplo en 'Búsqueda y asignación de placas'
+> al tocar los botones de localidades, edificio y unidades. No se si
+> hay que hacer un barrido general consumiendo muchos recursos o te los
+> voy diciendo a medida que los voy encontrando, avisame que conviene."
+
+`app/version.py`: `VERSION = "v.2026.11"` → `"v.2026.12"` — único lugar
+que define `NOMBRE_Y_VERSION` (título de ventana, pantalla de carga).
+Ningún test asertaba el literal viejo (`tests/test_gui_pantalla_carga.py`
+solo chequea que exista/no esté vacío).
+
+**Filtros en cascada que empujan contenido (Placas, y las otras 3
+pantallas que comparten el mismo widget):** investigado antes de
+responder. El botón de Localidad/Edificio/Unidad en Placas (y en Grilla
+operativa, Lista de espera, Oferta de consultorios) es
+`_FiltroColapsable` (`app/gui/widgets/grilla_operativa.py`) — un botón
+más una `QListWidget` que se hace visible/oculta DENTRO del mismo
+`QVBoxLayout` de la columna de filtros, no un popup flotante — por
+diseño, al desplegarse empuja hacia abajo lo que esté debajo suyo en esa
+misma columna. Es el mismo mecanismo, confirmado y aprobado por la
+clienta en una ronda anterior (no un bug nuevo) — un fix real (que el
+desplegable flote por encima en vez de empujar) implicaría volver a
+diseñar el widget como un popup/overlay, no un ajuste de layout
+puntual.
+
+Respuesta dada en el chat, tal como pidió la clienta ("avisame qué
+conviene"): no conviene un barrido general de las 4 pantallas de una
+sola vez — mismo criterio que toda la metodología de esta revisión
+("uno por uno", sin barridos completos salvo pedido explícito, ver
+"Metodología de trabajo" más abajo). Mejor seguir el mismo criterio de
+siempre: si en algún caso puntual el empuje molesta de verdad (tapa un
+botón, hace perder de vista algo importante), avisar esa pantalla
+puntual y se evalúa un rediseño acotado a ese caso — no uno genérico
+para las 4 a la vez.
+
+
+## General: Estadísticas/Balance/Panel de control no se refrescaban al volver a entrar, solo con F5 o reiniciando el sistema
+
+Pedido explícito de la clienta:
+
+> "Cada movimiento, ajuste de saldo, cargo especial, vacaciones, etc,
+> que se haga sobre el mes en curso debe refrescar la información de
+> las estadísticas, balance de negocio y vista previa del panel de
+> control. Tengo que salir del sistema y volver a entrar para que lo
+> haga."
+
+Investigado: la regla general de este sistema (ver "F5... distinto de
+`showEvent`" más arriba) es que volver a entrar a una solapa
+(`showEvent`) SÍ tiene que refrescar los datos calculados (solo F5
+además resetea los filtros) — confirmado que la mayoría de las
+pantallas ya lo hacen así (ej. `_PanelGastos` en `balance.py`, que ya
+llamaba a `actualizar()` en su `showEvent`). Pero cinco paneles
+quedaron con el `showEvent` incompleto: solo reponían el foco (mismo
+comentario copiado de pantalla a pantalla, "el foco pedido durante la
+construcción no alcanza a pegar..."), sin la línea de `actualizar()`
+que SÍ tienen sus propios `reiniciar()` (F5) — así que solo volvían a
+calcularse al F5 o al reconstruirse desde cero (`__init__`, o sea,
+cerrar y volver a abrir el sistema):
+
+- `_PanelAvancePeriodo` (Panel de control, `panel_control.py`) — el
+  cuadrito "Estadísticas principales mes en curso"/Balance/Control de
+  pagos que la clienta llama "vista previa del panel de control".
+- `_PanelHistorialGeneral`/`_PanelEstadisticasVarias` (Estadísticas,
+  `estadisticas.py`) — las dos ya calculan el mes en curso 100% en
+  vivo (ver sus propios docstrings), así que no hacía falta ningún
+  cambio de fondo, solo que `showEvent` las llamara.
+- `_PanelIngresos`/`_PanelResultado` (Balance del negocio,
+  `balance.py`) — mismo problema; `_PanelGastos`, la tercera solapa de
+  esta misma pantalla, ya estaba bien.
+
+**Fix:** en los cinco, `showEvent` suma `self.actualizar()` (en el
+mismo orden que `_PanelGastos`: actualizar antes de reponer el foco).
+`actualizar()` en los cinco lee los filtros/combos ACTUALES antes de
+recalcular (confirmado leyendo cada uno) — no resetea nada, así que no
+le pisa ninguna elección al operador, mismo criterio que ya regía para
+F5 en el resto del sistema.
+
+Tests nuevos: `tests/test_gui_panel_control.py`
+(`test_panel_avance_periodo_showevent_refresca_estadisticas` — un R
+nuevo con saldo real cargado DESPUÉS de construir la pantalla ya se ve
+en "Total liquidado mes en curso" al reenviar el `QShowEvent`, sin
+F5); `tests/test_gui_estadisticas.py`
+(`test_historial_general_showevent_refresca_el_mes_en_curso`,
+`test_estadisticas_varias_showevent_refresca_sin_perder_los_filtros` —
+esta última confirma además que el filtro de rango elegido a mano
+sigue intacto); `tests/test_gui_balance.py`
+(`test_ingresos_showevent_refresca_sin_perder_el_filtro` — una
+liquidación emitida DESPUÉS de construir la pantalla,
+`test_resultado_showevent_refresca_sin_perder_el_filtro` — un gasto
+operativo cargado después, las dos confirman que el alcance de
+ubicación/período elegido no se pisa).
+
+pyflakes limpio en `app/gui/pantallas/panel_control.py`/
+`estadisticas.py`/`balance.py` y los tres archivos de test. Suite
+conjunta de `test_gui_panel_control.py`/`test_gui_estadisticas.py`/
+`test_gui_balance.py`/`test_panel_control.py`/`test_estadisticas.py`/
+`test_estadisticas_pantalla.py`/`test_balance.py`/`test_main_window.
+py`: 291 passed, sin fallos nuevos.
+
+
+## General: sonido propio para TODOS los carteles de éxito/"proceso completado" del sistema
+
+Pedido explícito de la clienta, con un audio propio adjunto:
+
+> "Me podras cambiar el sonido del alerta de proceso completado por el
+> de este audio que adjunto..?"
+
+Confirmado con la clienta (`AskUserQuestion`) que el pedido es de
+alcance GENERAL — el sonido nuevo tiene que sonar en CUALQUIER cartel
+de éxito del sistema (Avance de mes, Aumentos, regenerar liquidaciones,
+Registrar pagos, Placas, etc.), no en uno puntual.
+
+`QMessageBox.information(...)` ya es, por convención establecida en
+todo el código (121 llamados en 26 pantallas), el único mecanismo que
+usa cada formulario para su propio cartel de éxito/"proceso
+completado" — nunca hubo un helper compartido al que colgarle un
+sonido sin tocar cada uno de esos ~120 call sites uno por uno. En vez
+de un barrido pantalla por pantalla, `instalar_sonido_proceso_
+completado()` (nueva, `app/gui/widgets/sonidos.py`) parchea el propio
+método estático `QMessageBox.information` UNA sola vez al arrancar la
+app (`gui_main.main`, mismo punto y mismo criterio que ya usa
+`instalar_traduccion_es` para la traducción de los botones) — a partir
+de ahí, cualquier llamado a `QMessageBox.information(...)`, desde
+cualquier pantalla, reproduce primero el audio (`QSoundEffect`, vía
+`PySide6.QtMultimedia`) y recién después muestra el cartel de siempre,
+con los mismos argumentos y el mismo valor de retorno. Cualquier
+pantalla nueva que use `QMessageBox.information` para su propio cartel
+de éxito queda cubierta de entrada, sin tener que acordarse de
+instalar nada pantalla por pantalla.
+
+El audio provisto (MP3, ~3 segundos) se convirtió a WAV sin pérdida
+(`ffmpeg`, 44.1kHz/16-bit estéreo) y se guardó como
+`app/gui/recursos/sonido_proceso_completado.wav` — mismo criterio que
+`RUTA_ICONO`/`RUTA_ICONO_ICO` (reemplazar el archivo, mismo nombre,
+mismo lugar, alcanza para cambiar el sonido sin tocar código). WAV en
+vez de mantener el MP3 original: `QSoundEffect` solo garantiza
+reproducir PCM sin comprimir en cualquier plataforma, sin depender de
+que esté instalado un decodificador de MP3 en la máquina de la
+clienta.
+
+Tests nuevos en `tests/test_gui_widget_sonidos.py`: `test_la_ruta_del_
+audio_existe`, `test_instalar_reproduce_el_audio_antes_de_mostrar_el_
+cartel` (confirma que `QSoundEffect.play` se llama antes de que se
+muestre el cartel), `test_instalar_no_cambia_los_argumentos_ni_el_
+resultado_del_cartel_original` (confirma que el parche no altera ni
+los argumentos recibidos por el `QMessageBox.information` real ni lo
+que devuelve). El fixture global `_sin_dialogos_modales_por_defecto`
+(`tests/conftest.py`) sigue funcionando igual para el resto de la
+suite — el parche nuevo solo se instala en producción
+(`gui_main.main`), nunca en los tests (que nunca llaman a esa función
+salvo los tres nuevos de este archivo, que restauran el método real al
+terminar vía el propio mecanismo de `monkeypatch`).
+
+pyflakes limpio en `app/gui/widgets/sonidos.py`, `app/gui/recursos/
+__init__.py`, `gui_main.py` y el archivo de test. Suite de `tests/
+test_gui_widget_sonidos.py`: 3 passed. Suite conjunta de `test_gui_
+main.py`/`test_gui_widget_procesando.py`: 15 passed, sin fallos
+nuevos.
+

@@ -66,6 +66,8 @@ from app.gui.pantallas.catalogos import _opciones_consultorio, _opciones_edifici
 from app.gui.pantallas.reservas import _opciones_profesional
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
+from app.negocio.dias import periodo_actual, sumar_meses
+from app.negocio.formato import mes_texto
 from app.negocio.listas_editables import opciones_lista
 from app.negocio.llaves import deposito_juego_llaves, promedio_valor_llave
 from app.negocio.mensajes import sustituir_variables
@@ -107,6 +109,16 @@ def _moneda_mensaje(monto: float) -> str:
     formatear_moneda`, que usa "$ " con espacio y decimales)."""
     texto = f"{abs(monto):,.0f}".replace(",", ".")
     return f"-${texto}" if monto < 0 else f"${texto}"
+
+
+def _texto_mes_periodo(periodo: str) -> str:
+    """"DICIEMBRE 2026" a partir de un período "yyyy-mm" — mismo formato
+    ya usado para `{mes}` en `mensaje_envio_liquidacion`/`mensaje_plazo_
+    extendido` (`app.negocio.mensajes`), reproducido acá sin importar
+    esas funciones (son de otro dominio, liquidación de un R puntual;
+    esto es genérico para cualquier mensaje predefinido)."""
+    anio, mes = periodo.split("-")
+    return f"{mes_texto(int(mes)).upper()} {anio}"
 
 
 def _nombre_espacio(conn: sqlite3.Connection) -> str:
@@ -283,6 +295,8 @@ _VARIABLES_MENSAJE = {
     "deposito_juego_llaves": (
         "Suma de los dos promedios anteriores: lo que vale un juego completo (llave de edificio + llave de unidad)."
     ),
+    "mes_actual": "Mes y año del período operativo actual, en mayúscula (ej. \"DICIEMBRE 2026\").",
+    "mes_proximo": "Mes y año del período operativo siguiente al actual, en mayúscula (ej. \"ENERO 2027\").",
 }
 """Catálogo único de variables ofrecidas en el diálogo Nuevo/Editar
 (hallazgo #24 de la auditoría) — mismo dict que alimenta la fila de
@@ -586,6 +600,9 @@ class _PanelMensajesPredefinidos(QWidget):
         variables["promedio_valor_llave_edificio"] = _moneda_mensaje(promedio_valor_llave(self.conn, "Edificio"))
         variables["promedio_valor_llave_unidad"] = _moneda_mensaje(promedio_valor_llave(self.conn, "Unidad"))
         variables["deposito_juego_llaves"] = _moneda_mensaje(deposito_juego_llaves(self.conn))
+        periodo = periodo_actual(self.conn)
+        variables["mes_actual"] = _texto_mes_periodo(periodo)
+        variables["mes_proximo"] = _texto_mes_periodo(sumar_meses(periodo, 1))
         self.texto_vista_previa.setPlainText(sustituir_variables(mensaje["Mensaje"] or "", variables))
 
     def _variables_profesional_dirigido_a(self) -> dict[str, str]:

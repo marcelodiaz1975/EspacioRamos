@@ -613,3 +613,68 @@ con captura offscreen: Localidad/Edificio/Unidad/Consul quedan fijas
 al escrolear horizontalmente, "% general" en adelante se desplaza con
 el resto de la tabla.
 
+
+## Aumentos: período fijo no editable + bug real de alerta faltante
+
+Seguimiento de la misma ronda de "Avance de mes: sacar pregunta de aumento +
+Procesando + bug del badge de período" (ver `docs/historial/sistema.md`) —
+estos dos últimos puntos son sobre la solapa Aumentos, no sobre Panel de
+control.
+
+
+`_PanelAumentos.campo_periodo` (solapa Aumentos) era texto libre: se
+podía tipear cualquier período, sin relación con el vigente. Esto
+explicaba los tres puntos juntos: el campo no se refrescaba solo al
+volver a entrar a la solapa (`showEvent` nunca llamaba `actualizar()`,
+solo `reiniciar()`/F5 lo hacía) — avanzar de mes en otra pantalla y
+volver a Aumentos seguía mostrando el período viejo; y, al confirmar un
+aumento para ese período ya cerrado/posterior, `confirmar_aumento` podía
+llegar a `emitir_liquidacion`, que rechaza (`ValueError`) reemitir un
+período que ya no es el actual/siguiente (DC-08 §6.2) — la excepción
+cortaba `_confirmar` ANTES de la `QMessageBox.information` final, dejando
+la sensación de "se aplicó sin ningún cartel" (los valores de consultorio
+y el `AumentoAplicado` sí habían quedado escritos, por delante de ese
+punto del método).
+
+Fix de raíz, pedido explícito de la clienta ("no se pueden modificar
+valores de períodos anteriores o posteriores, solo del mes en el cual
+estoy parado"): `campo_periodo` pasa a `setReadOnly(True)` — ya no se
+puede tipear otro período, solo se MUESTRA el vigente. Se saca del
+`_foco` chain (no tiene sentido tabular a un campo sin nada para
+escribir — mismo criterio que `campo_saldo_anterior`/`campo_saldo_actual`
+de Liquidación, también readonly y también afuera de su cadena).
+`showEvent` ahora llama a `_actualizar_periodo()` (refactor de la línea
+que ya tenía `actualizar()`) antes de poner el foco en `combo_localidad`
+(el primero de la cadena real) — a diferencia de un filtro elegido a
+mano, mostrar el período vigente actualizado en cada entrada a la solapa
+no le pisa ninguna decisión al operador (ya no hay nada que decidir ahí).
+`_simular`/`_confirmar` dejan de leer `campo_periodo.text()` y usan
+`periodo_actual(conn)` directo — con el campo fijo, son lo mismo, pero
+así la lógica ya no depende de que el campo visual esté sincronizado.
+
+Como red de protección adicional (el escenario de arriba debería quedar
+descartado de por sí con el campo fijo, pero por si el período operativo
+avanza mientras la solapa sigue abierta sin volver a mostrarse):
+`_confirmar` envuelve el `confirmar_aumento(...)` en `try/except
+ValueError`, mostrando `QMessageBox.warning` con el mensaje de la
+excepción en vez de dejarla propagarse sin ningún aviso.
+
+Tests nuevos/actualizados: `tests/test_gui_panel_control.py`
+(`test_avanzar_mes_avanza_sin_preguntar_por_aumentos` reemplaza los tres
+tests viejos de la pregunta de aumentos; `test_avanzar_mes_refresca_el_
+badge_de_periodo_sin_cambiar_de_seccion`, con `date.today()` fijado a
+mano, mismo criterio que el test de bloqueo de avance adelantado —
+`ModoFechaFicticia` no sirve acá porque `periodo_actual` ignora
+`PeriodoOperativoActual` mientras esa fecha ficticia está activa; los dos
+tests de "vencidos" actualizados a 2 respuestas en vez de 3).
+`tests/test_gui_aumentos.py`: `test_campo_periodo_no_es_editable`,
+`test_mostrar_de_nuevo_la_solapa_refresca_el_periodo_sin_perder_lo_demas`,
+`test_confirmar_aumento_muestra_alerta_si_confirmar_aumento_falla`
+(`confirmar_aumento` mockeado para lanzar `ValueError`, confirma el
+`QMessageBox.warning`); `test_foco_se_mantiene_igual_tras_volver_a_una_
+columna` actualizado (sin `campo_periodo` en la cadena). pyflakes limpio.
+Suite conjunta de `test_gui_panel_control.py`/`test_gui_aumentos.py`/
+`test_aumentos.py`/`test_avance_mes.py`: 184 passed, 3 failed — los 3
+son los ya documentados de `test_avance_mes.py` por el reloj real del
+sandbox (ver "Fallos conocidos del sandbox/contenedor" más arriba).
+

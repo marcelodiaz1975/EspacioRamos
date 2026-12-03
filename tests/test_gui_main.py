@@ -99,19 +99,20 @@ def test_control_pagos_solo_aparece_con_modulos_extendidos_prendido(conn):
     """Módulo extendido ME1: pedido explícito de la clienta sobre
     `Configuracion.ModulosExtendidos` — con el parámetro apagado (el
     default) no tiene que verse ni la solapa ni nada. Prendido, aparece
-    en una categoría PROPIA, tercera del menú ("Módulos extendidos",
-    pedido explícito), no mezclada con "Parámetros del sistema" ni con
-    la del espacio."""
+    en una categoría PROPIA, tercera del menú ("Módulo personal y
+    familiar" — renombrada de "Módulos extendidos" a pedido explícito
+    de la clienta, ver CLAUDE.md), no mezclada con "Parámetros del
+    sistema" ni con la del espacio."""
     secciones_apagado = construir_secciones(conn=conn)
     assert "Control de pagos" not in [s.nombre for s in secciones_apagado]
-    assert "Módulos extendidos" not in {s.categoria for s in secciones_apagado}
+    assert "Módulo personal y familiar" not in {s.categoria for s in secciones_apagado}
 
     conn.execute("UPDATE Configuracion SET ModulosExtendidos = 1 WHERE IdConfiguracion = 1")
     conn.commit()
     secciones_prendido = construir_secciones(conn=conn)
     seccion = next(s for s in secciones_prendido if s.nombre == "Control de pagos")
     assert seccion.ayuda.strip() != ""
-    assert seccion.categoria == "Módulos extendidos"
+    assert seccion.categoria == "Módulo personal y familiar"
     # Tres categorías, cada una contigua (un solo tramo de cada una,
     # no intercalada con las otras) — mismo criterio que la pantalla
     # arma los separadores del menú lateral.

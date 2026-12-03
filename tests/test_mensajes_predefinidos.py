@@ -6,6 +6,8 @@ from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.crud_generico import _DialogoRegistro
 from app.gui.pantallas.mensajes_predefinidos import _opciones_categoria_mensaje, _PanelMensajesPredefinidos
+from app.negocio.dias import periodo_actual, sumar_meses
+from app.negocio.formato import mes_texto
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -299,6 +301,7 @@ def test_campo_mensaje_suma_variables_al_diccionario_de_campo(qtbot, conn):
         "apodo", "nombre", "apellido", "tratamiento", "edificio", "unidad", "consultorio", "localidad",
         "nombre_espacio", "nombre_administrador_principal",
         "promedio_valor_llave_edificio", "promedio_valor_llave_unidad", "deposito_juego_llaves",
+        "mes_actual", "mes_proximo",
     }
 
 
@@ -327,16 +330,18 @@ def test_dialogo_suma_un_boton_por_variable_que_inserta_en_el_cursor(qtbot, conn
     assert entrada.toPlainText() == "Hola, {apodo}{localidad}"
 
 
-def test_dialogo_nuevo_tiene_13_variables_en_grilla_de_3_columnas(qtbot, conn):
+def test_dialogo_nuevo_tiene_15_variables_en_grilla_de_3_columnas(qtbot, conn):
     """Pedido explícito de la clienta, ronda posterior a la que subió la
     grilla a 5 columnas: con nombres de variable largos (ej.
     "{promedio_valor_llave_edificio}"), 5 columnas hacían que el
     diálogo (multiplicador de ancho ×2) terminara más ancho que la
     pantalla ("tengo que correr la ventana para poder apretar el
     botón 'Ok'") — vuelve a 3 columnas (`_COLUMNAS_BOTONES_VARIABLES`,
-    `crud_generico.py`). Con las 13 variables totales pasa a 5 filas
-    (4 completas de 3 + una de 1), sin que haga falta tocar ningún
-    número fijo: la grilla ya era genérica para cualquier cantidad."""
+    `crud_generico.py`). Con las 15 variables totales (13 + {mes_actual}/
+    {mes_proximo}, ronda de "Mensajes predefinidos: botones Mes actual/
+    Mes próximo") pasa a 5 filas completas de 3, sin que haga falta
+    tocar ningún número fijo: la grilla ya era genérica para cualquier
+    cantidad."""
     from PySide6.QtWidgets import QGridLayout
 
     pantalla = _PanelMensajesPredefinidos(conn)
@@ -345,8 +350,8 @@ def test_dialogo_nuevo_tiene_13_variables_en_grilla_de_3_columnas(qtbot, conn):
     qtbot.addWidget(dialogo)
 
     botones_variable = [b for b in dialogo.findChildren(QPushButton) if b.text().startswith("{")]
-    assert len(botones_variable) == 13
-    grilla = next(g for g in dialogo.findChildren(QGridLayout) if g.count() == 13)
+    assert len(botones_variable) == 15
+    grilla = next(g for g in dialogo.findChildren(QGridLayout) if g.count() == 15)
     assert grilla.rowCount() == 5
     assert grilla.columnCount() == 3
 
@@ -362,6 +367,26 @@ def test_vista_previa_sustituye_nombre_espacio(qtbot, conn):
     qtbot.addWidget(pantalla)
     pantalla.crud.tabla_widget.selectRow(0)
     assert pantalla.texto_vista_previa.toPlainText() == "Hola desde Espacio Ramos."
+
+
+def test_vista_previa_sustituye_mes_actual_y_proximo(qtbot, conn):
+    """Pedido explícito de la clienta: nuevos botones de variable {mes_
+    actual}/{mes_proximo} en el cuadro de diálogo — mismo formato "MES
+    AÑO" en mayúscula ya usado para {mes} en los mensajes de
+    liquidación (`mensaje_envio_liquidacion`/`mensaje_plazo_extendido`),
+    reproducido acá sin depender de esas funciones."""
+    periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
+    anio_prox, mes_prox = sumar_meses(periodo, 1).split("-")
+    esperado_actual = f"{mes_texto(int(mes)).upper()} {anio}"
+    esperado_proximo = f"{mes_texto(int(mes_prox)).upper()} {anio_prox}"
+    obtener_repositorio(conn, "MensajePredefinido").crear(
+        Categoria="Prueba", Mensaje="Actual: {mes_actual}. Próximo: {mes_proximo}.", Activo=1,
+    )
+    pantalla = _PanelMensajesPredefinidos(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.crud.tabla_widget.selectRow(0)
+    assert pantalla.texto_vista_previa.toPlainText() == f"Actual: {esperado_actual}. Próximo: {esperado_proximo}."
 
 
 def test_vista_previa_sustituye_nombre_administrador_principal(qtbot, conn):

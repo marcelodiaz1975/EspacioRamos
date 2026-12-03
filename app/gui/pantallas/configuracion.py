@@ -124,7 +124,7 @@ _CAMPOS_NUMERICOS = [
 ]
 _CAMPOS_BOOLEANOS = [
     ("RecargoAisladasActivoPorDefecto", "Recargo de aisladas activo por defecto"),
-    ("ModulosExtendidos", "Módulos extendidos"),
+    ("ModulosExtendidos", "Módulo personal y familiar"),
     ("ModoFechaFicticia", "Modo fecha ficticia (QA)"),
     ("MensajesPlural", 'Mensajes en plural ("les avisaremos")'),
     ("ModoOscuro", "Modo oscuro"),

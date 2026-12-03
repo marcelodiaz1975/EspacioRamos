@@ -531,8 +531,8 @@ def secciones_disponibilidad(
 
 def _tabla_leyenda(ancho: float) -> Table:
     filas = [
-        [" ", "Hay al menos dos consultorios disponibles", _CeldaDosTonos(8), "Solo un consultorio disponible sin ventana"],
-        [" ", "Solo un consultorio disponible con ventana", " ", "Sin consultorios disponibles"],
+        [" ", "Hay al menos dos consultorios disponibles", _CeldaDosTonos(8), "Solo un consultorio disponible, el mismo sin ventana"],
+        [" ", "Solo un consultorio disponible, el mismo con ventana", " ", "Sin consultorios disponibles"],
     ]
     tabla = Table(filas, colWidths=[ancho * 0.04, ancho * 0.46, ancho * 0.04, ancho * 0.46])
     tabla.setStyle(TableStyle([
