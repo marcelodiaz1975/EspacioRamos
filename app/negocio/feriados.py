@@ -72,9 +72,31 @@ def es_feriado_relevante(conn: sqlite3.Connection, fecha: str) -> bool:
     """¿Algún Tipo activo de esta fecha efectivamente descuenta (% > 0)?
     Mismo criterio de "relevante" que `feriados_relevantes_periodo`, pero
     para una fecha puntual — sin el filtro de domingo (específico del
-    descuento en la liquidación, no aplica acá)."""
+    descuento en la liquidación, no aplica acá). Pensado para lo que
+    afecta plata: descuento en liquidación, "feriado trabajado", texto
+    del PDF — ver `hay_fecha_especial_activa` para el otro uso (¿se
+    asume que nadie trabaja ese día?), que no depende del %."""
     filas = obtener_repositorio(conn, "FechasEspeciales").listar(Fecha=fecha, Activo=1)
     return any(porcentaje_efectivo_fecha_especial(conn, f) > 0 for f in filas)
+
+
+def hay_fecha_especial_activa(conn: sqlite3.Connection, fecha: str) -> bool:
+    """¿Hay alguna fecha especial ACTIVA para esta fecha, sin importar su
+    % de descuento? Bug real reportado por la clienta: un consultorio
+    marcado "Día no laborable"/"Puente turístico" seguía avisando por
+    una reserva aislada que se superpone con la reserva regular habitual
+    de ese día — `verificar_conflictos_aislada` ya eximía ese aviso en
+    feriados, pero vía `es_feriado_relevante` (exige % > 0), así que un
+    Tipo recién creado en la lista editable (ej. "Paro general", 0% por
+    default hasta que se configure) no quedaba eximido, aunque por
+    catálogo represente igual un día en que, en principio, ningún
+    profesional trabaja — esa es la pregunta que hace falta responder
+    acá, independiente de si esa fecha además descuenta plata o no (dos
+    preguntas distintas que `es_feriado_relevante` conflaba en una sola
+    función). Usada solo por el conflicto de ocupación de agenda
+    (`app.negocio.reservas`/`app.negocio.oferta_busqueda`), nunca por
+    nada que calcule un monto — eso sigue siendo `es_feriado_relevante`."""
+    return bool(obtener_repositorio(conn, "FechasEspeciales").listar(Fecha=fecha, Activo=1))
 
 
 def feriados_relevantes_periodo(conn: sqlite3.Connection, anio: int, mes: int) -> list[sqlite3.Row]:

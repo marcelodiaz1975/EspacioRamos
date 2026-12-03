@@ -541,3 +541,118 @@ personal y familiar"). pyflakes limpio en `gui_main.py`/`app/gui/
 pantallas/configuracion.py`/el test. Suite de `test_gui_main.py`/`test_
 gui_configuracion.py`: 49 passed.
 
+## Reservas: "fecha especial" para ocupación de agenda ya no depende del % de descuento configurado
+
+Bug real reportado por la clienta:
+
+> "Tengo a la profesional R39 Camila Altese que quiere reservar para el
+> jueves 24/12 un horario distinto, de 10 a 15hs, ella tiene
+> habitualmente de 13 a 21hs. Como ese día lo tengo configuado como no
+> laborable, le doy el mismo tratamiento que un feriado... Cuando
+> intento cargar la reserva el sistema me lo bloquea [corregido
+> después: no bloquea, es un cartel de alerta no bloqueante — la aislada
+> se tomó igual], habría que hacer lo mismo con los días no laborables y
+> los puente turísticos también."
+>
+> "En realidad no me bloqueó la reserva, me salió un cartel de alerta
+> que se superpone la reserva, la reserva aislada me la tomó. Solo
+> eliminá ese alerta y que aparezca el proceso completado exitosamente
+> típico que estamos manejando."
+
+Investigado: `verificar_conflictos_aislada` (`app/negocio/reservas.py`)
+ya eximía el aviso de "se superpone con la reserva regular" en una
+fecha feriado/día no laborable (ronda de "Reservas regulares: no
+avisar conflicto con aislada en día no laborable...") — pero vía
+`es_feriado_relevante` (`app/negocio/feriados.py`), que exige que el
+Tipo de esa fecha tenga un % de descuento configurado > 0 (pensado para
+lo que afecta plata: descuento en liquidación, "feriado trabajado").
+Un Tipo recién creado en la lista editable "TipoFechaEspecial" (ej.
+"Paro general", o "Puente turístico" sin ningún % general configurado
+todavía — 0% por default) sigue representando, por catálogo, un día en
+que se asume que ningún profesional trabaja, aunque todavía no se le
+haya configurado ningún %: son dos preguntas distintas ("¿se asume que
+nadie trabaja hoy?" vs. "¿esto descuenta plata?") que `es_feriado_
+relevante` conflaba en una sola función.
+
+**Fix:** `hay_fecha_especial_activa(conn, fecha)` nueva en `app/negocio/
+feriados.py` — ¿hay alguna fecha especial ACTIVA para esa fecha, sin
+importar su %? Reemplaza a `es_feriado_relevante` en los dos lugares
+que exactamente le preguntan eso (ocupación de agenda, no plata):
+`verificar_conflictos_aislada`/`verificar_conflicto_aisladas_futuras`
+(`app/negocio/reservas.py`) y `_ocupado_fecha` (`app/negocio/
+oferta_busqueda.py`, "mismo criterio exacto" ya documentado ahí).
+`es_feriado_relevante` se deja intacta y sigue usándose sin tocar en
+todo lo que SÍ depende del %: descuento en liquidación, "feriados
+trabajados" del panel de control, texto del PDF, bloqueo de "anular
+feriado con aisladas confirmadas" (esos cuatro casos siguen queriendo
+saber si la fecha descuenta plata, no si alguien trabaja).
+
+Con el fix, cualquier fecha especial activa (Feriado nacional, Día no
+laborable, Puente turístico, o cualquier Tipo nuevo que se agregue a la
+lista editable) exime igual el aviso, sin depender de si ya se le
+configuró o no un % en "Porcentajes de días especiales" — y, al no
+generarse ningún aviso, el cartel que se muestra al confirmar pasa a
+ser el genérico de éxito ("Reserva asignada con éxito.", sin "con
+avisos:") — resuelve el segundo pedido sin ningún cambio adicional en
+la GUI.
+
+Tests nuevos: `tests/test_feriados.py`
+(`test_hay_fecha_especial_activa_no_depende_del_porcentaje`, confirma
+que da `True` con 0% configurado, `False` si la fila está inactiva o no
+existe); `tests/test_reservas.py` (`test_reserva_aislada_en_puente_
+turistico_sin_porcentaje_configurado_no_choca_con_regular`, el caso
+real exacto de Camila Altese con "Puente turístico" sin ningún %
+general configurado; `test_reserva_regular_sobre_aislada_en_puente_
+turistico_sin_porcentaje_no_avisa`, misma causa en la dirección
+opuesta). pyflakes limpio en `app/negocio/feriados.py`/`reservas.py`/
+`oferta_busqueda.py` y los dos archivos de test. Suite de `test_
+feriados.py`/`test_reservas.py`/`test_oferta_busqueda.py`: 325 passed,
+2 failed — los 2 son los ya documentados de calibración de fuentes del
+sandbox (`test_gui_reservas.py`, alto de botón 23 vs. 22, ver "Fallos
+conocidos del sandbox/contenedor" en `docs/historial/general.md`),
+ajenos a esta ronda.
+
+## Vacaciones/Licencias: agendar para un mes futuro no tiene que regenerar la liquidación del período en curso
+
+Bug real reportado por la clienta:
+
+> "Parado en diciembre agendé unas vacaciones a R49 Yazmin para enero,
+> me puso a la liquidación en el centro de mensajería como para mandar
+> en amarillo. No tendría que haber tocado eso."
+
+Investigado: `_PanelVacaciones._crear`/`_cancelar_registro` y
+`_PanelLicencias._crear`/`_cancelar_registro` (`app/gui/pantallas/
+novedades.py`) llamaban a `regenerar_si_corresponde(..., periodo=
+periodo_actual(conn))` SIEMPRE, sin mirar si la vacación/licencia
+recién creada o anulada caía dentro del período en curso — y
+`regenerar_si_corresponde` siempre regenera (deja "no enviada") cuando
+se la llama, sin comparar contra nada (ese es justamente su trabajo
+para los casos en que sí corresponde). Una vacación agendada para un
+mes FUTURO no afecta en nada el cálculo del período en curso
+(`_prorratear_valor_bonificado` daría 0 de por sí, por no solaparse los
+rangos), así que regenerar esa liquidación era un no-op económico que
+de todas formas la dejaba "no enviada" — el síntoma exacto reportado.
+
+**Fix:** `_rango_afecta_periodo_actual(conn, fecha_desde, fecha_hasta)`
+nueva (`novedades.py`) — mismo criterio de intersección de rangos que
+`liquidaciones._prorratear_valor_bonificado`, aplicado ANTES de llamar
+a `regenerar_si_corresponde` en los cuatro call sites (Vacaciones
+Crear/Anular, Licencias Crear/Anular) — si no hay intersección con el
+mes del período operativo vigente, ni se regenera ni se vuelve a
+marcar "no enviada". `fecha_hasta=None` (licencia sin fecha de fin)
+se trata como abierta hacia adelante.
+
+Tests nuevos: `tests/test_gui_novedades.py`
+(`test_crear_vacacion_de_mes_futuro_no_regenera_liquidacion_del_
+periodo_actual`, el caso real de R49 Yazmin; `test_crear_licencia_de_
+mes_futuro_no_regenera_liquidacion_del_periodo_actual`, mismo criterio
+para Licencias). Los dos tests preexistentes `test_crear_vacacion_
+regenera_liquidacion_enviada`/`test_crear_licencia_regenera_
+liquidacion_enviada` tenían las fechas hardcodeadas a "2026-09" (ya no
+coincide con `periodo_actual(conn)` en el sandbox actual, dependencia
+del reloj real ya documentada en otros archivos) — se corrigen para
+derivar las fechas de `periodo_actual(conn)` en vez de un literal fijo,
+sin cambiar la garantía que prueban. pyflakes limpio en `app/gui/
+pantallas/novedades.py` y el archivo de test. Suite de `test_gui_
+novedades.py`: 157 passed.
+

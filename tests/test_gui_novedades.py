@@ -646,9 +646,14 @@ def test_crear_vacacion_cancelando_confirmacion_no_persiste(qtbot, conn, monkeyp
 
 def test_crear_vacacion_regenera_liquidacion_enviada(qtbot, conn):
     """DC-08 §4.6: registrar una vacación tiene que regenerar sola la
-    liquidación del período en curso si ya estaba Enviada."""
+    liquidación del período en curso si ya estaba Enviada — siempre que
+    la vacación afecte de verdad ese período (ver `_rango_afecta_
+    periodo_actual`, novedades.py): fechas DENTRO del período actual,
+    derivadas de `periodo_actual(conn)` en vez de un literal fijo, para
+    no depender de en qué mes real se corra la suite."""
     id_profesional = _preparar(conn)
     periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
     emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
     marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
     conn.commit()
@@ -657,8 +662,8 @@ def test_crear_vacacion_regenera_liquidacion_enviada(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_vacaciones
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
-    panel.campo_desde.setDate(_fecha("2026-09-01"))
-    panel.campo_hasta.setDate(_fecha("2026-09-07"))
+    panel.campo_desde.setDate(_fecha(f"{anio}-{mes}-01"))
+    panel.campo_hasta.setDate(_fecha(f"{anio}-{mes}-07"))
     panel._crear()
 
     emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
@@ -666,6 +671,37 @@ def test_crear_vacacion_regenera_liquidacion_enviada(qtbot, conn):
     ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
     assert ultima["EstadoEnvio"] == "Regenerada no enviada"
     assert panel.tabla.rowCount() == 1
+
+
+def test_crear_vacacion_de_mes_futuro_no_regenera_liquidacion_del_periodo_actual(qtbot, conn):
+    """Bug real reportado por la clienta (caso R49 Yazmin): "Parado en
+    diciembre agendé unas vacaciones... para enero, me puso a la
+    liquidación en el centro de mensajería como para mandar en
+    amarillo. No tendría que haber tocado eso" — una vacación para un
+    mes FUTURO no afecta en nada el cálculo del período en curso, así
+    que no tiene que regenerar/marcar como no enviada su liquidación ya
+    emitida. Mismo escenario que `test_crear_vacacion_regenera_
+    liquidacion_enviada`, pero con la vacación en el mes siguiente."""
+    id_profesional = _preparar(conn)
+    periodo = periodo_actual(conn)
+    emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
+    marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
+    conn.commit()
+
+    anio_prox, mes_prox = sumar_meses(periodo, 1).split("-")
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_vacaciones
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.spin_anio.setValue(int(anio_prox))
+    panel.campo_desde.setDate(_fecha(f"{anio_prox}-{mes_prox}-01"))
+    panel.campo_hasta.setDate(_fecha(f"{anio_prox}-{mes_prox}-07"))
+    panel._crear()
+
+    assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 1  # la vacación sí se creó
+    emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
+    assert len(emisiones) == 1  # pero no se regeneró ninguna liquidación nueva
+    assert emisiones[0]["EstadoEnvio"] == "Enviada"  # sigue como estaba
 
 
 def test_crear_licencia_sin_tipo_no_falla(qtbot, conn):
@@ -683,9 +719,12 @@ def test_crear_licencia_sin_tipo_no_falla(qtbot, conn):
 def test_crear_licencia_regenera_liquidacion_enviada(qtbot, conn):
     """Mismo criterio que Vacaciones (ver `test_crear_vacacion_regenera_
     liquidacion_enviada`): un hueco real detectado al revisar esta
-    pantalla — `_crear` nunca llamaba a `regenerar_si_corresponde`."""
+    pantalla — `_crear` nunca llamaba a `regenerar_si_corresponde`.
+    Fechas derivadas de `periodo_actual(conn)` (ver comentario de ese
+    test) para que de verdad caigan dentro del período en curso."""
     id_profesional = _preparar(conn)
     periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
     emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
     marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
     conn.commit()
@@ -694,14 +733,39 @@ def test_crear_licencia_regenera_liquidacion_enviada(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
-    panel.campo_desde.setDate(_fecha("2026-09-01"))
-    panel.campo_hasta.setDate(_fecha("2026-09-03"))
+    panel.campo_desde.setDate(_fecha(f"{anio}-{mes}-01"))
+    panel.campo_hasta.setDate(_fecha(f"{anio}-{mes}-03"))
     panel._crear()
 
     emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
     assert len(emisiones) == 2
     ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
     assert ultima["EstadoEnvio"] == "Regenerada no enviada"
+
+
+def test_crear_licencia_de_mes_futuro_no_regenera_liquidacion_del_periodo_actual(qtbot, conn):
+    """Mismo criterio que `test_crear_vacacion_de_mes_futuro_no_
+    regenera_liquidacion_del_periodo_actual` — la clienta avisó que
+    "puede que lo haga con licencias... también"."""
+    id_profesional = _preparar(conn)
+    periodo = periodo_actual(conn)
+    emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
+    marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
+    conn.commit()
+
+    anio_prox, mes_prox = sumar_meses(periodo, 1).split("-")
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_licencias
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.campo_desde.setDate(_fecha(f"{anio_prox}-{mes_prox}-01"))
+    panel.campo_hasta.setDate(_fecha(f"{anio_prox}-{mes_prox}-03"))
+    panel._crear()
+
+    assert conn.execute("SELECT COUNT(*) c FROM Licencia").fetchone()["c"] == 1  # la licencia sí se creó
+    emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
+    assert len(emisiones) == 1
+    assert emisiones[0]["EstadoEnvio"] == "Enviada"
 
 
 def test_crear_ausencia_persiste(qtbot, conn):

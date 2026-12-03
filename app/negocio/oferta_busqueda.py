@@ -98,7 +98,7 @@ from app.negocio.dias import (
     sumar_meses,
     ultimo_dia_mes,
 )
-from app.negocio.feriados import es_feriado_relevante
+from app.negocio.feriados import hay_fecha_especial_activa
 from app.negocio.licencias import tiene_licencia
 from app.negocio.vacaciones import tiene_vacacion
 from app.pdf.estilos import clave_orden_unidad
@@ -600,10 +600,12 @@ def _ocupado_fecha(conn: sqlite3.Connection, fecha: date):
     Variante B) usa para mostrar disponibilidad real de un día puntual
     — antes esta función no los tenía en cuenta, así que la Oferta de
     consultorios (Aislada) podía no ofrecer un horario que en los hechos
-    estaba libre ese día."""
+    estaba libre ese día. `hay_fecha_especial_activa` (no `es_feriado_
+    relevante`), mismo motivo que en `reservas.py`: cualquier fecha
+    especial activa cuenta, sin importar si además descuenta plata."""
     dia_semana = fecha_a_dia_semana(fecha)
     fecha_iso = fecha.isoformat()
-    es_feriado = es_feriado_relevante(conn, fecha_iso)
+    es_feriado = hay_fecha_especial_activa(conn, fecha_iso)
     ocupado: dict[tuple[int, int], bool] = {}
     for r in conn.execute("SELECT * FROM ReservaRegular WHERE DiaSemana = ?", (dia_semana,)):
         if r["VigenciaInicio"] > fecha_iso:

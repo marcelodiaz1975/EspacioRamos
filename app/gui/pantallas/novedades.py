@@ -82,12 +82,13 @@ from app.gui.widgets.resumen_saldo import TEXTO_SIN_PROFESIONAL, partes_resumen
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
 from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.ausencias import cancelar_ausencia, crear_ausencia
-from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual
+from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual, primer_dia_mes, ultimo_dia_mes
 from app.negocio.formato import formatear_moneda
 from app.negocio.licencias import cancelar_licencia, crear_licencia
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import valores_lista
 from app.negocio.mensajes import mensaje_detalle_reserva_aislada
+from app.negocio.reservas import FIN_INDEFINIDO
 from app.negocio.pagos import SUBTIPOS_CARGO, TIPOS_CARGO, crear_cargo_especial
 
 # #42: los tres subtipos que elige el operador a mano — "Depósito de
@@ -293,6 +294,28 @@ def _fmt_fecha_dia_abrev(fecha_iso: str | None) -> str:
     if not fecha_iso:
         return ""
     return _LOCALE_ES.toString(QDate.fromString(fecha_iso, "yyyy-MM-dd"), _FORMATO_FECHA_DIA)
+
+
+def _rango_afecta_periodo_actual(conn: sqlite3.Connection, fecha_desde: str, fecha_hasta: str | None) -> bool:
+    """Bug real reportado por la clienta: agendar una vacación/licencia
+    para un mes FUTURO (ej. parado en diciembre, vacación para enero)
+    regeneraba igual la liquidación del período en curso y la marcaba
+    como no enviada en el Centro de mensajería — sin que la vacación
+    afecte en nada ese cálculo, porque está fuera de rango. `regenerar_
+    si_corresponde` siempre regenera (y deja "no enviada") cuando se la
+    llama, sin mirar si de verdad cambió algo — así que el guardarraíl
+    tiene que ir ANTES de llamarla, no dentro de ella (que sirve a varios
+    llamadores con distinto criterio). Mismo criterio de intersección
+    que `liquidaciones._prorratear_valor_bonificado` (si los rangos no
+    se solapan, esa función daría 0 de todas formas — esto evita la
+    regeneración entera, no solo el prorrateo). `fecha_hasta=None`
+    (licencia todavía sin fecha de fin) se trata como abierta hacia
+    adelante (`FIN_INDEFINIDO`)."""
+    anio, mes = (int(p) for p in periodo_actual(conn).split("-"))
+    primer_dia = primer_dia_mes(anio, mes).isoformat()
+    ultimo_dia = ultimo_dia_mes(anio, mes).isoformat()
+    hasta = fecha_hasta or FIN_INDEFINIDO
+    return max(fecha_desde, primer_dia) <= min(hasta, ultimo_dia)
 
 
 def _item_monto(valor: float) -> QTableWidgetItem:
@@ -801,8 +824,15 @@ class _PanelVacaciones(QWidget):
         if advertencias:
             mensaje += "\n\n" + "\n".join(advertencias)
         QMessageBox.information(self, "Vacación creada", mensaje)
-        regenerar_si_corresponde(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
-        self.conn.commit()
+        # Bug real reportado por la clienta: agendar una vacación para un
+        # mes futuro no tiene que regenerar/marcar como no enviada la
+        # liquidación del período en curso — ver `_rango_afecta_periodo_
+        # actual`.
+        if _rango_afecta_periodo_actual(
+            self.conn, self.campo_desde.date().toPython().isoformat(), self.campo_hasta.date().toPython().isoformat(),
+        ):
+            regenerar_si_corresponde(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
+            self.conn.commit()
         self.actualizar()
         self._actualizar_simulacion_periodo()
         self.combo_profesional.setFocus()
@@ -820,10 +850,13 @@ class _PanelVacaciones(QWidget):
             QMessageBox.warning(self, titulo, str(error))
             return False
         self.conn.commit()
-        regenerar_si_corresponde(
-            self.conn, id_profesional=registro["IdProfesional"], periodo=periodo_actual(self.conn),
-        )
-        self.conn.commit()
+        # Mismo criterio que `_crear`: anular una vacación de un mes
+        # futuro no afecta la liquidación del período en curso.
+        if _rango_afecta_periodo_actual(self.conn, registro["FechaDesde"], registro["FechaHasta"]):
+            regenerar_si_corresponde(
+                self.conn, id_profesional=registro["IdProfesional"], periodo=periodo_actual(self.conn),
+            )
+            self.conn.commit()
         self.actualizar()
         self._actualizar_simulacion_periodo()
         return True
@@ -1182,14 +1215,15 @@ class _PanelLicencias(QWidget):
             )
             if respuesta != QMessageBox.StandardButton.Yes:
                 return
+        fecha_desde = self.campo_desde.date().toPython().isoformat()
+        fecha_hasta = (
+            None if self.campo_hasta.date() == _FECHA_SIN_DATO
+            else self.campo_hasta.date().toPython().isoformat()
+        )
         try:
             _id, advertencias = crear_licencia(
                 self.conn, id_profesional=self.combo_profesional.currentData(), id_tipo_licencia=id_tipo,
-                fecha_desde=self.campo_desde.date().toPython().isoformat(),
-                fecha_hasta=(
-                    None if self.campo_hasta.date() == _FECHA_SIN_DATO
-                    else self.campo_hasta.date().toPython().isoformat()
-                ),
+                fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
                 porcentaje_bonificacion=self.spin_porcentaje.value(),
             )
         except ValueError as error:
@@ -1206,11 +1240,13 @@ class _PanelLicencias(QWidget):
         # Mismo criterio que Vacaciones: si la licencia recién cargada afecta
         # al período en curso (su valor bonificado se prorratea contra ese
         # mes), la liquidación ya emitida de ese período tiene que
-        # regenerarse y quedar marcada como no enviada.
-        regenerar_si_corresponde(
-            self.conn, id_profesional=self.combo_profesional.currentData(), periodo=periodo_actual(self.conn)
-        )
-        self.conn.commit()
+        # regenerarse y quedar marcada como no enviada — pero no si cae
+        # fuera de rango (ver `_rango_afecta_periodo_actual`).
+        if _rango_afecta_periodo_actual(self.conn, fecha_desde, fecha_hasta):
+            regenerar_si_corresponde(
+                self.conn, id_profesional=self.combo_profesional.currentData(), periodo=periodo_actual(self.conn)
+            )
+            self.conn.commit()
         self.actualizar()
         self.combo_profesional.setFocus()
 
@@ -1227,10 +1263,13 @@ class _PanelLicencias(QWidget):
             QMessageBox.warning(self, titulo, str(error))
             return False
         self.conn.commit()
-        regenerar_si_corresponde(
-            self.conn, id_profesional=registro["IdProfesional"], periodo=periodo_actual(self.conn),
-        )
-        self.conn.commit()
+        # Mismo criterio que `_crear`: anular una licencia de un mes
+        # futuro no afecta la liquidación del período en curso.
+        if _rango_afecta_periodo_actual(self.conn, registro["FechaDesde"], registro["FechaHasta"]):
+            regenerar_si_corresponde(
+                self.conn, id_profesional=registro["IdProfesional"], periodo=periodo_actual(self.conn),
+            )
+            self.conn.commit()
         self.actualizar()
         return True
 

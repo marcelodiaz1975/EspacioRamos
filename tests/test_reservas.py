@@ -803,6 +803,44 @@ def test_reserva_aislada_en_feriado_no_choca_con_regular(conn, consultorio, prof
     assert advertencias == []
 
 
+def test_reserva_aislada_en_puente_turistico_sin_porcentaje_configurado_no_choca_con_regular(
+    conn, consultorio, profesional_factory,
+):
+    """Bug real reportado por la clienta (caso R39 Camila Altese, 24/12
+    configurado "Día no laborable"): "me salió un cartel de alerta que
+    se superpone la reserva, la reserva aislada me la tomó [...] solo
+    eliminá ese alerta". Investigado: el mismo escenario con "Feriado
+    nacional"/"Día no laborable" (% 100 por default, test de arriba) ya
+    no avisaba, pero `verificar_conflictos_aislada` eximía vía
+    `es_feriado_relevante` (exige % > 0 configurado para el Tipo) — un
+    Tipo recién creado en la lista editable (ej. "Puente turístico") sin
+    ningún % general configurado todavía (0% por default, caso real de
+    la clienta) NO quedaba eximido, aunque sea igual una fecha especial
+    activa. Fix: pasa a `hay_fecha_especial_activa` (cualquier fecha
+    especial activa, sin mirar el %) — este test usa a propósito un
+    Tipo con 0% (nunca se configuró ningún `PorcentajeTipoFechaEspecial`
+    para "Puente turístico" en este test) para confirmar que ya no
+    depende de esa configuración."""
+    id_prof_a = profesional_factory("Altese")
+    id_prof_b = profesional_factory("Gomez")
+    proxima_fecha = date(2026, 12, 24)
+    dia_semana = fecha_a_dia_semana(proxima_fecha)
+    obtener_repositorio(conn, "FechasEspeciales").crear(
+        Fecha=proxima_fecha.isoformat(), Tipo="Puente turístico", Activo=1,
+    )
+
+    crear_reserva_regular(
+        conn, id_profesional=id_prof_a, id_consultorio=consultorio, dia_semana=dia_semana,
+        hora_inicio=13, hora_fin=21, vigencia_inicio="2026-01-01",
+    )
+    id_reserva, advertencias = crear_reserva_aislada(
+        conn, id_profesional=id_prof_b, id_consultorio=consultorio,
+        fecha=proxima_fecha.isoformat(), hora_inicio=10, hora_fin=15,
+    )
+    assert id_reserva is not None
+    assert advertencias == []
+
+
 def test_reserva_aislada_sin_conflicto_toma_recargo_por_defecto(conn, consultorio, profesional_factory):
     id_prof = profesional_factory("Lo Veci")
     id_reserva, advertencias = crear_reserva_aislada(
@@ -1192,6 +1230,35 @@ def test_reserva_regular_sobre_aislada_en_feriado_no_avisa(conn, consultorio, pr
     id_reserva_aislada, _ = crear_reserva_aislada(
         conn, id_profesional=id_aislado, id_consultorio=consultorio,
         fecha=fecha_feriado.isoformat(), hora_inicio=9, hora_fin=12,
+    )
+
+    id_regular = profesional_factory("Regular nuevo")
+    id_reserva, advertencias = crear_reserva_regular(
+        conn, id_profesional=id_regular, id_consultorio=consultorio, dia_semana=dia_semana,
+        hora_inicio=9, hora_fin=12, vigencia_inicio="2026-12-01",
+    )
+    assert id_reserva is not None
+    assert advertencias == []
+    assert str(id_reserva_aislada)  # la aislada sí se creó, solo no genera aviso
+
+
+def test_reserva_regular_sobre_aislada_en_puente_turistico_sin_porcentaje_no_avisa(
+    conn, consultorio, profesional_factory,
+):
+    """Misma causa que `test_reserva_aislada_en_puente_turistico_sin_
+    porcentaje_configurado_no_choca_con_regular`, dirección opuesta
+    (`verificar_conflicto_aisladas_futuras`): un Tipo sin % general
+    configurado (0% por default) tiene que eximir el aviso igual,
+    `hay_fecha_especial_activa` en vez de `es_feriado_relevante`."""
+    id_aislado = profesional_factory("Aislado", categoria="A")
+    fecha_puente = date(2026, 12, 24)
+    dia_semana = fecha_a_dia_semana(fecha_puente)
+    obtener_repositorio(conn, "FechasEspeciales").crear(
+        Fecha=fecha_puente.isoformat(), Tipo="Puente turístico", Activo=1,
+    )
+    id_reserva_aislada, _ = crear_reserva_aislada(
+        conn, id_profesional=id_aislado, id_consultorio=consultorio,
+        fecha=fecha_puente.isoformat(), hora_inicio=9, hora_fin=12,
     )
 
     id_regular = profesional_factory("Regular nuevo")

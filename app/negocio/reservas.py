@@ -24,7 +24,7 @@ from datetime import date
 from app.negocio.ausencias import esta_ausente
 from app.negocio.dias import fecha_a_dia_semana, parsear_periodo, periodo_anterior, primer_dia_mes, ultimo_dia_mes
 from app.negocio.dias import fecha_actual as _fecha_actual_sistema
-from app.negocio.feriados import es_feriado_relevante
+from app.negocio.feriados import hay_fecha_especial_activa
 from app.negocio.licencias import tiene_licencia
 from app.negocio.liquidaciones import id_profesional_liquidable
 from app.negocio.profesionales import sugerir_codigo
@@ -263,15 +263,20 @@ def verificar_conflictos_aislada(
         ))
 
     # Pedido explícito de la clienta: si la fecha es feriado/día no
-    # laborable, el consultorio se considera libre de la reserva regular
-    # para TODO el día, sin importar si el profesional regular decide
-    # igual usar su horario ese día o si lo usa otro distinto — mismo
-    # criterio que ya existía para ausencia/vacación/licencia, ahora
-    # sumando el feriado como otra razón por la que "el profesional
-    # regular no va a estar". La única validación que sigue corriendo
-    # en un feriado es la de más arriba (aislada contra otra aislada ya
-    # confirmada ese mismo día/horario/consultorio) — esa no cambia.
-    es_feriado = es_feriado_relevante(conn, fecha)
+    # laborable/puente turístico (cualquier fecha especial activa, sin
+    # importar si además descuenta plata — `hay_fecha_especial_activa`,
+    # no `es_feriado_relevante`: un Tipo recién creado en la lista
+    # editable sin % configurado todavía igual representa un día en que
+    # nadie trabaja), el consultorio se considera libre de la reserva
+    # regular para TODO el día, sin importar si el profesional regular
+    # decide igual usar su horario ese día o si lo usa otro distinto —
+    # mismo criterio que ya existía para ausencia/vacación/licencia,
+    # ahora sumando el feriado como otra razón por la que "el
+    # profesional regular no va a estar". La única validación que sigue
+    # corriendo en un feriado es la de más arriba (aislada contra otra
+    # aislada ya confirmada ese mismo día/horario/consultorio) — esa no
+    # cambia.
+    es_feriado = hay_fecha_especial_activa(conn, fecha)
     filas = conn.execute(
         "SELECT * FROM ReservaRegular WHERE IdConsultorio = ? AND DiaSemana = ?",
         (id_consultorio, dia_semana),
@@ -312,13 +317,14 @@ def verificar_conflicto_aisladas_futuras(
     de prioridad entre documentos complementarios ese criterio prevalece.
 
     Pedido explícito de la clienta: una ocurrencia que cae en feriado/día
-    no laborable (`es_feriado_relevante`) no genera aviso — en principio
-    el profesional regular no trabaja ese día, mismo criterio que ya
-    aplica en `verificar_conflictos_aislada` para la regular-contra-
-    aislada (acá es al revés: aislada YA EXISTENTE contra la regular que
-    se está creando). Al crear una aislada NUEVA para ese mismo bloque
-    sigue avisando/bloqueando igual que siempre (`verificar_conflictos_
-    aislada`, sin tocar) — el feriado solo afecta esta dirección."""
+    no laborable/puente turístico (`hay_fecha_especial_activa`) no
+    genera aviso — en principio el profesional regular no trabaja ese
+    día, mismo criterio que ya aplica en `verificar_conflictos_aislada`
+    para la regular-contra-aislada (acá es al revés: aislada YA
+    EXISTENTE contra la regular que se está creando). Al crear una
+    aislada NUEVA para ese mismo bloque sigue avisando/bloqueando igual
+    que siempre (`verificar_conflictos_aislada`, sin tocar) — el
+    feriado solo afecta esta dirección."""
     conflictos = []
     fecha_hasta = vigencia_fin or FIN_INDEFINIDO
     filas = conn.execute(
@@ -331,7 +337,7 @@ def verificar_conflicto_aisladas_futuras(
             continue
         if not _solapan(hora_inicio, hora_fin, fila["HoraInicio"], fila["HoraFin"]):
             continue
-        if es_feriado_relevante(conn, fila["Fecha"]):
+        if hay_fecha_especial_activa(conn, fila["Fecha"]):
             continue
         conflictos.append(Conflicto(
             bloqueante=False,

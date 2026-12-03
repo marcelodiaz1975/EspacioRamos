@@ -6,6 +6,7 @@ from app.negocio.feriados import (
     es_feriado_relevante,
     feriados_relevantes_periodo,
     guardar_porcentaje_tipo_fecha_especial,
+    hay_fecha_especial_activa,
     porcentaje_efectivo_fecha_especial,
     porcentajes_tipo_fecha_especial,
 )
@@ -90,3 +91,21 @@ def test_porcentajes_tipo_fecha_especial_incluye_todos_los_tipos_de_la_lista(con
     assert porcentajes["Día no laborable"] == 100.0
     assert porcentajes["Puente turístico"] == 0.0
     assert porcentajes["Corte de luz"] == 0.0
+
+
+def test_hay_fecha_especial_activa_no_depende_del_porcentaje(conn):
+    """Bug real reportado por la clienta (caso R39 Camila Altese): un
+    "Puente turístico" sin ningún % general configurado (0% por default)
+    seguía avisando conflictos de agenda como si fuera un día laboral
+    normal — `hay_fecha_especial_activa` (a diferencia de `es_feriado_
+    relevante`, que exige % > 0) solo mira si hay una fecha especial
+    ACTIVA, sin importar el %."""
+    repo = obtener_repositorio(conn, "FechasEspeciales")
+    id_fila = repo.crear(Fecha="2026-12-24", Descripcion="Puente", Tipo="Puente turístico", Activo=1)
+    assert es_feriado_relevante(conn, "2026-12-24") is False  # 0% por default: sigue sin descontar
+    assert hay_fecha_especial_activa(conn, "2026-12-24") is True  # pero sí cuenta como "no laborable"
+
+    repo.actualizar(id_fila, Activo=0)
+    assert hay_fecha_especial_activa(conn, "2026-12-24") is False  # inactiva: no cuenta más
+
+    assert hay_fecha_especial_activa(conn, "2026-01-01") is False  # sin ninguna fila: tampoco
