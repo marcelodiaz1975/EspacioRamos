@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QColorDialog, QMessageBox, QTableWidgetSelectionRa
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.widgets.planilla_flotante import _ALINEACION_QT, PlanillaFlotante
-from app.negocio.planilla_flotante import leer_celdas
+from app.negocio.planilla_flotante import guardar_ancho_columna, leer_anchos_columnas, leer_celdas
 
 
 @pytest.fixture
@@ -439,3 +439,26 @@ def test_alineacion_vertical_siempre_centralizada(planilla):
     centralizada" — sin importar la alineación horizontal elegida."""
     for alineacion in ("izquierda", "centro", "derecha"):
         assert _ALINEACION_QT[alineacion] & Qt.AlignmentFlag.AlignVCenter
+
+
+# ------------------------------------------------------------------- persistencia de ancho de columna
+
+
+def test_redimensionar_una_columna_persiste_el_ancho(planilla, conn):
+    """Pedido explícito de la clienta: "si yo amplío el ancho de la
+    columna... si cierro el sistema y lo vuelvo a abrir conserve ese
+    ancho que le dí"."""
+    planilla.tabla.setColumnWidth(2, 123)
+    assert leer_anchos_columnas(conn) == {2: 123}
+
+
+def test_aplicar_anchos_guardados_los_carga_en_la_tabla(planilla, conn):
+    """Simula lo que hace el constructor al reconectar a una base con
+    anchos ya guardados de una sesión anterior — no se reconstruye la
+    ventana (ver el docstring de `_instancia_compartida`), así que se
+    llama al método directamente sobre la instancia ya reconectada a
+    `conn` por el fixture `planilla`."""
+    planilla.tabla.setColumnWidth(5, 50)  # valor previo distinto, para confirmar que sí cambia
+    guardar_ancho_columna(conn, 5, 200)  # directo a la base, sin pasar por la tabla (simula otra sesión)
+    planilla._aplicar_anchos_guardados()
+    assert planilla.tabla.columnWidth(5) == 200

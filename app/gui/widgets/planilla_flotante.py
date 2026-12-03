@@ -147,7 +147,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.negocio.planilla_flotante import (
-    ErrorFormula, formatear_miles, guardar_celda, leer_celdas, texto_resultado_celda, valor_celda, vaciar_todo,
+    ErrorFormula, formatear_miles, guardar_ancho_columna, guardar_celda, leer_anchos_columnas, leer_celdas,
+    texto_resultado_celda, valor_celda, vaciar_todo,
 )
 
 # Pedido explícito de la clienta: "columnas hasta la Z, filas hasta la
@@ -298,8 +299,26 @@ class PlanillaFlotante(QWidget):
         self.barra_formula.installEventFilter(self)
         layout.addWidget(self.tabla)
 
+        # Pedido explícito de la clienta: el ancho de columna elegido a
+        # mano se conserva al cerrar el sistema y volver a abrirlo —
+        # aplica los anchos guardados ANTES de conectar `sectionResized`
+        # (si no, este mismo `setColumnWidth` se guardaría de nuevo a
+        # sí mismo como si la clienta lo hubiera elegido recién ahora,
+        # sin cambiar nada en la práctica pero con un commit de sobra
+        # por columna con ancho guardado en cada apertura).
+        self._aplicar_anchos_guardados()
+        self.tabla.horizontalHeader().sectionResized.connect(self._guardar_ancho_columna)
+
         self._refrescar_grilla()
         self.tabla.setCurrentCell(0, 0)
+
+    def _aplicar_anchos_guardados(self) -> None:
+        for columna, ancho in leer_anchos_columnas(self.conn).items():
+            if 0 <= columna < _COLUMNAS:
+                self.tabla.setColumnWidth(columna, ancho)
+
+    def _guardar_ancho_columna(self, columna: int, _ancho_anterior: int, ancho_nuevo: int) -> None:
+        guardar_ancho_columna(self.conn, columna, ancho_nuevo)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (override de Qt)
         """La cruz de la ventana esconde, no destruye — ver el docstring

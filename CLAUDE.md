@@ -688,3 +688,48 @@ normal`, `test_tarjeta_profesionales_coincidencias_resalta_en_rojo_y_
 negrita`). pyflakes limpio en los cuatro archivos. Suite de `test_
 panel_control.py`/`test_gui_panel_control.py`: 112 passed.
 
+## F2 Planilla auxiliar: el ancho de columna elegido a mano ahora se conserva al reabrir el sistema
+
+Pregunta explícita de la clienta:
+
+> "Si yo amplio el ancho de la columna, es posible que me lo guarde y
+> si cierro el sistema y lo vuelvo a abrir conserve ese ancho que le
+> dí?"
+
+Investigado: NO, hasta esta ronda. `PlanillaFlotante` (`app/gui/
+widgets/planilla_flotante.py`) nunca leía ni guardaba el ancho de
+columna — `CeldaPlanilla` (la tabla de persistencia de esta pantalla)
+solo tiene contenido/estilo POR CELDA, nada a nivel columna. Como la
+ventana nunca se destruye durante la sesión (`VentanaPrincipal` la
+reusa con `show()`/`hide()`, ver el docstring del módulo), el ancho SÍ
+sobrevivía a cerrar/abrir con F2 dentro de la misma sesión — pero se
+perdía siempre al cerrar TODO el sistema y abrirlo de nuevo (proceso
+nuevo = instancia nueva = anchos default de Qt), que es justo el caso
+que preguntó la clienta.
+
+**Fix:** tabla nueva `AnchoColumnaPlanilla` (`app/db/schema.sql`,
+Columna → Ancho, una fila por columna con ancho elegido a mano) — no
+necesita entrada en `migraciones.py` porque `init_database` corre
+`schema.sql` completo con `CREATE TABLE IF NOT EXISTS` en cada
+arranque, así que una base existente también la recibe sola. Dos
+funciones nuevas en `app.negocio.planilla_flotante`
+(`leer_anchos_columnas`/`guardar_ancho_columna`, mismo patrón que
+`leer_celdas`/`guardar_celda`). En la GUI: `_aplicar_anchos_guardados()`
+(llamada una vez en el constructor, ANTES de conectar la señal de
+resize — si no, este mismo `setColumnWidth` inicial se guardaría a sí
+mismo de nuevo) aplica lo guardado, y `horizontalHeader().
+sectionResized` persiste cualquier ancho que la clienta elija a mano,
+sin esperar a cerrar la ventana.
+
+Tests nuevos: `tests/test_planilla_flotante.py`
+(`test_leer_anchos_columnas_sin_nada_guardado_devuelve_vacio`, `test_
+guardar_y_leer_ancho_columna`, `test_guardar_ancho_columna_dos_veces_
+actualiza_la_misma_fila`); `tests/test_gui_widget_planilla_flotante.py`
+(`test_redimensionar_una_columna_persiste_el_ancho`, `test_aplicar_
+anchos_guardados_los_carga_en_la_tabla` — llama al método directamente
+sobre la instancia compartida del archivo, en vez de reconstruir la
+ventana, mismo criterio que el resto de ese archivo por el bug de
+PySide6/shiboken ya documentado). pyflakes limpio en los cuatro
+archivos tocados. Suite de ambos archivos de test: 82 passed (más el
+abort de shutdown ya documentado, ajeno a esta ronda).
+

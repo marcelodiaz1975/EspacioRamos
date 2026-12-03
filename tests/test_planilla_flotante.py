@@ -5,7 +5,9 @@ from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.planilla_flotante import (
     ErrorFormula,
     formatear_miles,
+    guardar_ancho_columna,
     guardar_celda,
+    leer_anchos_columnas,
     leer_celdas,
     texto_resultado_celda,
     vaciar_todo,
@@ -242,3 +244,26 @@ def test_vaciar_todo_borra_todas_las_celdas(conn):
     guardar_celda(conn, "B2", contenido="20", negrita=True)
     vaciar_todo(conn)
     assert leer_celdas(conn) == {}
+
+
+# ------------------------------------------------------------ persistencia de anchos de columna
+
+
+def test_leer_anchos_columnas_sin_nada_guardado_devuelve_vacio(conn):
+    assert leer_anchos_columnas(conn) == {}
+
+
+def test_guardar_y_leer_ancho_columna(conn):
+    """Pedido explícito de la clienta: "si yo amplío el ancho de la
+    columna... si cierro el sistema y lo vuelvo a abrir conserve ese
+    ancho que le dí" — persistencia permanente, mismo criterio que el
+    resto de esta pantalla."""
+    guardar_ancho_columna(conn, 0, 150)
+    guardar_ancho_columna(conn, 3, 80)
+    assert leer_anchos_columnas(conn) == {0: 150, 3: 80}
+
+
+def test_guardar_ancho_columna_dos_veces_actualiza_la_misma_fila(conn):
+    guardar_ancho_columna(conn, 0, 150)
+    guardar_ancho_columna(conn, 0, 200)
+    assert leer_anchos_columnas(conn) == {0: 200}

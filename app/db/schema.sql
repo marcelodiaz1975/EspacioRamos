@@ -1009,3 +1009,13 @@ CREATE TABLE IF NOT EXISTS CeldaPlanilla (
     FormatoNumero INTEGER NOT NULL DEFAULT 0,
     Alineacion TEXT
 );
+
+-- 3.39 AnchoColumnaPlanilla (pedido de la clienta: que el ancho de columna
+-- elegido a mano en la planilla flotante se conserve al cerrar el sistema
+-- y volver a abrirlo, mismo criterio de persistencia permanente que el
+-- resto de esa pantalla, ver app.negocio.planilla_flotante) — una fila por
+-- columna con un ancho elegido a mano (sin fila = ancho default de Qt) ---
+CREATE TABLE IF NOT EXISTS AnchoColumnaPlanilla (
+    Columna INTEGER PRIMARY KEY,
+    Ancho INTEGER NOT NULL
+);

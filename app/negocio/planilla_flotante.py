@@ -236,3 +236,24 @@ def vaciar_todo(conn: sqlite3.Connection) -> None:
     puntual (que ya resuelve sola `guardar_celda` con contenido vacío)."""
     conn.execute("DELETE FROM CeldaPlanilla")
     conn.commit()
+
+
+def leer_anchos_columnas(conn: sqlite3.Connection) -> dict[int, int]:
+    """Pedido explícito de la clienta: "si yo amplío el ancho de la
+    columna... si cierro el sistema y lo vuelvo a abrir conserve ese
+    ancho" — mismo criterio de persistencia permanente que el resto de
+    esta pantalla. Sin fila para una columna, la GUI se queda con el
+    ancho default de Qt (ver `app.gui.widgets.planilla_flotante`)."""
+    filas = conn.execute("SELECT Columna, Ancho FROM AnchoColumnaPlanilla").fetchall()
+    return {f["Columna"]: f["Ancho"] for f in filas}
+
+
+def guardar_ancho_columna(conn: sqlite3.Connection, columna: int, ancho: int) -> None:
+    conn.execute(
+        """
+        INSERT INTO AnchoColumnaPlanilla (Columna, Ancho) VALUES (?, ?)
+        ON CONFLICT(Columna) DO UPDATE SET Ancho = excluded.Ancho
+        """,
+        (columna, ancho),
+    )
+    conn.commit()
