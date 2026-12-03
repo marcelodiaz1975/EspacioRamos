@@ -600,6 +600,30 @@ def test_tarjeta_profesionales_muestra_los_tres_conteos(qtbot, conn):
     assert "Con reservas regulares activas: 0" in texto
 
 
+def test_tarjeta_profesionales_coincidencias_en_cero_queda_en_fuente_normal(qtbot, conn):
+    pantalla = PanelControl(conn)
+    qtbot.addWidget(pantalla)
+    texto = pantalla.panel_avance.etiqueta_profesionales.text()
+    assert "Coincidencias en lista de espera: 0" in texto
+    assert "color" not in texto.split("Coincidencias en lista de espera")[1].split("<br>")[0]
+
+
+def test_tarjeta_profesionales_coincidencias_resalta_en_rojo_y_negrita(qtbot, conn):
+    """Pedido explícito de la clienta: "Si es cero fuente normal, si es 1
+    o más todo en negrita y en fuente roja" — mismo criterio que "Con
+    vencimiento hoy/mañana" de Control de pagos, más arriba."""
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento='7mo "L"')
+    obtener_repositorio(conn, "Consultorio").crear(IdUnidad=id_unidad, NumeroConsultorio=1)
+    id_interesado = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="C", Apellido="Interesado")
+    crear_pedido(conn, id_profesional=id_interesado, bloques=[{"dias": ["Lunes"], "horario_desde": 14, "horario_hasta": 16}])
+
+    pantalla = PanelControl(conn)
+    qtbot.addWidget(pantalla)
+    texto = pantalla.panel_avance.etiqueta_profesionales.text()
+    assert f'<span style="color:{COLOR_ROJO}; font-weight:bold;">Coincidencias en lista de espera: 1</span>' in texto
+
+
 def test_tarjeta_ocupacion_muestra_los_tres_conceptos_generales(qtbot, conn):
     """El monto de aisladas y el saldo pendiente se mudaron a
     "Estadísticas principales mes en curso" (sin duplicarse acá)."""

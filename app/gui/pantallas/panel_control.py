@@ -718,6 +718,10 @@ class _PanelAvancePeriodo(QWidget):
         tarjeta, layout = _tarjeta("Profesionales")
         self.etiqueta_profesionales = QLabel()
         self.etiqueta_profesionales.setWordWrap(True)
+        # RichText: pedido explícito de la clienta, "Coincidencias en
+        # lista de espera" resalta en negrita y rojo cuando hay al menos
+        # una (mismo criterio que "Control de pagos" más abajo).
+        self.etiqueta_profesionales.setTextFormat(Qt.TextFormat.RichText)
         _agregar_contenido_escrolable(layout, self.etiqueta_profesionales)
         return tarjeta
 
@@ -807,13 +811,17 @@ class _PanelAvancePeriodo(QWidget):
         self.etiqueta_fechas_especiales.setText(texto_fechas)
 
         prof = calcular_estadisticas_profesionales(self.conn)
+        texto_coincidencias = f"Coincidencias en lista de espera: {prof.coincidencias_lista_espera}"
+        if prof.coincidencias_lista_espera > 0:
+            texto_coincidencias = f'<span style="color:{COLOR_ROJO}; font-weight:bold;">{texto_coincidencias}</span>'
         self.etiqueta_profesionales.setText(
-            f"Con plan de pago vigente: {prof.con_plan_pago_vigente}\n"
-            f"Con saldo fuera de tolerancia: {prof.con_saldo_fuera_de_tolerancia}\n"
-            f"Con reservas regulares activas: {prof.con_reservas_regulares_activas}\n"
-            f"Con reservas aisladas activas: {prof.con_reservas_aisladas_activas}\n"
-            f"Horarios incorporados para el mes próximo: {prof.horarios_incorporados_proximo_periodo:.1f}hs\n"
-            f"Horarios liberados para el mes próximo: {prof.horarios_liberados_proximo_periodo:.1f}hs\n"
+            f"{texto_coincidencias}<br>"
+            f"Con plan de pago vigente: {prof.con_plan_pago_vigente}<br>"
+            f"Con saldo fuera de tolerancia: {prof.con_saldo_fuera_de_tolerancia}<br>"
+            f"Con reservas regulares activas: {prof.con_reservas_regulares_activas}<br>"
+            f"Con reservas aisladas activas: {prof.con_reservas_aisladas_activas}<br>"
+            f"Horarios incorporados para el mes próximo: {prof.horarios_incorporados_proximo_periodo:.1f}hs<br>"
+            f"Horarios liberados para el mes próximo: {prof.horarios_liberados_proximo_periodo:.1f}hs<br>"
             f"Diferencia: {prof.diferencia_horarios_proximo_periodo:+.1f}hs"
         )
 

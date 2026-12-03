@@ -27,6 +27,7 @@ from app.negocio.dias import (
 from app.negocio.estadisticas import _horas_regulares_semanales_en_fecha, calcular_ocupacion
 from app.negocio.feriados import es_feriado_relevante
 from app.negocio.liquidaciones import CATEGORIAS_CON_LIQUIDACION_MENSUAL, calcular_liquidacion
+from app.negocio.lista_espera import listar_pedidos_con_coincidencia
 from app.pdf.estilos import clave_orden_unidad
 from app.repositorio.registro import obtener_repositorio
 
@@ -70,6 +71,7 @@ def _deuda_aisladas(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 @dataclass
 class EstadisticasProfesionales:
+    coincidencias_lista_espera: int
     con_plan_pago_vigente: int
     con_saldo_fuera_de_tolerancia: int
     con_reservas_regulares_activas: int
@@ -123,8 +125,18 @@ def calcular_estadisticas_profesionales(conn: sqlite3.Connection) -> Estadistica
     liberados = _horas_regulares_por_columna_vigencia(
         conn, "VigenciaFin", primer_dia_mes(anio, mes).isoformat(), ultimo_dia_mes(anio, mes).isoformat(),
     )
+    # Pedido explícito de la clienta: cantidad de pedidos Activos de Lista
+    # de espera que tienen AL MENOS UNA coincidencia disponible este
+    # período (cualquier color — verde/amarillo/naranja/rojo cuentan
+    # igual, `calcular_coincidencia` ya devuelve `None` para "sin color" —
+    # mismo criterio que la propia pantalla de Lista de espera, que
+    # también resuelve contra `periodo_actual`).
+    coincidencias = sum(
+        1 for _, coincidencia in listar_pedidos_con_coincidencia(conn, anio, mes) if coincidencia is not None
+    )
 
     return EstadisticasProfesionales(
+        coincidencias_lista_espera=coincidencias,
         con_plan_pago_vigente=con_plan,
         con_saldo_fuera_de_tolerancia=len(_deuda_regulares(conn)) + len(_deuda_aisladas(conn)),
         con_reservas_regulares_activas=con_reservas_activas,

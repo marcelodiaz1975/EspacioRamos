@@ -656,3 +656,35 @@ sin cambiar la garantía que prueban. pyflakes limpio en `app/gui/
 pantallas/novedades.py` y el archivo de test. Suite de `test_gui_
 novedades.py`: 157 passed.
 
+## Panel de control (Vista rápida): línea "Coincidencias en lista de espera" en el cuadro Profesionales
+
+Pedido explícito de la clienta:
+
+> "En el cuadro 'Profesionales' agregame una primer linea que diga
+> 'Coincidencias en lista de espera' y la cantidad al lado. Si es cero
+> fuente normal, si es 1 o más todo en negrita y en fuente roja."
+
+`calcular_estadisticas_profesionales` (`app/negocio/panel_control.py`)
+suma el campo `coincidencias_lista_espera`, calculado con
+`listar_pedidos_con_coincidencia(conn, anio, mes)` (`app.negocio.
+lista_espera`, ya resuelto contra `periodo_actual`) contando cualquier
+pedido Activo con coincidencia no nula — cualquier color (verde/
+amarillo/naranja/rojo) cuenta igual, mismo criterio que la propia
+pantalla de Lista de espera. `_armar_tarjeta_profesionales`/
+`actualizar()` (`app/gui/pantallas/panel_control.py`) pasan
+`etiqueta_profesionales` a RichText y antepone la nueva línea,
+envuelta en `<span style="color:{COLOR_ROJO}; font-weight:bold;">...
+</span>` cuando el conteo es ≥ 1 — mismo patrón ya usado por "Con
+vencimiento hoy/mañana" en el cuadro de Control de pagos, más arriba
+en la misma pantalla. El resto de las líneas del cuadro pasan de `\n`
+a `<br>` (necesario por el cambio a RichText).
+
+Tests nuevos: `tests/test_panel_control.py`
+(`test_estadisticas_profesionales_cuenta_coincidencias_de_lista_de_
+espera`, agrega la aserción a `test_estadisticas_profesionales_sin_
+datos`); `tests/test_gui_panel_control.py`
+(`test_tarjeta_profesionales_coincidencias_en_cero_queda_en_fuente_
+normal`, `test_tarjeta_profesionales_coincidencias_resalta_en_rojo_y_
+negrita`). pyflakes limpio en los cuatro archivos. Suite de `test_
+panel_control.py`/`test_gui_panel_control.py`: 112 passed.
+

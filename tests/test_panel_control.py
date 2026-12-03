@@ -5,6 +5,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.balance import total_gastos_periodo
+from app.negocio.lista_espera import crear_pedido
 from app.negocio.panel_control import (
     _proxima_ocurrencia,
     calcular_estadisticas_ocupacion,
@@ -42,9 +43,25 @@ def _profesional(conn, **kwargs):
 
 def test_estadisticas_profesionales_sin_datos(conn):
     est = calcular_estadisticas_profesionales(conn)
+    assert est.coincidencias_lista_espera == 0
     assert est.con_plan_pago_vigente == 0
     assert est.con_saldo_fuera_de_tolerancia == 0
     assert est.con_reservas_regulares_activas == 0
+
+
+def test_estadisticas_profesionales_cuenta_coincidencias_de_lista_de_espera(conn):
+    """Pedido explícito de la clienta (Panel de control, Vista rápida):
+    cantidad de pedidos de Lista de espera con alguna coincidencia
+    disponible este período — cualquier color cuenta, mismo criterio que
+    `listar_pedidos_con_coincidencia` (ver comentario en
+    `calcular_estadisticas_profesionales`)."""
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento='7mo "L"')
+    obtener_repositorio(conn, "Consultorio").crear(IdUnidad=id_unidad, NumeroConsultorio=1)
+    id_interesado = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="C", Apellido="Interesado")
+    crear_pedido(conn, id_profesional=id_interesado, bloques=[{"dias": ["Lunes"], "horario_desde": 14, "horario_hasta": 16}])
+
+    assert calcular_estadisticas_profesionales(conn).coincidencias_lista_espera == 1
 
 
 def test_estadisticas_profesionales_cuenta_planes_activos_no_finalizados(conn):
