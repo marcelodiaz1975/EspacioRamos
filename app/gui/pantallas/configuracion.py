@@ -97,6 +97,10 @@ _CAMPOS_TEXTO = [
     ("RutaLogo", "Ruta del archivo de logo (PNG/JPG)"),
     ("CarpetaBaseArchivos", "Carpeta base de archivos generados"),
     ("CarpetaBackup", "Carpeta de backup (sincronizada con Google Drive)"),
+    ("SonidoExito", "Sonido de proceso exitoso"),
+    ("SonidoError", "Sonido de error"),
+    ("SonidoAdvertencia", "Sonido de advertencia"),
+    ("SonidoConfirmacion", "Sonido de confirmación/pregunta"),
 ]
 _CAMPOS_NUMERICOS = [
     ("HoraInicioGrilla", "Hora inicio de grilla"),
@@ -151,7 +155,14 @@ _NOMBRES_FECHA = {nombre for nombre, _ in _CAMPOS_FECHA}
 # Campos de texto que en vez de tipearse a mano eligen archivo/carpeta con
 # un botón "Elegir" (QFileDialog) — la clave es el filtro de archivo para
 # los de tipo archivo, `None` para los de carpeta.
-_CAMPOS_RUTA_ARCHIVO: dict[str, str] = {"RutaLogo": "Imágenes (*.png *.jpg *.jpeg)"}
+_FILTRO_SONIDO = "Audio (*.wav)"
+_CAMPOS_RUTA_ARCHIVO: dict[str, str] = {
+    "RutaLogo": "Imágenes (*.png *.jpg *.jpeg)",
+    "SonidoExito": _FILTRO_SONIDO,
+    "SonidoError": _FILTRO_SONIDO,
+    "SonidoAdvertencia": _FILTRO_SONIDO,
+    "SonidoConfirmacion": _FILTRO_SONIDO,
+}
 _CAMPOS_RUTA_CARPETA = {"CarpetaBaseArchivos", "CarpetaBackup"}
 
 # (mínimo, máximo) por campo numérico — generosos a propósito: nunca deben
@@ -208,6 +219,10 @@ _GRUPOS: list[tuple[str, list[str]]] = [
     ]),
     ("Modo QA", ["FechaFicticia", "ModoFechaFicticia"]),
     ("Seguridad", ["MinutosInactividadBloqueo", "ContrasenaMaestra"]),
+    (
+        "Sonidos de alerta",
+        ["SonidoExito", "SonidoError", "SonidoAdvertencia", "SonidoConfirmacion"],
+    ),
 ]
 
 # Pedido explícito de la clienta: de todos los campos de "Valores y

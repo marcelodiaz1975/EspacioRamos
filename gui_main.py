@@ -16,7 +16,8 @@ from app.gui.dialogos_seguridad import DialogoBaseDesactualizada, DialogoLogin, 
 from app.gui.main_window import Seccion, VentanaPrincipal
 from app.gui.recursos import RUTA_ICONO
 from app.gui.widgets.pantalla_carga import crear_pantalla_carga
-from app.gui.widgets.sonidos import instalar_sonido_proceso_completado
+from app.gui.widgets.sonidos import establecer_conexion as establecer_conexion_sonidos
+from app.gui.widgets.sonidos import instalar_sonidos_alerta
 from app.gui.pantallas.archivos_y_listas import PantallaArchivosYListas
 from app.gui.pantallas.balance import PantallaBalanceDelNegocio
 from app.gui.pantallas.base_datos_espacio import PantallaBaseDatosEspacio
@@ -350,11 +351,15 @@ def main() -> None:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     instalar_traduccion_es(app)
-    # Sonido de la clienta para TODOS los carteles de éxito/"proceso
-    # completado" del sistema (ver app/gui/widgets/sonidos.py) — mismo
-    # criterio que `instalar_traduccion_es`, un mecanismo compartido que
-    # se instala una sola vez acá en vez de tocar cada pantalla.
-    instalar_sonido_proceso_completado()
+    # Sonidos de alerta configurables por tipo (éxito/error/advertencia/
+    # confirmación) para TODOS los carteles del sistema (ver
+    # app/gui/widgets/sonidos.py) — mismo criterio que `instalar_
+    # traduccion_es`, un mecanismo compartido que se instala una sola vez
+    # acá en vez de tocar cada pantalla. La conexión real recién se suma
+    # más abajo (`establecer_conexion_sonidos`, cuando ya está resuelta
+    # del todo) — hasta entonces los carteles (si los hay) suenan con el
+    # comportamiento de siempre.
+    instalar_sonidos_alerta()
     # Ícono del programa (ver app/gui/recursos y app/gui/widgets/pantalla_
     # carga.py) — aplicado a nivel de QApplication para que cualquier
     # ventana/diálogo del sistema (que no pise el suyo propio) lo herede,
@@ -471,6 +476,12 @@ def main() -> None:
         nombres_nivel_alto=frozenset({"Configuración general", "Usuarios y permisos", "Reinicio de prueba"}),
     )
 
+    # Recién acá `conn` es la de verdad para el resto de la sesión (ya
+    # pasado todo el reemplazo posible de arriba — detección de base
+    # desactualizada, solo lectura, etc.) — ver el docstring de
+    # `app.gui.widgets.sonidos` sobre por qué se establece justo en este
+    # punto y no antes.
+    establecer_conexion_sonidos(conn)
     ventana = VentanaPrincipal(conn, secciones, id_nivel_usuario=usuario["IdNivelAcceso"])
     # Pedido explícito de la clienta: arrancar siempre maximizada. Bug
     # real reportado después (intermitente, en su PC con Windows): a

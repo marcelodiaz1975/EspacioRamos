@@ -828,6 +828,17 @@ CREATE TABLE IF NOT EXISTS Configuracion (
     RutaLogo TEXT,
     CarpetaBaseArchivos TEXT,
     CarpetaBackup TEXT,
+    -- Sonidos propios por tipo de alerta (pedido de la clienta: "si se
+    -- puede el sonido de alerta por proceso exitoso, por error, etc...
+    -- subirlo desde el mismo sistema"), elegidos con el mismo campo
+    -- "Elegir archivo" que RutaLogo — ruta al archivo de audio, o NULL
+    -- para el default (ver app.gui.widgets.sonidos). Un sonido parejo
+    -- por tipo en TODO el sistema, sin distinción por sector/pantalla
+    -- (alcance acotado a pedido explícito de la clienta).
+    SonidoExito TEXT,
+    SonidoError TEXT,
+    SonidoAdvertencia TEXT,
+    SonidoConfirmacion TEXT,
     -- Detección de base local desactualizada (sección "Backup y
     -- sincronización" de CLAUDE.md): timestamp (ISO) del backup que
     -- esta base dice ser — se actualiza al generar un backup propio o

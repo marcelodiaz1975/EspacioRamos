@@ -733,3 +733,75 @@ PySide6/shiboken ya documentado). pyflakes limpio en los cuatro
 archivos tocados. Suite de ambos archivos de test: 82 passed (más el
 abort de shutdown ya documentado, ajeno a esta ronda).
 
+## Configuración: solapa "Sonidos de alerta" (un sonido por tipo, configurable y subible desde el sistema)
+
+Pedido explícito de la clienta:
+
+> "Quiero una solapa en el que me permita seleccionar si se puede el
+> sonido de alerta por proceso exitoso, por error, etc, si se puede
+> configurar por sectores. Subirlo desde el mismo sistema sería lo
+> ideal."
+
+Dos preguntas abiertas antes de empezar — confirmadas con la clienta:
+qué tipos de alerta ("los cuatro tipos": éxito, error, advertencia,
+confirmación/pregunta — hoy `QMessageBox.information/critical/warning/
+question`, los cuatro mecanismos ya establecidos en toda la app) y qué
+significa "por sectores" ("por ahora, nada — un sonido por tipo, igual
+en todo el sistema"; queda afuera de esta ronda).
+
+Ronda anterior (ver "General: sonido custom..." archivado) solo
+cubría Éxito, con un único archivo fijo (`RUTA_SONIDO_PROCESO_
+COMPLETADO`) que había que reemplazar a mano en el lugar — sin forma
+de subirlo desde la app ni de cubrir los otros tres tipos.
+
+**Implementado:**
+- 4 columnas nuevas en `Configuracion` (`SonidoExito`/`SonidoError`/
+  `SonidoAdvertencia`/`SonidoConfirmacion`, TEXT nullable) — mismo
+  mecanismo de ruta que `RutaLogo` (no se copia el archivo a ningún
+  lado, se guarda la ruta elegida tal cual — mismo criterio ya
+  aceptado por la clienta para RutaLogo).
+- Nueva solapa "Sonidos de alerta" en `ConfiguracionGeneral` (`app/gui/
+  pantallas/configuracion.py`): 4 campos `_CAMPOS_TEXTO` con botón
+  "Elegir" (`_CampoRuta`, filtro `*.wav`) — reutiliza por completo el
+  mecanismo genérico de `_PanelCampos`/`actualizar()`/`_guardar()`, sin
+  ninguna clase ni lógica nueva del lado de la pantalla.
+- `app/gui/widgets/sonidos.py` reescrito: `instalar_sonidos_alerta()`
+  (antes `instalar_sonido_proceso_completado`, cubría solo Éxito) ahora
+  parchea los cuatro métodos de `QMessageBox`. Cada tipo resuelve su
+  sonido contra `Configuracion` en el momento de mostrarse (no al
+  instalar el parche) — `establecer_conexion(conn)`, llamada una sola
+  vez en `gui_main.main` justo antes de construir `VentanaPrincipal`
+  (ya pasado todo el reemplazo posible de `conn` del arranque: detección
+  de base desactualizada, solo lectura, etc. — de ahí en más `conn` no
+  vuelve a cambiar en la sesión, una restauración de backup en caliente
+  cierra todo el programa en vez de reabrir una conexión nueva). Sin
+  override configurado: Éxito cae al audio embebido de siempre (cero
+  cambio de comportamiento para quien no toca la pestaña nueva); los
+  otros tres quedan en silencio, igual que siempre (nunca tuvieron
+  sonido propio antes de esta ronda). Cada `QSoundEffect` se cachea por
+  tipo y se recarga sola si la ruta configurada cambió desde la última
+  vez (sin reiniciar el programa).
+
+Tests nuevos: `tests/test_gui_widget_sonidos.py` (reescrito para los
+4 tipos — sin conexión/sin override, con override, recarga al
+cambiar el archivo configurado); `tests/test_gui_configuracion.py`
+(`test_sonido_error_tiene_boton_elegir_que_abre_selector_de_archivo`,
+`test_guardar_persiste_los_cuatro_sonidos_de_alerta`, `test_guardar_
+con_sonidos_vacios_persiste_null`; `test_tiene_formato_solapa_con_las_
+siete_pestanas` renombrado a "las_nueve_pestanas", ya venía derivando
+el conteo de `_GRUPOS` dinámicamente así que no hubo que tocar su
+lógica, solo el nombre/docstring desactualizados). pyflakes limpio en
+los seis archivos tocados (`app/db/schema.sql`, `app/db/migraciones.py`,
+`app/gui/pantallas/configuracion.py`, `app/gui/widgets/sonidos.py`,
+`gui_main.py`, los dos archivos de test). Suite de `test_migraciones.
+py`/`test_gui_configuracion.py`/`test_gui_widget_sonidos.py`/`test_gui_
+main.py`: 113 passed.
+
+Pendiente, a pedido explícito de la clienta (no se resuelve en esta
+ronda): investigar por qué el audio que subió en la ronda anterior
+("Igualmente no lo resuelvas revisando qué pasó antes, primero fijate
+si se puede hacer lo que te indiqué recién") no se cargó — con la
+pestaña nueva ya puede volver a intentarlo desde la propia app
+(botón "Elegir" de "Sonido de proceso exitoso"); si el problema
+persiste, retomar esa investigación puntual en una ronda aparte.
+

@@ -313,6 +313,57 @@ def test_carpeta_base_archivos_tiene_boton_elegir_que_abre_selector_de_carpeta(q
     assert pantalla._entradas["CarpetaBaseArchivos"].text() == str(tmp_path)
 
 
+def test_sonido_error_tiene_boton_elegir_que_abre_selector_de_archivo(qtbot, conn, monkeypatch, tmp_path):
+    """Pedido explícito de la clienta: "si se puede el sonido de alerta
+    por proceso exitoso, por error, etc... subirlo desde el mismo
+    sistema" — mismo mecanismo de "Elegir" que RutaLogo, uno por tipo
+    de alerta (Éxito/Error/Advertencia/Confirmación)."""
+    archivo = tmp_path / "error.wav"
+    archivo.write_bytes(b"")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(archivo), "")))
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+
+    campo_ruta = _campo_ruta_de(pantalla, "SonidoError")
+    assert campo_ruta.boton.text() == "Elegir"
+    campo_ruta.boton.click()
+
+    assert pantalla._entradas["SonidoError"].text() == str(archivo)
+
+
+def test_guardar_persiste_los_cuatro_sonidos_de_alerta(qtbot, conn, tmp_path):
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+    campos = {
+        "SonidoExito": tmp_path / "exito.wav", "SonidoError": tmp_path / "error.wav",
+        "SonidoAdvertencia": tmp_path / "advertencia.wav", "SonidoConfirmacion": tmp_path / "confirmacion.wav",
+    }
+    for nombre, archivo in campos.items():
+        pantalla._entradas[nombre].setText(str(archivo))
+    pantalla._guardar()
+
+    fila = conn.execute(
+        "SELECT SonidoExito, SonidoError, SonidoAdvertencia, SonidoConfirmacion FROM Configuracion "
+        "WHERE IdConfiguracion = 1"
+    ).fetchone()
+    for nombre, archivo in campos.items():
+        assert fila[nombre] == str(archivo)
+
+
+def test_guardar_con_sonidos_vacios_persiste_null(qtbot, conn):
+    """Volver a dejar un campo de sonido vacío vuelve a ese tipo al
+    default (ver `app.gui.widgets.sonidos`), mismo criterio que
+    cualquier otro campo de texto opcional de esta pantalla."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, SonidoError="/algo/viejo.wav")
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+    pantalla._entradas["SonidoError"].setText("")
+    pantalla._guardar()
+
+    fila = conn.execute("SELECT SonidoError FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
+    assert fila["SonidoError"] is None
+
+
 def test_guardar_con_json_invalido_no_persiste(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
@@ -338,12 +389,12 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
     assert titulo.text() == "CONFIGURACIÓN GENERAL"
 
 
-def test_tiene_formato_solapa_con_las_siete_pestanas(qtbot, conn):
-    """Seis solapas de campos simples (`_GRUPOS`) + "Bloques rígidos"
-    (reordenamiento de formularios), intercalada entre "Grilla y
-    ocupación" y "Valores y liquidación", + "Porcentajes de días
-    especiales" (ronda de "Días especiales"), intercalada entre "Valores
-    y liquidación" y "Archivos y backup"."""
+def test_tiene_formato_solapa_con_las_nueve_pestanas(qtbot, conn):
+    """Siete solapas de campos simples (`_GRUPOS`, incluye "Sonidos de
+    alerta") + "Bloques rígidos" (reordenamiento de formularios),
+    intercalada entre "Grilla y ocupación" y "Valores y liquidación", +
+    "Porcentajes de días especiales" (ronda de "Días especiales"),
+    intercalada entre "Valores y liquidación" y "Archivos y backup"."""
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
