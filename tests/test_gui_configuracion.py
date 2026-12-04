@@ -350,6 +350,23 @@ def test_guardar_persiste_los_cuatro_sonidos_de_alerta(qtbot, conn, tmp_path):
         assert fila[nombre] == str(archivo)
 
 
+def test_guardar_persiste_el_check_de_mantener_sonido_por_defecto(qtbot, conn):
+    """Pedido explícito de la clienta ("Sonido de sistema"): un check por
+    tipo para elegir si, además del sonido propio, se mantiene también
+    el sonido por defecto — mismo mecanismo genérico de `_CAMPOS_
+    BOOLEANOS`, sin lógica propia de esta pantalla."""
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+    pantalla._entradas["SonidoExitoMantenerDefault"].setChecked(True)
+    pantalla._guardar()
+
+    fila = conn.execute(
+        "SELECT SonidoExitoMantenerDefault, SonidoErrorMantenerDefault FROM Configuracion WHERE IdConfiguracion = 1"
+    ).fetchone()
+    assert fila["SonidoExitoMantenerDefault"] == 1
+    assert fila["SonidoErrorMantenerDefault"] == 0
+
+
 def test_guardar_con_sonidos_vacios_persiste_null(qtbot, conn):
     """Volver a dejar un campo de sonido vacío vuelve a ese tipo al
     default (ver `app.gui.widgets.sonidos`), mismo criterio que

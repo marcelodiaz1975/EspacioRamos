@@ -29,6 +29,20 @@ mismo mecanismo que `RutaLogo`) en vez de un único archivo fijo para
 por tipo, igual en todo el sistema — "por sectores" queda para una ronda
 futura si hace falta, no se implementa acá.
 
+Tercera ronda (pedido explícito de la clienta, al subir un sonido propio
+de Éxito y notar que seguía sonando también el "plium" de siempre):
+"me gustaría identificar con un check para las cuatro posibilidades si
+quiero mantener además ese sonido por defecto que viene con el sistema...
+elijo yo si quiero los dos, el que yo cargo solo, el que viene con el
+sistema solo, o sin sonido alguno." `Configuracion.Sonido{Exito,Error,
+Advertencia,Confirmacion}MantenerDefault` (booleano, default apagado —
+mismo criterio de "cero cambio de comportamiento para quien no toca la
+pestaña nueva" de la ronda anterior) controla, por tipo, si el default
+embebido se reproduce TAMBIÉN cuando hay un sonido propio cargado (antes,
+el propio pisaba al default por completo) — ver `_efectos_a_reproducir`.
+Con el check apagado (default) o sin sonido propio cargado, el
+comportamiento es exactamente el de antes de esta ronda.
+
 La conexión a la base no existe todavía cuando se instala este parche
 (`instalar_sonidos_alerta()` corre antes del login, antes de `init_
 database` — ver `gui_main.main`) y conviene no acoplar el parche a una
@@ -79,29 +93,49 @@ def establecer_conexion(conn: sqlite3.Connection) -> None:
     _conn = conn
 
 
-def _ruta_configurada(columna: str) -> str | None:
+def _valor_configurado(columna: str) -> Any:
     if _conn is None:
         return None
     fila = _conn.execute(f"SELECT {columna} FROM Configuracion WHERE IdConfiguracion = 1").fetchone()  # noqa: S608 (columna fija, no input de usuario)
     return fila[columna] if fila else None
 
 
-def _efecto_sonido(columna: str) -> QSoundEffect | None:
-    """Un `QSoundEffect` por tipo, creado recién la primera vez que hace
-    falta (necesita que ya exista una `QApplication`/loop de eventos
-    corriendo) y RECREADO si la ruta efectiva cambió desde la última vez
+def _mantener_default(columna: str) -> bool:
+    return bool(_valor_configurado(f"{columna}MantenerDefault"))
+
+
+def _efecto_para_ruta(clave_cache: str, ruta: str) -> QSoundEffect:
+    """Un `QSoundEffect` por `clave_cache`, creado recién la primera vez
+    que hace falta (necesita que ya exista una `QApplication`/loop de
+    eventos corriendo) y RECREADO si la ruta cambió desde la última vez
     (la clienta elige un archivo nuevo en Configuración sin reiniciar el
     programa)."""
-    _, default = _TIPOS[columna]
-    ruta = _ruta_configurada(columna) or (str(default) if default else None)
-    if ruta is None:
-        return None
-    if _rutas_cargadas.get(columna) != ruta:
+    if _rutas_cargadas.get(clave_cache) != ruta:
         efecto = QSoundEffect()
         efecto.setSource(QUrl.fromLocalFile(ruta))
-        _efectos[columna] = efecto
-        _rutas_cargadas[columna] = ruta
-    return _efectos[columna]
+        _efectos[clave_cache] = efecto
+        _rutas_cargadas[clave_cache] = ruta
+    return _efectos[clave_cache]
+
+
+def _efectos_a_reproducir(columna: str) -> list[QSoundEffect]:
+    """Qué `QSoundEffect`(s) disparar para este tipo, en orden — ver el
+    docstring del módulo (tercera ronda). Con un sonido propio cargado Y
+    "mantener default" tildado, los dos (default primero, el propio
+    después); con un sonido propio cargado y el check apagado, solo el
+    propio (comportamiento de la ronda anterior); sin sonido propio
+    cargado, solo el default si lo hay (Éxito) o ninguno (los otros
+    tres) — el check no tiene nada para agregar en ese caso."""
+    _, default = _TIPOS[columna]
+    override = _valor_configurado(columna)
+    efectos = []
+    if override:
+        if default is not None and _mantener_default(columna):
+            efectos.append(_efecto_para_ruta(f"{columna}:default", str(default)))
+        efectos.append(_efecto_para_ruta(f"{columna}:override", override))
+    elif default is not None:
+        efectos.append(_efecto_para_ruta(f"{columna}:default", str(default)))
+    return efectos
 
 
 def instalar_sonidos_alerta() -> None:
@@ -116,8 +150,7 @@ def instalar_sonidos_alerta() -> None:
         original = getattr(QMessageBox, metodo)
 
         def _con_sonido(*args: Any, _columna: str = columna, _original: Any = original, **kwargs: Any) -> Any:
-            efecto = _efecto_sonido(_columna)
-            if efecto is not None:
+            for efecto in _efectos_a_reproducir(_columna):
                 efecto.play()
             return _original(*args, **kwargs)
 

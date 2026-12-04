@@ -115,6 +115,10 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("Configuracion", "SonidoError", "TEXT"),
     ("Configuracion", "SonidoAdvertencia", "TEXT"),
     ("Configuracion", "SonidoConfirmacion", "TEXT"),
+    ("Configuracion", "SonidoExitoMantenerDefault", "INTEGER NOT NULL DEFAULT 0"),
+    ("Configuracion", "SonidoErrorMantenerDefault", "INTEGER NOT NULL DEFAULT 0"),
+    ("Configuracion", "SonidoAdvertenciaMantenerDefault", "INTEGER NOT NULL DEFAULT 0"),
+    ("Configuracion", "SonidoConfirmacionMantenerDefault", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja

@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import QUrl
 from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QMessageBox
 
@@ -115,7 +116,7 @@ def test_con_override_configurado_reproduce_ese_archivo(monkeypatch, conn, tmp_p
     QMessageBox.critical(None, "Test", "Hola")
 
     assert llamadas == [True]
-    assert sonidos_modulo._rutas_cargadas["SonidoError"] == str(archivo)
+    assert sonidos_modulo._rutas_cargadas["SonidoError:override"] == str(archivo)
 
 
 def test_cambiar_el_archivo_configurado_recarga_el_efecto(monkeypatch, conn, tmp_path):
@@ -132,8 +133,91 @@ def test_cambiar_el_archivo_configurado_recarga_el_efecto(monkeypatch, conn, tmp
     establecer_conexion(conn)
     instalar_sonidos_alerta()
     QMessageBox.warning(None, "Test", "Hola")
-    assert sonidos_modulo._rutas_cargadas["SonidoAdvertencia"] == str(archivo_1)
+    assert sonidos_modulo._rutas_cargadas["SonidoAdvertencia:override"] == str(archivo_1)
 
     repo.actualizar(1, SonidoAdvertencia=str(archivo_2))
     QMessageBox.warning(None, "Test", "Hola")
-    assert sonidos_modulo._rutas_cargadas["SonidoAdvertencia"] == str(archivo_2)
+    assert sonidos_modulo._rutas_cargadas["SonidoAdvertencia:override"] == str(archivo_2)
+
+
+# ---------------------------------------------- "mantener también el sonido por defecto"
+
+
+def test_con_override_y_mantener_default_destildado_solo_reproduce_el_propio(monkeypatch, conn, tmp_path):
+    """Default apagado (valor de siempre) — mismo comportamiento que
+    antes de esta ronda: el propio pisa por completo al default."""
+    archivo = tmp_path / "mi_sonido.wav"
+    archivo.write_bytes(b"")
+    obtener_repositorio(conn, "Configuracion").actualizar(1, SonidoExito=str(archivo))
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(self))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.information(None, "Test", "Hola")
+
+    assert len(llamadas) == 1
+
+
+def test_con_override_y_mantener_default_tildado_reproduce_los_dos_en_orden(monkeypatch, conn, tmp_path):
+    """Pedido explícito de la clienta: "elijo yo si quiero los dos, el
+    que yo cargo solo, el que viene con el sistema solo, o sin sonido
+    alguno" — con el check tildado, default PRIMERO y el propio DESPUÉS
+    (mismo orden en que ella describió haberlos escuchado)."""
+    archivo = tmp_path / "mi_sonido.wav"
+    archivo.write_bytes(b"")
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, SonidoExito=str(archivo), SonidoExitoMantenerDefault=1,
+    )
+
+    orden_reproducido = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: orden_reproducido.append(self.source()))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.information(None, "Test", "Hola")
+
+    assert len(orden_reproducido) == 2
+    assert orden_reproducido[0] == QUrl.fromLocalFile(str(RUTA_SONIDO_PROCESO_COMPLETADO))
+    assert orden_reproducido[1] == QUrl.fromLocalFile(str(archivo))
+
+
+def test_mantener_default_tildado_sin_override_no_duplica_nada(monkeypatch, conn):
+    """El check solo tiene efecto si hay un sonido PROPIO cargado — sin
+    override, el default (si lo hay) sigue siendo el único sonido, se
+    reproduce una sola vez."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, SonidoExitoMantenerDefault=1)
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(True))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.information(None, "Test", "Hola")
+
+    assert llamadas == [True]
+
+
+def test_mantener_default_tildado_en_tipo_sin_default_no_reproduce_nada_de_mas(monkeypatch, conn, tmp_path):
+    """Error/Advertencia/Confirmación no tienen ningún default embebido
+    — tildar el check ahí no tiene nada para agregar, solo suena el
+    propio (si hay)."""
+    archivo = tmp_path / "mi_sonido_error.wav"
+    archivo.write_bytes(b"")
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, SonidoError=str(archivo), SonidoErrorMantenerDefault=1,
+    )
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(True))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.critical(None, "Test", "Hola")
+
+    assert llamadas == [True]

@@ -134,6 +134,13 @@ _CAMPOS_BOOLEANOS = [
     ("MensajesPlural", 'Mensajes en plural ("les avisaremos")'),
     ("ModoOscuro", "Modo oscuro"),
     ("VisualizarCamposLibres", "Visualizar campos libres (en todos los catálogos)"),
+    # Pedido explícito de la clienta ("Sonido de sistema"): "elijo yo si
+    # quiero los dos, el que yo cargo solo, el que viene con el sistema
+    # solo, o sin sonido alguno" — ver app.gui.widgets.sonidos.
+    ("SonidoExitoMantenerDefault", "Mantener también el sonido por defecto del sistema"),
+    ("SonidoErrorMantenerDefault", "Mantener también el sonido por defecto del sistema"),
+    ("SonidoAdvertenciaMantenerDefault", "Mantener también el sonido por defecto del sistema"),
+    ("SonidoConfirmacionMantenerDefault", "Mantener también el sonido por defecto del sistema"),
 ]
 _CAMPOS_FECHA = [
     ("FechaFicticia", "Fecha ficticia"),
@@ -222,7 +229,12 @@ _GRUPOS: list[tuple[str, list[str]]] = [
     ("Seguridad", ["MinutosInactividadBloqueo", "ContrasenaMaestra"]),
     (
         "Sonidos de alerta",
-        ["SonidoExito", "SonidoError", "SonidoAdvertencia", "SonidoConfirmacion"],
+        [
+            "SonidoExito", "SonidoExitoMantenerDefault",
+            "SonidoError", "SonidoErrorMantenerDefault",
+            "SonidoAdvertencia", "SonidoAdvertenciaMantenerDefault",
+            "SonidoConfirmacion", "SonidoConfirmacionMantenerDefault",
+        ],
     ),
 ]
 

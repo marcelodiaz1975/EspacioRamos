@@ -937,3 +937,65 @@ Profesional, pantalla nueva con solapas "Ingreso de datos"/"Listado por
 período") — la importación de extractos bancarios queda en stand by,
 el resto se retoma en la próxima ronda.
 
+## Sonido de sistema: elegir si se mantiene también el sonido por defecto
+
+Pedido explícito de la clienta, al subir un sonido propio por primera
+vez y notar que sonaban los dos:
+
+> "Ahi cargué un archivo y funcionó, lo único me reprodujo el sonido
+> prefijado de sistema también, o sea primero sonó el 'plium', no se
+> como decirlo y a la par el sonido que carqué. Me gustaría identificar
+> con un check para las cuatro posibilidades si quiero mantener además
+> ese sonido por defecto que viene con el sistema. De esa manera elijo
+> yo si quiero los dos, el que yo cargo solo, el que viene con el
+> sistema solo, o sin sonido alguno. Avisame si se puede."
+
+Sí se puede, y queda implementado: 4 columnas nuevas en `Configuracion`
+(`Sonido{Exito,Error,Advertencia,Confirmacion}MantenerDefault`, booleano,
+default apagado) + un check nuevo "Mantener también el sonido por
+defecto del sistema" debajo de cada campo de ruta en la solapa "Sonidos
+de alerta" (`_CAMPOS_BOOLEANOS`/`_GRUPOS` en `app/gui/pantallas/
+configuracion.py` — mecanismo 100% genérico ya existente, no hizo
+falta ninguna clase nueva). `app/gui/widgets/sonidos.py`
+(`_efectos_a_reproducir`) reproduce, en orden, el default (si existe
+para ese tipo Y el check está tildado) y DESPUÉS el propio, en vez de
+que el propio pise por completo al default como hasta esta ronda.
+
+Investigado antes de tocar nada: no hay ningún otro lugar del código
+que reproduzca `RUTA_SONIDO_PROCESO_COMPLETADO` ni ningún otro sonido
+por fuera de `sonidos.py` — con el check apagado (default), el
+mecanismo actual YA reproduce un solo sonido genuino por vez (el propio
+pisa al default, nunca los dos a la vez). Con esto en cuenta, hay dos
+explicaciones posibles para el "plium" que describió la clienta,
+**no excluyentes entre sí**:
+
+1. Lo que escuchaba era el propio sonido embebido de Éxito (`RUTA_
+   SONIDO_PROCESO_COMPLETADO`) sonando ADEMÁS del nuevo que acababa de
+   cargar — posible si en esa sesión ya se había disparado un cartel
+   de Éxito ANTES de guardar el archivo nuevo en Configuración (quedó
+   en el buffer de reproducción un instante) — en ese caso, el check
+   nuevo resuelve el pedido directamente.
+2. Es el sonido nativo que el sistema operativo (Windows) dispara solo,
+   por fuera de Qt/este código, al mostrarse un `QMessageBox` con
+   ícono — un comportamiento de la plataforma, no de esta app, que
+   ningún `QMessageBox.information/critical/warning/question` de Qt
+   expone un flag para desactivar (reemplazarlos por un diálogo propio
+   sin ícono nativo sería un cambio de arquitectura mucho más grande
+   que lo pedido, y quedaría fuera de esta ronda). Si después de esta
+   ronda la clienta sigue escuchando un sonido de más con el check
+   APAGADO, es probablemente este caso — a confirmar con ella en la
+   próxima revisión.
+
+Tests nuevos: `tests/test_gui_widget_sonidos.py` (los dos sonidos en
+orden default→propio con el check tildado; sin duplicar nada con el
+check tildado pero sin override, o en un tipo sin default propio;
+cache de `_rutas_cargadas` separado en `"{columna}:default"`/
+`"{columna}:override"` ahora que pueden convivir los dos a la vez);
+`tests/test_gui_configuracion.py`
+(`test_guardar_persiste_el_check_de_mantener_sonido_por_defecto`).
+pyflakes limpio en los cinco archivos tocados (`app/db/schema.sql`,
+`app/db/migraciones.py`, `app/gui/pantallas/configuracion.py`,
+`app/gui/widgets/sonidos.py`, los dos archivos de test). Suite de
+`test_migraciones.py`/`test_gui_widget_sonidos.py`/`test_gui_
+configuracion.py`/`test_gui_main.py`: 118 passed.
+

@@ -839,6 +839,18 @@ CREATE TABLE IF NOT EXISTS Configuracion (
     SonidoError TEXT,
     SonidoAdvertencia TEXT,
     SonidoConfirmacion TEXT,
+    -- Pedido explícito de la clienta: "me gustaría identificar con un
+    -- check para las cuatro posibilidades si quiero mantener además ese
+    -- sonido por defecto que viene con el sistema... elijo yo si quiero
+    -- los dos, el que yo cargo solo, el que viene con el sistema solo, o
+    -- sin sonido alguno" — si está tildado Y hay un sonido propio
+    -- cargado (arriba), se reproducen los dos (default primero, el
+    -- propio después); si no hay sonido propio cargado, no cambia nada
+    -- (el default ya es el único sonido, ver app.gui.widgets.sonidos).
+    SonidoExitoMantenerDefault INTEGER NOT NULL DEFAULT 0,
+    SonidoErrorMantenerDefault INTEGER NOT NULL DEFAULT 0,
+    SonidoAdvertenciaMantenerDefault INTEGER NOT NULL DEFAULT 0,
+    SonidoConfirmacionMantenerDefault INTEGER NOT NULL DEFAULT 0,
     -- Detección de base local desactualizada (sección "Backup y
     -- sincronización" de CLAUDE.md): timestamp (ISO) del backup que
     -- esta base dice ser — se actualiza al generar un backup propio o
