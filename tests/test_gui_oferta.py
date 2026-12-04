@@ -463,7 +463,7 @@ def test_generar_pdf_guarda_en_archivos_varios_oferta(qtbot, conn, tmp_path, pro
 
     pantalla._generar_pdf()
 
-    generados = list((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     assert len(generados) == 1
     assert generados[0].name.startswith("Oferta de consultorios - Lic. Virginia Lo Veci")
 
@@ -527,7 +527,7 @@ def test_generar_avisa_en_pantalla_hora_aislada_sin_mostrarla_en_el_documento(
     assert "hora aislada asignada" in avisos_mostrados[0]
     assert fecha_aviso.isoformat() in avisos_mostrados[0]
 
-    ruta = next((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    ruta = next((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     texto_pdf = fitz.open(ruta)[0].get_text()
     assert "hora aislada asignada" not in texto_pdf
 
@@ -538,7 +538,7 @@ def test_sin_dias_no_genera_archivo(qtbot, conn, tmp_path, profesional_y_consult
     pantalla = _PanelOferta(conn)
     qtbot.addWidget(pantalla)
     pantalla._generar_pdf()
-    assert not (tmp_path / "Archivos varios" / "Oferta").exists()
+    assert not (tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").exists()
 
 
 def test_agregar_franja_la_suma_a_la_lista_y_limpia_dias(qtbot, conn, profesional_y_consultorio):
@@ -590,7 +590,7 @@ def test_generar_con_dos_franjas_genera_un_solo_documento(qtbot, conn, tmp_path,
 
     pantalla._generar_pdf()
 
-    generados = list((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     assert len(generados) == 1
     # se limpia la lista de franjas para la próxima búsqueda
     assert pantalla._franjas == []
@@ -607,7 +607,7 @@ def test_cancelar_previsualizacion_no_genera_archivo(qtbot, conn, tmp_path, monk
 
     pantalla._generar_pdf()
 
-    assert not (tmp_path / "Archivos varios" / "Oferta").exists()
+    assert not (tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").exists()
 
 
 def test_previsualizacion_muestra_una_fila_por_opcion(qtbot, conn, monkeypatch, profesional_y_consultorio):
@@ -668,7 +668,7 @@ def test_sin_alternativas_la_previsualizacion_permite_generar_igual(qtbot, conn,
 
     pantalla._generar_pdf()
 
-    generados = list((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     assert len(generados) == 1
 
 
@@ -1280,7 +1280,7 @@ def test_tildar_comentario_lo_incluye_en_el_pdf_generado(qtbot, conn, tmp_path, 
 
     pantalla._generar_pdf()
 
-    ruta = next((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    ruta = next((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     texto = fitz.open(ruta)[0].get_text()
     assert "Reservas regulares" in texto
     assert "Alternativas ofrecidas" not in texto
@@ -1323,7 +1323,7 @@ def test_comentario_libre_se_recorta_y_se_incluye_en_el_pdf_generado(
 
     pantalla._generar_pdf()
 
-    ruta = next((tmp_path / "Archivos varios" / "Oferta").iterdir())
+    ruta = next((tmp_path / "Sistema DF" / "Archivos varios" / "Oferta").iterdir())
     texto = fitz.open(ruta)[0].get_text()
     assert "Traer el DNI el día de la reserva." in texto
 

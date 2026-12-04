@@ -1110,3 +1110,174 @@ def test_spin_importe_control_pagos_acepta_punto_como_decimal(qtbot, conn):
 
     assert spin.valueFromText("1500.50") == 1500.50
     assert spin.valueFromText("1500,50") == 1500.50
+
+
+# -------------------------------------------------------------- comprobantes de pago
+
+
+def test_dialogo_editar_instancia_sin_comprobante_deja_los_botones_deshabilitados(qtbot, conn, unidad, tmp_path):
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    instancia = _instancia_actual(conn, panel)
+
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+
+    assert dialogo.etiqueta_comprobante.text() == "Sin comprobante cargado."
+    assert not dialogo.boton_descargar_comprobante.isEnabled()
+    assert not dialogo.boton_eliminar_comprobante.isEnabled()
+
+
+def test_dialogo_editar_instancia_subir_comprobante_lo_deja_cargado_y_habilita_los_botones(
+    qtbot, conn, unidad, tmp_path, monkeypatch,
+):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    instancia = _instancia_actual(conn, panel)
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+
+    origen = tmp_path / "recibo.pdf"
+    origen.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+
+    dialogo._subir_comprobante()
+
+    assert "recibo.pdf" not in dialogo.etiqueta_comprobante.text()  # se renombra al formato yyyy-mm - Nombre - Afectación
+    assert "Comprobante cargado" in dialogo.etiqueta_comprobante.text()
+    assert dialogo.boton_descargar_comprobante.isEnabled()
+    assert dialogo.boton_eliminar_comprobante.isEnabled()
+    assert not origen.exists()
+
+
+def test_dialogo_editar_instancia_eliminar_comprobante_lo_vacia_de_nuevo(qtbot, conn, unidad, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    instancia = _instancia_actual(conn, panel)
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+    origen = tmp_path / "recibo.pdf"
+    origen.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    dialogo._subir_comprobante()
+
+    dialogo._eliminar_comprobante()  # QMessageBox.question ya mockeado a "Yes" por _sin_dialogos_modales
+
+    assert dialogo.etiqueta_comprobante.text() == "Sin comprobante cargado."
+    assert not dialogo.boton_eliminar_comprobante.isEnabled()
+
+
+def test_dialogo_editar_instancia_descargar_comprobante_lo_copia_al_destino_elegido(
+    qtbot, conn, unidad, tmp_path, monkeypatch,
+):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    instancia = _instancia_actual(conn, panel)
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+    origen = tmp_path / "recibo.pdf"
+    origen.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    dialogo._subir_comprobante()
+
+    destino = tmp_path / "descargas"
+    destino.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(destino)))
+
+    dialogo._descargar_comprobante()
+
+    assert len(list(destino.iterdir())) == 1
+    assert dialogo.boton_eliminar_comprobante.isEnabled()  # la descarga no borra el original
+
+
+# ------------------------------------------------------------------------- factura maestra
+
+
+def test_dialogo_editar_concepto_sin_factura_maestra_muestra_sin_archivo(qtbot, conn, unidad, tmp_path):
+    from app.gui.pantallas.control_pagos import _DialogoEditarConcepto
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    concepto = obtener_repositorio(conn, "ConceptoControlPago").listar()[0]
+
+    dialogo = _DialogoEditarConcepto(conn, concepto, parent=panel)
+
+    assert dialogo.etiqueta_factura_maestra.text() == "Sin archivo cargado."
+
+
+def test_dialogo_editar_concepto_subir_factura_maestra_la_deja_cargada(qtbot, conn, unidad, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarConcepto
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    concepto = obtener_repositorio(conn, "ConceptoControlPago").listar()[0]
+    dialogo = _DialogoEditarConcepto(conn, concepto, parent=panel)
+
+    origen = tmp_path / "factura.pdf"
+    origen.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+
+    dialogo._subir_factura_maestra()
+
+    assert "Archivo cargado" in dialogo.etiqueta_factura_maestra.text()
+    assert not origen.exists()
+
+
+def test_dialogo_editar_concepto_subir_factura_maestra_reemplaza_la_anterior(
+    qtbot, conn, unidad, tmp_path, monkeypatch,
+):
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarConcepto
+    from app.negocio.archivos_generados import carpeta_modulo_personal
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad)
+    concepto = obtener_repositorio(conn, "ConceptoControlPago").listar()[0]
+    dialogo = _DialogoEditarConcepto(conn, concepto, parent=panel)
+
+    origen_1 = tmp_path / "factura.pdf"
+    origen_1.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen_1), "")))
+    dialogo._subir_factura_maestra()
+
+    origen_2 = tmp_path / "factura.jpg"
+    origen_2.write_text("x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen_2), "")))
+    dialogo._subir_factura_maestra()
+
+    carpeta = carpeta_modulo_personal(conn, "Factura maestra")
+    assert len(list(carpeta.iterdir())) == 1

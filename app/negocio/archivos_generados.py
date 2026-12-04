@@ -842,8 +842,13 @@ def listar_comprobantes_pago(
     """Todos los comprobantes ya subidos para este período/concepto —
     ninguno persiste en la base, se resuelven siempre escaneando la
     carpeta (ver el docstring del módulo). Lista vacía si no hay
-    ninguno, nunca crea la carpeta de la nada."""
-    carpeta = carpeta_modulo_personal(conn, "Comprobantes de pagos") / periodo.split("-")[0] / periodo
+    ninguno (o si la carpeta base todavía no está configurada — a
+    diferencia de `carpeta_comprobantes_pago`, listar nunca falla ni
+    crea ninguna carpeta de la nada)."""
+    base = carpeta_base(conn)
+    if base is None:
+        return []
+    carpeta = base / SUBCARPETA_MODULO_PERSONAL / "Comprobantes de pagos" / periodo.split("-")[0] / periodo
     if not carpeta.is_dir():
         return []
     prefijo = _nombre_base_comprobante_pago(periodo, nombre_concepto, texto_afectacion)
@@ -914,9 +919,17 @@ def _nombre_base_factura_maestra(id_concepto: int, nombre_concepto: str) -> str:
 
 def ruta_factura_maestra(conn: sqlite3.Connection, id_concepto: int, nombre_concepto: str) -> Path | None:
     """La factura maestra ya subida de este concepto, o `None` si todavía
-    no se subió ninguna — no persiste en la base, se resuelve siempre
-    escaneando la carpeta (ver el docstring del módulo)."""
-    carpeta = carpeta_modulo_personal(conn, "Factura maestra")
+    no se subió ninguna (o si la carpeta base todavía no está
+    configurada, o la carpeta "Factura maestra" todavía no existe) — no
+    persiste en la base, se resuelve siempre escaneando la carpeta (ver
+    el docstring del módulo); nunca falla ni crea ninguna carpeta de la
+    nada."""
+    base = carpeta_base(conn)
+    if base is None:
+        return None
+    carpeta = base / SUBCARPETA_MODULO_PERSONAL / "Factura maestra"
+    if not carpeta.is_dir():
+        return None
     prefijo = _nombre_base_factura_maestra(id_concepto, nombre_concepto)
     return next((a for a in carpeta.iterdir() if a.is_file() and a.stem == prefijo), None)
 

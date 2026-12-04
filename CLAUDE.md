@@ -805,3 +805,135 @@ pestaña nueva ya puede volver a intentarlo desde la propia app
 (botón "Elegir" de "Sonido de proceso exitoso"); si el problema
 persiste, retomar esa investigación puntual en una ronda aparte.
 
+## Rutas de los archivos: separar "{Espacio}" de "Módulo personal y familiar"
+
+Pedido explícito de la clienta (sobre la importación de extractos
+bancarios para Facturación mensual, que queda en stand by — ver más
+abajo): "tendría en principio dos carpetas con los nombres de las
+secciones que tengo en el menú lateral actualmente... 'Espacio Ramos
+Consultorios' y 'Módulo personal y familiar'... el del espacio puede
+llegar a cambiar si dentro de parámetros cambio el nombre del espacio
+en algún momento. En ese momento habría que renombrar la carpeta." Y,
+sobre el resto de #205 una vez separado el tema de la importación:
+"Prefiero dejar stand by el tema de la importación por el momento,
+avanzá con el resto, reestructuración, nuevo formulario y solapas,
+etc. Cualquier duda decime."
+
+Hasta esta ronda, todo lo que genera el sistema (Propuesta,
+Disponibilidad, liquidaciones de Profesionales, imágenes, etc.) vivía
+directo bajo la carpeta base configurada en Configuración general
+("Archivos varios", "Profesionales", ...). Ahora esas carpetas pasan a
+vivir dentro de `{base}/{NombreEspacio}/...` — `{NombreEspacio}` es
+`Configuracion.NombreEspacio` tal cual lo escribió la clienta (sin
+mayúsculas forzadas, eso es solo cosmético del menú lateral), saneado
+para nombre de carpeta; sin configurar todavía, cae al mismo fallback
+que usa el menú ("Sistema DF"). Se renombra sola si se cambia
+`NombreEspacio` desde Configuración general (`renombrar_carpeta_
+espacio`, hook de `ConfiguracionGeneral._guardar`) y se muda sola, en
+cada arranque, lo que ya estaba generado antes de esta ronda
+(`migrar_estructura_espacio`, llamada desde `init_database` ANTES de
+`resincronizar_carpetas_imagenes`). "Módulo personal y familiar" queda
+preparada como la segunda carpeta, con nombre FIJO (coincide con el
+literal de esa categoría del menú) — ahí viven, de esta misma ronda,
+"Comprobantes de pagos" y "Factura maestra" (ver debajo).
+
+Todo esto nuevo (`carpeta_espacio`, `carpeta_modulo_personal`,
+`migrar_estructura_espacio`, `renombrar_carpeta_espacio`) vive en
+`app/negocio/archivos_generados.py`, mismo módulo que ya tenía el resto
+de las rutas generadas — ver su docstring para el detalle completo de
+la estructura de carpetas y las garantías de cada función. Tests:
+`tests/test_archivos_generados.py` (16 tests nuevos sobre `{Espacio}` +
+toda la suite existente actualizada para la carpeta intermedia nueva).
+
+## Comprobantes de pago y Factura maestra (módulo extendido ME1 "Control de pagos")
+
+Pedido explícito de la clienta:
+
+> "Carpeta para comprobantes de pagos: que se puedan subir uno o varios
+> comprobantes de pago por período/concepto de Control de pagos, con
+> botones de Subir/Descargar/Eliminar comprobante de pago. Cuando se
+> sube el archivo al completar el proceso lo borra desde la carpeta
+> original desde donde se está levantando, y lo guarda donde
+> corresponde con el formato 'yyyy-mm - {Nombre} - {Afectación}'... se
+> puede subir mas de un comprobante en el caso de hacer algún pago
+> parcial, diferencia uno y otro con un número al final del nombre...
+> Descargar comprobante de pago... si hay mas de uno descarga todos los
+> que haya en ese período... Eliminar comprobante de pago... si hay mas
+> de uno elimina todos los que haya en ese período. Y además, vamos a
+> subir un único archivo que va a servir de referencia del servicio o
+> cargo que se está abonando (factura maestra), no hace falta guardar
+> todos, solo con una es suficiente. Puedo reemplazar archivos subidos
+> con alguno nuevo."
+
+Comprobantes de pago vive en `{base}/Módulo personal y familiar/
+Comprobantes de pagos/{yyyy}/{yyyy-mm}/`, una carpeta por Período (de
+`InstanciaControlPago`); Factura maestra en `{base}/Módulo personal y
+familiar/Factura maestra/`, UNA carpeta compartida por todos los
+conceptos (el archivo en sí se identifica por nombre, no por
+subcarpeta). Ninguno de los dos persiste nada en la base más allá del
+propio archivo en disco — "hay comprobante"/"hay factura maestra" se
+resuelve siempre escaneando la carpeta en el momento (por el nombre
+armado, nunca por un registro aparte), mismo criterio de "la carpeta es
+la fuente de verdad" que el resto de `app/negocio/archivos_generados.py`.
+Comprobante de pago admite varios archivos por período/concepto (el
+primero sin numerar, "(2)"/"(3)"/... para los pagos parciales — borrar
+el primero y subir uno nuevo lo vuelve a dejar sin numerar, sin ningún
+contador aparte); Factura maestra es un único archivo por concepto que
+se reemplaza al subir uno nuevo (se borra la anterior, sea la extensión
+que sea, antes de guardar la nueva).
+
+Las dos funciones de "lectura" (`listar_comprobantes_pago`/`ruta_
+factura_maestra`) nunca fallan ni crean ninguna carpeta de la nada —
+importante porque los diálogos de Control de pagos las llaman apenas
+se abren, así que tienen que funcionar igual de bien con la carpeta
+base todavía sin configurar (devuelven `[]`/`None`). Las de "escritura"
+(`subir_comprobante_pago`/`subir_factura_maestra`) sí requieren la
+carpeta base configurada (`ValueError` si no, atrapado y mostrado con
+`QMessageBox.warning` desde la GUI) — tiene sentido pedirla recién en
+ese momento, no antes.
+
+Las dos tienen un identificador textual (Nombre del concepto, más su
+Afectación en Comprobantes de pago) que en teoría no es único al 100%
+(dos conceptos pueden compartir Nombre — bug real ya documentado en
+`sincronizar_gasto_operativo`): Comprobantes de pago se arriesga a eso
+(dos conceptos con el mismo Nombre+Afectación comparten slot, caso
+extremo); Factura maestra lo evita sumando `IdConcepto` (estable y
+único) al nombre de archivo.
+
+GUI: los tres botones de Comprobante de pago van en `_DialogoEditarInstancia`
+(`app/gui/pantallas/control_pagos.py`, el diálogo de "Editar" de un
+registro puntual) — busca el concepto de esa instancia para resolver
+Nombre/Afectación. El botón de Factura maestra va en
+`_DialogoEditarConcepto` (sin botón de "Eliminar" aparte: solo hace
+falta "Subir", que ya reemplaza la anterior).
+
+Tests nuevos: `tests/test_archivos_generados.py` (negocio: numeración de
+parciales, no confundir conceptos con nombres parecidos, descargar
+copia sin borrar, dos conceptos con el mismo Nombre no comparten
+factura maestra, etc.) y `tests/test_gui_control_pagos.py` (los botones
+nuevos de los dos diálogos). pyflakes limpio en los cuatro archivos
+tocados.
+
+## Reestructuración de rutas: actualización de la suite existente
+
+Como consecuencia de "{Espacio}" (arriba), cualquier test que ya
+armaba una ruta esperada tipo `tmp_path / "Archivos varios" / ...` o
+`tmp_path / "Profesionales" / ...` necesitaba la carpeta intermedia
+nueva (`"Sistema DF"`, el fallback real para un `conn` de test que
+nunca configura `NombreEspacio`). Se actualizaron, sin cambiar ninguna
+garantía que ya probaban: `tests/test_archivos_generados.py`, `tests/
+test_catalogos.py`, `tests/test_gui_archivos_varios.py`, `tests/
+test_gui_imagenes.py`, `tests/test_gui_liquidacion.py`, `tests/
+test_gui_oferta.py`, `tests/test_gui_pagos.py`, `tests/test_gui_
+placas.py`, `tests/test_liquidaciones.py`, `tests/test_profesionales.py`,
+`tests/test_avance_mes.py`. Suite completa: 3552 passed, 10 failed —
+los 10 son exactamente los ya documentados en "Fallos conocidos,
+del sandbox/contenedor y no de la app" (7 de calibración de fuentes +
+3 de `test_avance_mes.py` por el reloj real), ninguno nuevo.
+
+Pendiente de #205 (a pedido explícito de la clienta, implementado en
+orden): Facturación mensual (BD Personas, nuevos campos en la ficha de
+Profesional, pantalla nueva con solapas "Ingreso de datos"/"Listado por
+período") — la importación de extractos bancarios queda en stand by,
+el resto se retoma en la próxima ronda.
+

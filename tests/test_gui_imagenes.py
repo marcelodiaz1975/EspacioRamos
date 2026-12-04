@@ -129,7 +129,7 @@ def test_regenerar_manual_sin_secciones_avisa_y_no_falla(qtbot, conn, tmp_path):
 
     pantalla._regenerar_manual()  # no debe lanzar, solo avisar
 
-    carpeta = tmp_path / "Archivos varios" / "Manual"
+    carpeta = tmp_path / "Sistema DF" / "Archivos varios" / "Manual"
     assert not carpeta.exists() or list(carpeta.iterdir()) == []
 
 
@@ -142,7 +142,7 @@ def test_regenerar_manual_genera_archivo(qtbot, conn, tmp_path):
 
     pantalla._regenerar_manual()
 
-    generados = list((tmp_path / "Archivos varios" / "Manual").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Manual").iterdir())
     assert len(generados) == 1
     assert generados[0].name == "Manual de usuario.pdf"
 

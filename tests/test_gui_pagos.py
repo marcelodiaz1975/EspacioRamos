@@ -492,7 +492,7 @@ def test_registrar_pago_mes_anterior_regenera_tambien_el_pdf(qtbot, conn, monkey
     )
     emision = max(emisiones, key=lambda f: f["IdLiquidacion"])  # la regenerada, no la original
     assert emision["NombreArchivo"] is not None
-    assert (tmp_path / "Profesionales" / "R1 - Gómez" / emision["NombreArchivo"]).exists()
+    assert (tmp_path / "Sistema DF" / "Profesionales" / "R1 - Gómez" / emision["NombreArchivo"]).exists()
 
 
 def test_registrar_pago_mes_en_curso_no_regenera_liquidacion_de_mes_anterior(qtbot, conn, monkeypatch):

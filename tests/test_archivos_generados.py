@@ -9,15 +9,19 @@ from app.negocio.archivos_generados import (
     aplicar_cambio_codigo,
     carpeta_archivos_varios,
     carpeta_base,
+    carpeta_comprobantes_pago,
     carpeta_documentacion_profesional,
     carpeta_espacio,
     carpeta_imagenes,
     carpeta_liquidaciones_simuladas,
     carpeta_modulo_personal,
     carpeta_profesional,
+    descargar_comprobantes_pago,
     destino_sin_colision,
+    eliminar_comprobantes_pago,
     limpiar_liquidaciones_antiguas,
     limpiar_liquidaciones_simuladas_antiguas,
+    listar_comprobantes_pago,
     migrar_estructura_espacio,
     nombre_carpeta_consultorio,
     nombre_carpeta_edificio,
@@ -32,6 +36,9 @@ from app.negocio.archivos_generados import (
     renombrar_carpeta_imagenes_unidad,
     renombrar_carpeta_profesional,
     resincronizar_carpetas_imagenes,
+    ruta_factura_maestra,
+    subir_comprobante_pago,
+    subir_factura_maestra,
     vaciar_carpeta,
 )
 from app.repositorio.registro import obtener_repositorio
@@ -836,3 +843,197 @@ def test_renombrar_carpeta_espacio_sin_cambio_real_no_hace_nada(conn, tmp_path):
     renombrar_carpeta_espacio(conn, "Mi Espacio", "Mi Espacio")
 
     assert not (tmp_path / "Mi Espacio").exists()
+
+
+# ------------------------------------------------------------- comprobantes de pago
+# Pedido explícito de la clienta ("Carpeta para comprobantes de pagos" —
+# módulo extendido ME1 "Control de pagos"): subir/descargar/eliminar el o
+# los comprobantes de pago de un período puntual. Ninguno persiste en la
+# base — se resuelven siempre escaneando la carpeta.
+
+
+def test_carpeta_comprobantes_pago_crea_subcarpeta_por_periodo(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta = carpeta_comprobantes_pago(conn, "2026-09")
+    assert carpeta == tmp_path / "Módulo personal y familiar" / "Comprobantes de pagos" / "2026" / "2026-09"
+    assert carpeta.is_dir()
+
+
+def test_listar_comprobantes_pago_sin_carpeta_base_devuelve_vacio(conn):
+    assert listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3") == []
+
+
+def test_listar_comprobantes_pago_sin_nada_subido_devuelve_vacio(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3") == []
+
+
+def test_subir_comprobante_pago_lo_deja_con_el_formato_pedido_y_borra_el_origen(conn, tmp_path):
+    """Pedido explícito de la clienta: "cuando se sube el archivo al
+    completar el proceso lo borra desde la carpeta original desde donde
+    se está levantando, y lo guarda donde corresponde con el formato
+    'yyyy-mm - {Nombre} - {Afectación}'"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "recibo.pdf"
+    origen.write_text("x")
+
+    destino = subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen)
+
+    assert destino.name == "2026-09 - Expensas - Depto 3.pdf"
+    assert destino.exists()
+    assert not origen.exists()
+    assert listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3") == [destino]
+
+
+def test_subir_comprobante_pago_numera_los_pagos_parciales(conn, tmp_path):
+    """Pedido explícito de la clienta: "se puede subir mas de un
+    comprobante en el caso de hacer algún pago parcial, diferencia uno y
+    otro con un número al final del nombre" — el primero sin numerar."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "recibo1.pdf"
+    origen_1.write_text("x")
+    origen_2 = tmp_path / "recibo2.pdf"
+    origen_2.write_text("x")
+
+    destino_1 = subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen_1)
+    destino_2 = subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen_2)
+
+    assert destino_1.name == "2026-09 - Expensas - Depto 3.pdf"
+    assert destino_2.name == "2026-09 - Expensas - Depto 3 (2).pdf"
+    assert len(listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3")) == 2
+
+
+def test_subir_comprobante_pago_recalcula_la_numeracion_sola(conn, tmp_path):
+    """Borrar el primero y volver a subir uno nuevo lo deja otra vez sin
+    numerar, sin que haga falta ningún contador aparte."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "recibo1.pdf"
+    origen_1.write_text("x")
+    subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen_1)
+    eliminar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3")
+
+    origen_2 = tmp_path / "recibo2.pdf"
+    origen_2.write_text("x")
+    destino_2 = subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen_2)
+
+    assert destino_2.name == "2026-09 - Expensas - Depto 3.pdf"
+
+
+def test_listar_comprobantes_pago_no_confunde_conceptos_con_nombres_parecidos(conn, tmp_path):
+    """No un `startswith` suelto — "Edenor" no debe confundirse con un
+    archivo de "Edenor 2", ver `_coincide_comprobante`."""
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta = carpeta_comprobantes_pago(conn, "2026-09")
+    (carpeta / "2026-09 - Edenor - Depto 3.pdf").write_text("x")
+    (carpeta / "2026-09 - Edenor 2 - Depto 3.pdf").write_text("x")
+
+    assert len(listar_comprobantes_pago(conn, "2026-09", "Edenor", "Depto 3")) == 1
+
+
+def test_descargar_comprobantes_pago_copia_sin_borrar_el_original(conn, tmp_path):
+    """Pedido explícito de la clienta: "Descargar comprobante de pago...
+    si hay mas de uno descarga todos los que haya en ese período" —
+    copia, no mueve."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "recibo.pdf"
+    origen.write_text("x")
+    subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen)
+    destino = tmp_path / "descargas"
+    destino.mkdir()
+
+    descargados = descargar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3", destino)
+
+    assert len(descargados) == 1
+    assert descargados[0].parent == destino
+    assert descargados[0].exists()
+    assert len(listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3")) == 1
+
+
+def test_descargar_comprobantes_pago_sin_nada_subido_devuelve_vacio(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert descargar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3", tmp_path) == []
+
+
+def test_eliminar_comprobantes_pago_borra_todos_y_devuelve_la_cantidad(conn, tmp_path):
+    """Pedido explícito de la clienta: "Eliminar comprobante de pago...
+    si hay mas de uno elimina todos los que haya en ese período"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    for nombre in ("recibo1.pdf", "recibo2.pdf"):
+        origen = tmp_path / nombre
+        origen.write_text("x")
+        subir_comprobante_pago(conn, "2026-09", "Expensas", "Depto 3", origen)
+
+    borrados = eliminar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3")
+
+    assert borrados == 2
+    assert listar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3") == []
+
+
+def test_eliminar_comprobantes_pago_sin_nada_subido_devuelve_cero(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert eliminar_comprobantes_pago(conn, "2026-09", "Expensas", "Depto 3") == 0
+
+
+# ---------------------------------------------------------------------- factura maestra
+
+
+def test_ruta_factura_maestra_sin_carpeta_base_devuelve_none(conn):
+    assert ruta_factura_maestra(conn, 1, "Luz") is None
+
+
+def test_ruta_factura_maestra_sin_nada_subido_devuelve_none(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert ruta_factura_maestra(conn, 1, "Luz") is None
+
+
+def test_subir_factura_maestra_y_leerla(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "factura.pdf"
+    origen.write_text("x")
+
+    destino = subir_factura_maestra(conn, 5, "Luz", origen)
+
+    assert destino.name == "Luz (ID 5).pdf"
+    assert not origen.exists()
+    assert ruta_factura_maestra(conn, 5, "Luz") == destino
+
+
+def test_subir_factura_maestra_reemplaza_la_anterior(conn, tmp_path):
+    """Pedido explícito de la clienta: "no hace falta guardar todos, solo
+    con una es suficiente. Puedo reemplazar archivos subidos con alguno
+    nuevo" — borra la anterior (sea la extensión que sea) antes de
+    guardar la nueva."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "factura.pdf"
+    origen_1.write_text("x")
+    primera = subir_factura_maestra(conn, 5, "Luz", origen_1)
+
+    origen_2 = tmp_path / "factura.jpg"
+    origen_2.write_text("x")
+    segunda = subir_factura_maestra(conn, 5, "Luz", origen_2)
+
+    assert not primera.exists()
+    assert segunda.suffix == ".jpg"
+    assert ruta_factura_maestra(conn, 5, "Luz") == segunda
+    carpeta = carpeta_modulo_personal(conn, "Factura maestra")
+    assert len(list(carpeta.iterdir())) == 1
+
+
+def test_dos_conceptos_con_el_mismo_nombre_no_comparten_factura_maestra(conn, tmp_path):
+    """A diferencia de Comprobantes de pago, Factura maestra suma
+    `IdConcepto` al nombre de archivo — dos conceptos con el mismo
+    Nombre (bug real ya documentado en `sincronizar_gasto_operativo`)
+    nunca se pisan el archivo."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "factura1.pdf"
+    origen_1.write_text("x")
+    origen_2 = tmp_path / "factura2.pdf"
+    origen_2.write_text("x")
+
+    destino_1 = subir_factura_maestra(conn, 1, "Luz", origen_1)
+    destino_2 = subir_factura_maestra(conn, 2, "Luz", origen_2)
+
+    assert destino_1 != destino_2
+    assert destino_1.exists() and destino_2.exists()
+    assert ruta_factura_maestra(conn, 1, "Luz") == destino_1
+    assert ruta_factura_maestra(conn, 2, "Luz") == destino_2

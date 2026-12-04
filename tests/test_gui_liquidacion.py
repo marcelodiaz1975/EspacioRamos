@@ -384,7 +384,7 @@ def test_emitir_seleccionadas_persiste_liquidacion_y_genera_pdf(qtbot, conn, tmp
     # Carpeta "{código} - {apellido}" (sin Tratamiento/NombrePila cargados
     # para este profesional de prueba, default "Gómez") — ver
     # `app.negocio.archivos_generados.nombre_carpeta_profesional`.
-    assert (tmp_path / "Profesionales" / "R1 - Gómez" / fila["NombreArchivo"]).exists()
+    assert (tmp_path / "Sistema DF" / "Profesionales" / "R1 - Gómez" / fila["NombreArchivo"]).exists()
 
 
 def test_emitir_sin_seleccionados_no_emite(qtbot, conn, tmp_path):
@@ -773,7 +773,7 @@ def test_liquidaciones_simuladas_generar_crea_el_pdf_y_muestra_el_resultado(qtbo
 
     panel._generar()
 
-    carpeta = tmp_path / "Archivos varios" / "Liquidaciones simuladas"
+    carpeta = tmp_path / "Sistema DF" / "Archivos varios" / "Liquidaciones simuladas"
     archivos = list(carpeta.glob("*.pdf"))
     assert len(archivos) == 1
     assert "Liquidación simulada" in archivos[0].name

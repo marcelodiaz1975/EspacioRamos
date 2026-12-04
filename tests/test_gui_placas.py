@@ -1199,7 +1199,7 @@ def test_generar_pdf_genera_archivo_y_vacia_la_cola(qtbot, conn, tmp_path):
 
     pantalla._generar_pdf_impresion()
 
-    generados = list((tmp_path / "Archivos varios" / "Placas para imprimir").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Placas para imprimir").iterdir())
     assert len(generados) == 1
     assert generados[0].name.startswith("Placas para imprimir")
     assert pantalla.lista_impresion.count() == 0

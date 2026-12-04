@@ -1231,7 +1231,7 @@ def test_regenerar_si_corresponde_tambien_regenera_el_pdf(conn, consultorio, tmp
     assert nueva["EstadoEnvio"] == "Regenerada no enviada"
     assert nueva["NombreArchivo"] is not None
     assert nueva["NombreArchivo"] != "viejo.pdf"
-    assert (tmp_path / "Profesionales" / "R1 - Lo Veci" / nueva["NombreArchivo"]).exists()
+    assert (tmp_path / "Sistema DF" / "Profesionales" / "R1 - Lo Veci" / nueva["NombreArchivo"]).exists()
 
 
 def test_regenerar_si_corresponde_no_rompe_si_el_pdf_esta_bloqueado(conn, consultorio, tmp_path, monkeypatch):

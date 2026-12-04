@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -43,6 +45,14 @@ from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.orden_tabla import OrdenTabla
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
+from app.negocio.archivos_generados import (
+    descargar_comprobantes_pago,
+    eliminar_comprobantes_pago,
+    listar_comprobantes_pago,
+    ruta_factura_maestra,
+    subir_comprobante_pago,
+    subir_factura_maestra,
+)
 from app.negocio.control_pagos import (
     ESTADOS_INSTANCIA,
     TIPOS_AFECTACION,
@@ -273,7 +283,12 @@ class _DialogoEditarInstancia(QDialog):
     def __init__(self, conn: sqlite3.Connection, instancia: sqlite3.Row, parent=None, *, incluir_estado: bool = False):
         super().__init__(parent)
         self.setWindowTitle("Editar vencimiento, monto y estado" if incluir_estado else "Editar vencimiento y monto")
+        self.conn = conn
+        self.instancia = instancia
         self._es_tarjeta = es_medio_pago_tarjeta(instancia["MedioPago"])
+        concepto = obtener_repositorio(conn, "ConceptoControlPago").obtener(instancia["IdConcepto"])
+        self._nombre_concepto = concepto["Nombre"] if concepto else "?"
+        self._afectacion_concepto = texto_afectacion(conn, concepto) if concepto else "?"
         layout = QVBoxLayout(self)
 
         layout.addWidget(_titulo_campo("Vencimiento"))
@@ -311,6 +326,27 @@ class _DialogoEditarInstancia(QDialog):
         layout.addWidget(_titulo_campo("N° transacción (opcional)"))
         self.campo_numero_transaccion = QLineEdit(instancia["CampoLibre2"] or "")
         layout.addWidget(self.campo_numero_transaccion)
+
+        # Pedido explícito de la clienta ("Carpeta para comprobantes de
+        # pagos"): subir/descargar/eliminar el o los comprobantes de este
+        # período puntual — ninguno de los tres persiste nada en la base,
+        # se resuelven siempre escaneando la carpeta (ver el docstring de
+        # `app.negocio.archivos_generados`).
+        layout.addWidget(_titulo_campo("Comprobante de pago"))
+        self.etiqueta_comprobante = QLabel()
+        self.etiqueta_comprobante.setWordWrap(True)
+        layout.addWidget(self.etiqueta_comprobante)
+        self.boton_subir_comprobante = QPushButton("Subir comprobante de pago")
+        self.boton_descargar_comprobante = QPushButton("Descargar comprobante de pago")
+        self.boton_eliminar_comprobante = QPushButton("Eliminar comprobante de pago")
+        for boton in (self.boton_subir_comprobante, self.boton_descargar_comprobante, self.boton_eliminar_comprobante):
+            boton.setObjectName("botonSecundario")
+            boton.setFixedWidth(_ANCHO_CAMPO)
+            layout.addWidget(boton)
+        self.boton_subir_comprobante.clicked.connect(self._subir_comprobante)
+        self.boton_descargar_comprobante.clicked.connect(self._descargar_comprobante)
+        self.boton_eliminar_comprobante.clicked.connect(self._eliminar_comprobante)
+        self._actualizar_comprobante()
 
         self.combo_estado: QComboBox | None = None
         if incluir_estado:
@@ -366,6 +402,56 @@ class _DialogoEditarInstancia(QDialog):
     def estado(self) -> str | None:
         return self.combo_estado.currentData() if self.combo_estado is not None else None
 
+    def _comprobantes(self) -> list[Path]:
+        return listar_comprobantes_pago(
+            self.conn, self.instancia["Periodo"], self._nombre_concepto, self._afectacion_concepto,
+        )
+
+    def _actualizar_comprobante(self) -> None:
+        comprobantes = self._comprobantes()
+        if not comprobantes:
+            self.etiqueta_comprobante.setText("Sin comprobante cargado.")
+        elif len(comprobantes) == 1:
+            self.etiqueta_comprobante.setText(f"Comprobante cargado: {comprobantes[0].name}")
+        else:
+            nombres = ", ".join(c.name for c in comprobantes)
+            self.etiqueta_comprobante.setText(f"{len(comprobantes)} comprobantes cargados: {nombres}")
+        hay_comprobantes = bool(comprobantes)
+        self.boton_descargar_comprobante.setEnabled(hay_comprobantes)
+        self.boton_eliminar_comprobante.setEnabled(hay_comprobantes)
+
+    def _subir_comprobante(self) -> None:
+        ruta, _ = QFileDialog.getOpenFileName(self, "Elegir comprobante de pago")
+        if not ruta:
+            return
+        try:
+            subir_comprobante_pago(
+                self.conn, self.instancia["Periodo"], self._nombre_concepto, self._afectacion_concepto, Path(ruta),
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Comprobante de pago", str(error))
+            return
+        self._actualizar_comprobante()
+
+    def _descargar_comprobante(self) -> None:
+        carpeta = QFileDialog.getExistingDirectory(self, "Elegir carpeta de destino")
+        if not carpeta:
+            return
+        descargar_comprobantes_pago(
+            self.conn, self.instancia["Periodo"], self._nombre_concepto, self._afectacion_concepto, Path(carpeta),
+        )
+        QMessageBox.information(self, "Comprobante de pago", "Comprobante(s) descargado(s) con éxito.")
+
+    def _eliminar_comprobante(self) -> None:
+        respuesta = QMessageBox.question(
+            self, "Comprobante de pago", "¿Eliminar el/los comprobante(s) de pago de este período?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        eliminar_comprobantes_pago(self.conn, self.instancia["Periodo"], self._nombre_concepto, self._afectacion_concepto)
+        self._actualizar_comprobante()
+
 
 class _DialogoEditarConcepto(QDialog):
     """Editar los datos del concepto en sí (Nombre/Categoría/Afectación/
@@ -376,6 +462,7 @@ class _DialogoEditarConcepto(QDialog):
     def __init__(self, conn: sqlite3.Connection, concepto: sqlite3.Row, parent=None):
         super().__init__(parent)
         self.conn = conn
+        self._id_concepto = concepto["IdConcepto"]
         self.setWindowTitle("Editar concepto")
         layout = QVBoxLayout(self)
 
@@ -418,6 +505,24 @@ class _DialogoEditarConcepto(QDialog):
             self.combo_medio_pago.setCurrentText(concepto["MedioPagoSugerido"])
         layout.addWidget(self.combo_medio_pago)
 
+        # Pedido explícito de la clienta: "vamos a subir un único archivo
+        # que va a servir de referencia del servicio o cargo que se está
+        # abonando... puedo reemplazar archivos subidos con alguno nuevo"
+        # — a diferencia de Comprobantes de pago (varios archivos por
+        # período), es UN único archivo por concepto que se reemplaza al
+        # subir uno nuevo (ver `subir_factura_maestra`), así que no hace
+        # falta un botón de "Eliminar" aparte.
+        layout.addWidget(_titulo_campo("Factura maestra"))
+        self.etiqueta_factura_maestra = QLabel()
+        self.etiqueta_factura_maestra.setWordWrap(True)
+        layout.addWidget(self.etiqueta_factura_maestra)
+        self.boton_subir_factura_maestra = QPushButton("Subir factura maestra")
+        self.boton_subir_factura_maestra.setObjectName("botonSecundario")
+        self.boton_subir_factura_maestra.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_subir_factura_maestra.clicked.connect(self._subir_factura_maestra)
+        layout.addWidget(self.boton_subir_factura_maestra)
+        self._actualizar_factura_maestra()
+
         botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         botones.accepted.connect(self.accept)
         botones.rejected.connect(self.reject)
@@ -425,6 +530,23 @@ class _DialogoEditarConcepto(QDialog):
 
     def _actualizar_detalle(self) -> None:
         _actualizar_combo_detalle_afectacion(self.conn, self.combo_tipo_afectacion, self.combo_detalle_afectacion)
+
+    def _actualizar_factura_maestra(self) -> None:
+        ruta = ruta_factura_maestra(self.conn, self._id_concepto, self.campo_nombre.text().strip())
+        self.etiqueta_factura_maestra.setText(
+            f"Archivo cargado: {ruta.name}" if ruta is not None else "Sin archivo cargado.",
+        )
+
+    def _subir_factura_maestra(self) -> None:
+        ruta, _ = QFileDialog.getOpenFileName(self, "Elegir factura maestra")
+        if not ruta:
+            return
+        try:
+            subir_factura_maestra(self.conn, self._id_concepto, self.campo_nombre.text().strip(), Path(ruta))
+        except ValueError as error:
+            QMessageBox.warning(self, "Factura maestra", str(error))
+            return
+        self._actualizar_factura_maestra()
 
     def valores(self) -> dict:
         valores = {

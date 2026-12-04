@@ -944,8 +944,8 @@ def test_cambiar_codigo_registra_historial_y_renombra_carpeta(qtbot, conn, tmp_p
     )
     # Carpeta "{código} - {apellido}" (sin Tratamiento/NombrePila cargados
     # en este profesional de prueba) — ver `nombre_carpeta_profesional`.
-    (tmp_path / "Profesionales" / "R3 - Ramos").mkdir(parents=True)
-    (tmp_path / "Profesionales" / "R3 - Ramos" / "2026-08 - Liquidación Ramos.pdf").write_text("x")
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos").mkdir(parents=True)
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "2026-08 - Liquidación Ramos.pdf").write_text("x")
     conn.commit()
 
     pantalla = _PanelProfesionales(conn)
@@ -979,8 +979,8 @@ def test_cambiar_codigo_registra_historial_y_renombra_carpeta(qtbot, conn, tmp_p
     # "Coach" fantasma que el profesional nunca eligió), así que
     # "Tratamiento" no tiene nada para sugerir y la carpeta nueva queda
     # sin ese prefijo.
-    assert (tmp_path / "Profesionales" / "X1 - Ramos" / "2026-08 - Liquidación Ramos.pdf").exists()
-    assert not (tmp_path / "Profesionales" / "R3 - Ramos").exists()
+    assert (tmp_path / "Sistema DF" / "Profesionales" / "X1 - Ramos" / "2026-08 - Liquidación Ramos.pdf").exists()
+    assert not (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos").exists()
 
 
 def test_editar_plazo_pago_extendido_regenera_liquidacion_enviada(qtbot, conn, monkeypatch):
@@ -1170,8 +1170,8 @@ def test_editar_profesional_con_plazo_pago_extendido_cargado_lo_muestra(qtbot, c
 def test_seleccionar_profesional_muestra_su_documentacion(qtbot, conn, tmp_path):
     conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
-    (tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación").mkdir(parents=True)
-    (tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación" / "dni.pdf").write_text("x")
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación").mkdir(parents=True)
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación" / "dni.pdf").write_text("x")
     conn.commit()
 
     pantalla = _PanelProfesionales(conn)
@@ -1213,7 +1213,7 @@ def test_agregar_documento_lo_copia_y_lo_lista(qtbot, conn, tmp_path, monkeypatc
     # primera de la lista, "DNI completo" — mockeada por defecto), no
     # con el nombre original.
     assert pantalla.lista_documentos.item(0).text() == "DNI completo.pdf"
-    assert (tmp_path / "base" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
+    assert (tmp_path / "base" / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
 
 
 def test_agregar_documento_pregunta_por_defecto_si_borrar_el_original_y_lo_borra(qtbot, conn, tmp_path, monkeypatch):
@@ -1282,7 +1282,7 @@ def test_eliminar_documento(qtbot, conn, tmp_path, monkeypatch):
     pantalla._eliminar_documento()
 
     assert pantalla.lista_documentos.count() == 0
-    assert not (tmp_path / "base" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
+    assert not (tmp_path / "base" / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
 
 
 def test_agregar_documento_elige_categoria_del_dialogo(qtbot, conn, tmp_path, monkeypatch):
@@ -1426,8 +1426,8 @@ def test_pantalla_profesionales_titulo_documentacion_sin_seleccionado(qtbot, con
 def test_vista_previa_arranca_con_el_texto_de_ayuda_y_sin_seleccion_vuelve_a_el(qtbot, conn, tmp_path):
     conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
-    (tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación").mkdir(parents=True)
-    (tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación" / "notas.txt").write_text("x")
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación").mkdir(parents=True)
+    (tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación" / "notas.txt").write_text("x")
     conn.commit()
 
     pantalla = _PanelProfesionales(conn)
@@ -1447,7 +1447,7 @@ def test_vista_previa_arranca_con_el_texto_de_ayuda_y_sin_seleccion_vuelve_a_el(
 def test_vista_previa_de_imagen_muestra_el_pixmap(qtbot, conn, tmp_path):
     conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
-    carpeta = tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación"
+    carpeta = tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación"
     carpeta.mkdir(parents=True)
     ruta_imagen = carpeta / "foto.png"
     QPixmap(20, 20).save(str(ruta_imagen))
@@ -1466,7 +1466,7 @@ def test_cambiar_de_profesional_actualiza_la_vista_previa(qtbot, conn, tmp_path)
     conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
     obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Lo Veci", IdCodigo="R4")
-    carpeta = tmp_path / "Profesionales" / "R3 - Ramos" / "Documentación"
+    carpeta = tmp_path / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación"
     carpeta.mkdir(parents=True)
     QPixmap(20, 20).save(str(carpeta / "foto.png"))
     conn.commit()
