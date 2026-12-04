@@ -34,9 +34,40 @@ def test_pantalla_tiene_dos_solapas_en_el_orden_esperado(qtbot, conn):
 
 # -------------------------------------------------------------------- Ingreso de datos
 
+def test_agregar_a_base_queda_debajo_del_combo_de_busqueda(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregar nuevo a la base" pasa a
+    ir debajo del campo de búsqueda (antes a su lado, en la misma
+    fila)."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.boton_agregar_a_base.y() > panel.combo_busqueda.y()
+    # Misma columna (mismo "x"), no al costado.
+    assert panel.boton_agregar_a_base.x() == panel.combo_busqueda.x()
+
+
+def test_tabla_de_ingreso_de_datos_queda_a_la_derecha_del_formulario(qtbot, conn):
+    """Pedido explícito de la clienta: la tabla pasa a vivir a la
+    derecha de la primera columna (antes quedaba abajo de todo el
+    formulario)."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.tabla.x() > panel.combo_busqueda.x() + panel.combo_busqueda.width()
+    assert panel.tabla.y() <= panel.combo_busqueda.y()
+
+
 def test_buscar_profesional_precarga_nombre_cuit_y_relacion(qtbot, conn):
+    """El nombre mostrado en la búsqueda se arma desde Tratamiento/
+    NombrePila/Apellido, no desde `NombreCompleto` (texto libre, puede
+    quedar incompleto) — ver `nombre_profesional_facturacion`."""
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", NombreCompleto="Lic. Ana Gómez", CUIT="27123456783",
+        CategoriaProfesional="R", Tratamiento="Lic.", NombrePila="Ana", Apellido="Gómez",
+        NombreCompleto="Ana", CUIT="27123456783",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -54,7 +85,7 @@ def test_buscar_profesional_precarga_nombre_cuit_y_relacion(qtbot, conn):
 
 def test_buscar_persona_precarga_nombre_cuit_y_su_propia_relacion(qtbot, conn):
     obtener_repositorio(conn, "PersonaFamilia").crear(
-        Nombre="Paciente de Celeste", CUIT="20123456789", Relacion="Paciente de mi mujer",
+        Nombre="Paciente de Celeste", CUIT="20123456789", Relacion="Paciente de Celeste",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -67,7 +98,7 @@ def test_buscar_persona_precarga_nombre_cuit_y_su_propia_relacion(qtbot, conn):
 
     assert panel.campo_nombre.text() == "Paciente de Celeste"
     assert panel.campo_cuit.text() == "20123456789"
-    assert panel.combo_relacion.currentText() == "Paciente de mi mujer"
+    assert panel.combo_relacion.currentText() == "Paciente de Celeste"
 
 
 def test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda(qtbot, conn, monkeypatch):
@@ -96,7 +127,7 @@ def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
     panel = pantalla.panel_ingreso_datos
     panel.campo_nombre.setText("Juan Pérez")
     panel.campo_cuit.setText("20-12345678-9")
-    panel.combo_relacion.setCurrentText("Paciente de mi mujer")
+    panel.combo_relacion.setCurrentText("Paciente de Celeste")
     panel.combo_titular.setCurrentText("Celeste - CA Banco Macro")
     panel.spin_importe.setValue(15000)
 
@@ -319,6 +350,35 @@ def test_boton_concepto_copia_el_texto_resuelto_de_la_fila_automatica(qtbot, con
 
     anio, mes = periodo.split("-")
     assert QGuiApplication.clipboard().text() == f"Servicios profesionales período {mes}-{anio}"
+
+
+def test_exportar_pdf_genera_archivo_en_la_carpeta_de_la_seccion(qtbot, conn, tmp_path):
+    """Pedido explícito de la clienta: el botón "Exportar a PDF" genera
+    el documento dentro de "Módulo personal y familiar/Facturación
+    mensual", con el nombre "{periodo filtrado} - Facturación
+    mensual.pdf"."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+
+    panel._exportar_pdf()
+
+    ruta_esperada = tmp_path / "Módulo personal y familiar" / "Facturación mensual" / f"{periodo} - Facturación mensual.pdf"
+    assert ruta_esperada.exists()
+
+
+def test_exportar_pdf_sin_carpeta_base_avisa_sin_romper(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._exportar_pdf()  # no debe lanzar ninguna excepción
 
 
 def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):

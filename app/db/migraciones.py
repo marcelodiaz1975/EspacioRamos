@@ -807,6 +807,35 @@ def _renombrar_medio_pago_y_cuenta_receptora(conn: sqlite3.Connection) -> None:
             )
 
 
+def _renombrar_relacion_paciente_de_celeste(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: la Relación "Paciente de mi mujer"
+    (seed inicial de "Facturación mensual") pasa a llamarse "Paciente de
+    Celeste" — mismo nombre de pila que ya usan "Medio de pago"/"Cuenta
+    receptora" (`_renombrar_medio_pago_y_cuenta_receptora`). Actualiza
+    `ListasEditables.Valor` (lo que ofrece el combo) y el texto plano ya
+    guardado en `PersonaFamilia.Relacion`/`RegistroFacturacionMensual.
+    Relacion` (ninguna de las dos es una referencia a `ListasEditables`,
+    mismo motivo que esa función hermana) — sin actualizar esas dos
+    columnas, un registro ya cargado con el valor viejo quedaría
+    mostrando "Paciente de mi mujer" para siempre. Naturalmente
+    idempotente: una vez renombrado, el valor viejo ya no existe para
+    que el UPDATE vuelva a encontrarlo."""
+    valor_viejo, valor_nuevo = "Paciente de mi mujer", "Paciente de Celeste"
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ListasEditables'").fetchone():
+        conn.execute(
+            "UPDATE ListasEditables SET Valor = ? WHERE TipoLista = 'RelacionFacturacionMensual' AND Valor = ?",
+            (valor_nuevo, valor_viejo),
+        )
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'").fetchone():
+        conn.execute("UPDATE PersonaFamilia SET Relacion = ? WHERE Relacion = ?", (valor_nuevo, valor_viejo))
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'RegistroFacturacionMensual'"
+    ).fetchone():
+        conn.execute(
+            "UPDATE RegistroFacturacionMensual SET Relacion = ? WHERE Relacion = ?", (valor_nuevo, valor_viejo),
+        )
+
+
 def _precargar_listas_control_pagos(conn: sqlite3.Connection) -> None:
     """Módulo extendido ME1 ("Control de pagos"/"Facturación mensual"):
     las categorías/medios de pago/relaciones que pasó la clienta para
@@ -950,6 +979,7 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _inicializar_valor_aislada_al_momento_de_la_reserva(conn)
     _recalcular_valor_aislada_de_aumentos_ya_aplicados(conn)
     _renombrar_medio_pago_y_cuenta_receptora(conn)
+    _renombrar_relacion_paciente_de_celeste(conn)
     _precargar_listas_control_pagos(conn)
     _revertir_correccion_saldos_cruzados(conn)
     conn.commit()

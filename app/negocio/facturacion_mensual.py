@@ -57,6 +57,21 @@ def texto_concepto_facturar(plantilla: str | None, periodo: str) -> str:
     return plantilla.replace("{mm-yyyy}", f"{mes}-{anio}")
 
 
+def nombre_profesional_facturacion(fila: sqlite3.Row) -> str:
+    """Bug real reportado por la clienta: tanto la búsqueda de "Ingreso de
+    datos" como una fila automática de "Listado por período" mostraban
+    `Profesional.NombreCompleto` tal cual — un campo de texto libre que la
+    clienta llena a mano en la ficha y que puede quedar incompleto (ej.
+    "Myrian" para R54, en vez de "Lic. Myrian Castro"). El resto del
+    sistema (selectores de profesional, `_texto_profesional` en
+    `reservas.py`) nunca usa ese campo para mostrar un nombre — siempre
+    arma "{Tratamiento} {NombrePila} {Apellido}". Esta función aplica el
+    mismo criterio acá, cayendo a `NombreCompleto` solo si los tres campos
+    estructurados están vacíos (ficha todavía incompleta)."""
+    partes = [p for p in (fila["Tratamiento"], fila["NombrePila"], fila["Apellido"]) if p]
+    return " ".join(partes) if partes else (fila["NombreCompleto"] or "")
+
+
 def cuit_sin_guiones(cuit: str | None) -> str:
     """El botón "CUIT" copia el valor al portapapeles sin guiones —
     `normalizar_cuit` (sección 3.4) ya lo guarda así en la base, esto es
@@ -146,7 +161,7 @@ def _fila_desde_instancia(conn: sqlite3.Connection, instancia: sqlite3.Row) -> F
         return None
     relacion = "Profesional del espacio" if instancia["OrigenTipo"] == "Profesional" else origen["Relacion"]
     concepto = texto_concepto_facturar(origen["ConceptoAFacturar"], instancia["Periodo"])
-    nombre = origen["NombreCompleto"] if instancia["OrigenTipo"] == "Profesional" else origen["Nombre"]
+    nombre = nombre_profesional_facturacion(origen) if instancia["OrigenTipo"] == "Profesional" else origen["Nombre"]
     return FilaFacturacion(
         tipo="auto", id=instancia["IdInstanciaFacturacion"], fecha=None,
         nombre_completo=nombre or "?", cuit=origen["CUIT"], relacion=relacion,

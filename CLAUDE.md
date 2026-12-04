@@ -1385,3 +1385,213 @@ alerta` — monkeypatch de `QMessageBox.information` capturando llamadas);
 alerta_de_exito`). pyflakes limpio en los cuatro archivos. Suite de
 `test_gui_llaves.py`/`test_gui_novedades.py`: 257 passed.
 
+## Sonido de sistema: el "plium" que persiste con el check destildado es el beep nativo de Windows
+
+Pregunta explícita de la clienta:
+
+> "A pesar el de check destildado en la configuración, me sigue
+> haciendo el sonido por defecto del sistema. No se si ese sonido forma
+> parte de Windows o del sistema en sí, pero te hago el comentario."
+
+Investigado contra `_efectos_a_reproducir` (`app/gui/widgets/sonidos.
+py`, ronda anterior): con el check "Mantener también el sonido por
+defecto" DESTILDADO y un sonido propio cargado, la función devuelve
+ÚNICAMENTE el efecto propio — el default embebido (que solo existe para
+el tipo Éxito) ni se evalúa. Confirmado leyendo el código línea por
+línea, no hay ningún otro lugar del sistema que reproduzca un sonido por
+fuera de este mecanismo (ver el docstring del módulo, auditado en la
+ronda de "mantener default"). Con el check apagado, el sistema reproduce
+UN solo sonido genuino por vez — el que la clienta sigue escuchando de
+más es, por descarte, el beep nativo de Windows (`MessageBeep`/el
+esquema de "Sonidos" de Windows asociado a los íconos Asterisco/
+Exclamación/Alto crítico/Pregunta), que el estilo visual "Windows
+Vista" de Qt dispara solo al dibujar el ícono de un `QMessageBox` — por
+fuera de Qt/esta app, sin ningún flag que lo desactive desde el código.
+Ya documentado como hipótesis en CLAUDE.md (ronda "Sonido de sistema:
+elegir si se mantiene...", caso 2) antes de esta confirmación.
+
+Dos caminos, ninguno aplicado todavía (a definir con la clienta):
+1. **Desde Windows** (inmediato, sin tocar la app): Panel de control →
+   Sonido → solapa "Sonidos" → en "Eventos de programa" buscar
+   "Asterisco"/"Exclamación"/"Alto crítico"/"Pregunta" (los cuatro
+   eventos del sistema que Windows asocia a esos íconos) y poner cada
+   uno en "(Ninguno)".
+2. **Desde la app** (cambio de arquitectura más grande, no entra en
+   esta ronda): reemplazar los cuatro `QMessageBox.information/
+   critical/warning/question` por un diálogo propio sin ícono nativo
+   (`QMessageBox.Icon.NoIcon` evita el beep, a costa de perder la
+   distinción visual por ícono en todos los carteles del sistema).
+
+Ningún cambio de código en esta ronda — queda pendiente de que la
+clienta confirme si prefiere resolverlo por Windows o pedir la opción 2.
+
+## Carga y control: el botón de factura maestra vive en "Editar concepto", no en "Editar registro"
+
+Pregunta explícita de la clienta:
+
+> "No encuentro el botón en el cuadro de diálogo para subir la factura
+> 'maestra' si es que quiero hacerlo de algún item en especial, avisame
+> si es porque no se implementó o no se entendió el tema."
+
+Confirmado contra el código (`app/gui/pantallas/control_pagos.py`): SÍ
+está implementado — "Factura maestra" es por CONCEPTO (no por
+período/registro puntual, ver el docstring de "Comprobantes de pago y
+Factura maestra" más arriba), así que su botón "Subir factura maestra"
+vive en `_DialogoEditarConcepto` (el diálogo que abre "Editar concepto
+seleccionado", columna de botones de la izquierda de "Carga y control")
+— NO en `_DialogoEditarInstancia` (el que abre "Editar registro" sobre
+una fila puntual de la tabla, que solo tiene los tres botones de
+"Comprobante de pago", por período). El malentendido más probable:
+buscarlo desde "Editar registro" en vez de "Editar concepto seleccionado".
+
+Ningún cambio de código — se le aclara a la clienta dónde está.
+
+## Rutas de los archivos: aplanar "Archivos varios" al nivel de "Profesionales"
+
+Pedido explícito de la clienta (arrepentimiento sobre "Rutas de los
+archivos", la ronda anterior que introdujo esta carpeta intermedia):
+
+> "Perdón pero me arrepentí de algo..! Quisiera que dentro de la ruta
+> 'Espacio Ramos Consultorios' estén todas las carpetas a la par de
+> 'Profesionales', es decir todo el contenido de 'Archivos varios'
+> bajarlo a ese nivel, y esa carpeta ('Archivos varios') eliminarla.
+> Habría que tomar las precauciones del caso que tomamos antes para el
+> primer ingreso y todo eso, para que también reconozca los archivos
+> que ya están cargados dentro del sistema."
+
+Estructura resultante (ver el docstring de `app/negocio/archivos_
+generados.py`): `{base}/{Espacio}/Propuesta|Disponibilidad|Oferta|
+Placas|Manual|Imagenes/.../Liquidaciones simuladas`, todas a la par de
+`Profesionales` — ya no hay ningún nivel "Archivos varios" en el medio.
+
+**Implementado con las mismas precauciones que "Rutas de los
+archivos"**: `_aplanar_archivos_varios(conn, base_espacio)` nueva —
+mueve cada subcarpeta de "Archivos varios" (con `_mover_contenido_
+carpeta`, resiliente a bloqueos de Windows y que de rebote actualiza
+`Imagen.RutaArchivo` de cualquier imagen ya cargada bajo esa carpeta) y
+borra "Archivos varios" al final si quedó vacía — si alguna subcarpeta
+sigue bloqueada, no impide que las demás se aplanen, y "Archivos
+varios" no se borra todavía (se reintenta sola en el próximo arranque).
+Se llama desde `migrar_estructura_espacio`, en cada arranque, DESPUÉS
+de mover "Archivos varios" entero dentro de "{Espacio}" — mismo
+criterio de "corre sola, sin tocar nada a mano" que toda migración de
+este módulo.
+
+Simplificaciones de rebote, ahora que el destino final vuelve a ser el
+mismo nivel que usaban las rondas más viejas (antes de que existiera
+"Archivos varios"): `carpeta_archivos_varios`/`carpeta_imagenes`/
+`carpeta_liquidaciones_simuladas` ya no necesitan ninguna migración
+PROPIA (`migrar_estructura_espacio` + `_aplanar_archivos_varios` ya
+corrieron para cuando se llaman) — se simplifican a un simple `mkdir`.
+`_migrar_carpeta_imagenes_al_nivel_viejo` (que movía "{Espacio}/
+Imagenes" suelta hacia "Archivos varios/Imagenes") se elimina por
+completo: su destino de siempre es ahora, literalmente, el mismo lugar
+que el origen que buscaba migrar, así que había quedado en un no-op.
+
+Tests actualizados: `tests/test_archivos_generados.py` (todas las
+rutas esperadas, sin "Archivos varios" en el medio; se sacan 3 tests
+que quedaron sin sentido con el cambio — probaban exactamente la
+migración hacia "Archivos varios" que ahora se revierte — y se suma
+`test_aplanar_archivos_varios_no_rompe_si_una_subcarpeta_no_se_mueve`,
+mismo criterio de resiliencia que el resto del módulo, acá para el
+propio paso de aplanado), `tests/test_catalogos.py`, `tests/test_
+avance_mes.py`, `tests/test_gui_oferta.py`, `tests/test_gui_
+liquidacion.py`, `tests/test_gui_imagenes.py`, `tests/test_gui_
+placas.py`, `tests/test_gui_archivos_varios.py`. pyflakes limpio en
+todos los archivos tocados. Suite completa: sin regresiones nuevas más
+allá de los 10 fallos ya documentados del sandbox/contenedor.
+
+Pendiente de confirmar con la clienta (preguntado, sin bug encontrado):
+"Observación aparte, creo que no me tomó antes el cambio de ruta del
+logo" — revisado el flujo completo de guardado de "Ruta del logo" en
+Configuración general (`_CampoRuta`, `_PanelCampos.actualizar`/
+`_guardar`): se guarda y se relee exactamente igual que cualquier otro
+campo de texto, sin ninguna lógica especial ni validación que pudiera
+bloquearlo en silencio — no se encontró ningún bug. La explicación más
+probable es simplemente no haber tocado "Guardar" después de elegir el
+archivo nuevo con el botón "Elegir". A confirmar con la clienta la
+próxima vez que lo intente.
+
+## Facturación mensual: siete ajustes sobre la pantalla nueva
+
+Pedidos explícitos de la clienta, todos sobre la pantalla cerrada en la
+ronda anterior:
+
+1. **Búsqueda muestra el nombre armado, no `NombreCompleto`.** "Para
+   buscar de la base que me traiga el tratamiento mas el nombre de pila
+   (no completo) mas el apellido, es decir no solamente como caso
+   testigo 'Myrian' de R54 sino 'Lic. Myrian Castro'." Bug real: tanto
+   la búsqueda de "Ingreso de datos" como una fila automática de
+   "Listado por período" mostraban `Profesional.NombreCompleto` tal
+   cual — un campo de texto libre que la clienta llena a mano y puede
+   quedar incompleto, a diferencia del resto del sistema (selectores de
+   profesional, `_texto_profesional` de `reservas.py`), que arma
+   siempre "{Tratamiento} {NombrePila} {Apellido}". `nombre_profesional_
+   facturacion(fila)` nueva (`app/negocio/facturacion_mensual.py`) aplica
+   ese mismo criterio, cayendo a `NombreCompleto` solo si los tres
+   campos estructurados están vacíos — usada en `_opciones_busqueda`/
+   `_precargar_desde_busqueda` (GUI) y en `_fila_desde_instancia`
+   (mismo bug, mismo origen, corregido de rebote para que una fila
+   automática de Profesional muestre lo mismo que la búsqueda).
+2. **Dónde se guardan los agregados desde "Agregar nuevo a la base".**
+   Pregunta de la clienta, respondida sin cambio de código: en
+   `PersonaFamilia` — el mismo catálogo "Personas" que ya usa Control de
+   pagos (ver "Facturación mensual (en curso)" más arriba, decisión de
+   reusar esa tabla como "BD paralela").
+3. **Relación "Paciente de mi mujer" → "Paciente de Celeste".** Seed
+   (`app/db/seed.py`) actualizado; migración nueva
+   `_renombrar_relacion_paciente_de_celeste` (`app/db/migraciones.py`,
+   mismo patrón que `_renombrar_medio_pago_y_cuenta_receptora`) renombra
+   el valor ya sembrado en `ListasEditables` y el texto plano ya
+   guardado en `PersonaFamilia.Relacion`/`RegistroFacturacionMensual.
+   Relacion` de registros reales ya cargados (ninguna de las dos es una
+   referencia a `ListasEditables`) — sin esto, un registro viejo
+   quedaría mostrando el nombre anterior para siempre.
+4. **"Agregar nuevo a la base" debajo del campo de búsqueda**, no al
+   costado — sigue el resto del formulario (Fecha, Nombre, etc.) debajo
+   de los dos.
+5. **Foco de arriba hacia abajo**: ya coincidía con el nuevo orden
+   visual (combo_busqueda → boton_agregar_a_base → resto del
+   formulario), confirmado sin necesidad de reordenar la cadena.
+6. **Tabla de "Ingreso de datos" a la derecha de la primera columna.**
+   `_PanelIngresoDatos._armar_ui` pasa de una única columna vertical
+   (formulario + tabla apilados) a un `QHBoxLayout` con panel izquierdo
+   de ancho fijo (`objectName="panelSolapa"`, regla general de
+   CLAUDE.md) y la tabla a la derecha con `stretch=1` — columnas "Nombre
+   completo"/"Titular cuenta receptora" en `Stretch`, el resto
+   `ResizeToContents`, aprovechando el ancho disponible.
+7. **"Listado por período": anchos de columna + "Exportar a PDF".**
+   Mismo criterio de `Stretch`/`ResizeToContents` que el punto 6 en la
+   tabla de 12 columnas (7 de datos + 5 de botones). Los dos filtros
+   (`Período`/`Titular cuenta receptora`) pasan a un ancho fijo más
+   chico (`_ANCHO_CAMPO_FILTRO`, 180px) para que entre, en la misma
+   línea, un tercer elemento: el botón `botonSecundario` "Exportar a
+   PDF" — genera `app/pdf/facturacion_mensual_pdf.py` (nuevo, mismo
+   patrón de `crear_documento`/`encabezado`/`construir_sin_saltos` que
+   el resto de los PDFs del sistema) con `self._filas` tal cual están
+   filtradas en ese momento (período + titular), guardado en
+   `carpeta_facturacion_mensual(conn)` (nueva, `app/negocio/archivos_
+   generados.py` — "Módulo personal y familiar/Facturación mensual",
+   carpeta única, mismo criterio que "Factura maestra") con el nombre
+   pedido "{yyyy-mm} - Facturación mensual.pdf" — sobrescribe cualquier
+   PDF ya generado con ese mismo nombre, mismo criterio que Propuesta/
+   Disponibilidad.
+
+Tests nuevos/actualizados: `tests/test_facturacion_mensual.py`
+(`nombre_profesional_facturacion`, fila automática con `NombreCompleto`
+puesto a un valor DISTINTO del armado para confirmar la prioridad);
+`tests/test_gui_facturacion_mensual.py` (búsqueda con el nombre armado,
+posición de "Agregar nuevo a la base"/tabla, exportar a PDF con y sin
+carpeta base configurada); `tests/test_pdf_facturacion_mensual.py`
+(nuevo, 4 tests: nombre de archivo, PDF vacío, datos de una fila,
+sobrescritura); `tests/test_migraciones.py` (rename de la Relación,
+con su test de idempotencia); `tests/test_catalogos.py` (literal de
+test actualizado). pyflakes limpio en los ocho archivos tocados.
+Captura de pantalla (Qt offscreen) de las dos solapas confirmada antes
+de cerrar la ronda. Suite de `test_gui_facturacion_mensual.py`/`test_
+facturacion_mensual.py`/`test_pdf_facturacion_mensual.py`/`test_
+catalogos.py`/`test_profesionales.py`/`test_migraciones.py`/`test_
+control_pagos.py`/`test_gui_control_pagos.py`: 351 passed, 1 failed —
+el 1 es el ya documentado de calibración de fuentes del sandbox, ajeno
+a esta ronda.
+

@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -60,6 +61,7 @@ from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
 from app.negocio.dias import fecha_actual, periodo_actual, periodo_anterior
+from app.negocio.archivos_generados import carpeta_facturacion_mensual
 from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
@@ -68,13 +70,16 @@ from app.negocio.facturacion_mensual import (
     facturar,
     generar_instancias_facturacion,
     listar_facturacion,
+    nombre_profesional_facturacion,
 )
 from app.negocio.listas_editables import opciones_lista
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.validaciones import es_cuit_valido
+from app.pdf.facturacion_mensual_pdf import generar_pdf_facturacion_mensual
 from app.repositorio.registro import obtener_repositorio
 
 _ANCHO_CAMPO = 260
+_ANCHO_CAMPO_FILTRO = 180
 _FORMATO_FECHA = "ddd dd-MM-yyyy"
 
 # Sentinel para "Todos" en el filtro de Titular (ver "Filtros que solo
@@ -156,7 +161,7 @@ class _DialogoAgregarPersonaRapido(QDialog):
 def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
     opciones = [(None, "(elegir de la base)")]
     for p in obtener_repositorio(conn, "Profesional").listar():
-        nombre = p["NombreCompleto"] or " ".join(x for x in (p["Tratamiento"], p["NombrePila"], p["Apellido"]) if x)
+        nombre = nombre_profesional_facturacion(p)
         etiqueta = f"{nombre} - CUIT {p['CUIT']}" if p["CUIT"] else (nombre or f"Profesional #{p['IdProfesional']}")
         opciones.append((("Profesional", p["IdProfesional"]), etiqueta))
     for persona in obtener_repositorio(conn, "PersonaFamilia").listar():
@@ -182,20 +187,35 @@ class _PanelIngresoDatos(QWidget):
         self.combo_busqueda.setFocus()
 
     def _armar_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        # Pedido explícito de la clienta: la tabla pasa a vivir a la
+        # derecha de la primera columna (antes quedaba abajo de todo el
+        # formulario) — panel izquierdo de ancho fijo con la búsqueda y
+        # el formulario, tabla a la derecha aprovechando el resto del
+        # ancho disponible. `objectName="panelSolapa"` en el widget
+        # intermedio (regla general de CLAUDE.md: cualquier contenedor
+        # dentro de la solapa activa tiene que quedar del mismo tono
+        # claro, no el gris default de Qt).
+        layout_externo = QHBoxLayout(self)
+        panel_izquierda = QWidget()
+        panel_izquierda.setObjectName("panelSolapa")
+        layout = QVBoxLayout(panel_izquierda)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         layout.addWidget(_titulo_campo("Buscar profesional o persona (por CUIT o nombre)"))
-        fila_busqueda = QHBoxLayout()
         self.combo_busqueda = QComboBox()
         self.combo_busqueda.setFixedWidth(_ANCHO_CAMPO)
         habilitar_busqueda_profesional(self.combo_busqueda)
         self.combo_busqueda.activated.connect(self._precargar_desde_busqueda)
-        fila_busqueda.addWidget(self.combo_busqueda)
+        layout.addWidget(self.combo_busqueda)
+
+        # Pedido explícito de la clienta: "Agregar nuevo a la base" pasa
+        # a ir debajo del campo de búsqueda (antes a su lado, en la
+        # misma fila) — después sigue el resto del formulario.
         self.boton_agregar_a_base = QPushButton("Agregar nuevo a la base")
         self.boton_agregar_a_base.setObjectName("botonSecundario")
+        self.boton_agregar_a_base.setFixedWidth(_ANCHO_CAMPO)
         self.boton_agregar_a_base.clicked.connect(self._agregar_a_base)
-        fila_busqueda.addWidget(self.boton_agregar_a_base)
-        layout.addLayout(fila_busqueda)
+        layout.addWidget(self.boton_agregar_a_base)
 
         layout.addWidget(_titulo_campo("Fecha"))
         self.campo_fecha = _campo_fecha_transferencia(self.conn)
@@ -248,13 +268,24 @@ class _PanelIngresoDatos(QWidget):
         self.boton_eliminar.setFixedWidth(_ANCHO_CAMPO)
         self.boton_eliminar.clicked.connect(self._eliminar)
         layout.addWidget(self.boton_eliminar)
+        layout.addStretch(1)
+        layout_externo.addWidget(panel_izquierda)
 
         self.tabla = QTableWidget(0, 7)
         self.tabla.setHorizontalHeaderLabels(
             ["Fecha", "Nombre completo", "CUIT", "Relación", "Titular cuenta receptora", "Importe", "Estado"],
         )
         self.tabla.itemSelectionChanged.connect(self._seleccionar_fila)
-        layout.addWidget(self.tabla, stretch=1)
+        # Pedido explícito de la clienta: aprovechar el ancho disponible
+        # de la pantalla — "Nombre completo"/"Titular cuenta receptora"
+        # (las columnas de texto más variable) se estiran, el resto
+        # queda al ancho justo de su contenido.
+        header = self.tabla.horizontalHeader()
+        for columna in (self._COL_NOMBRE, self._COL_TITULAR):
+            header.setSectionResizeMode(columna, QHeaderView.ResizeMode.Stretch)
+        for columna in (self._COL_FECHA, self._COL_CUIT, self._COL_RELACION, self._COL_IMPORTE, self._COL_ESTADO):
+            header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
+        layout_externo.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
             [
@@ -276,9 +307,7 @@ class _PanelIngresoDatos(QWidget):
         if origen is None:
             return
         if tipo == "Profesional":
-            nombre = origen["NombreCompleto"] or " ".join(
-                x for x in (origen["Tratamiento"], origen["NombrePila"], origen["Apellido"]) if x
-            )
+            nombre = nombre_profesional_facturacion(origen)
             self.combo_relacion.setCurrentText("Profesional del espacio")
         else:
             nombre = origen["Nombre"]
@@ -398,7 +427,6 @@ class _PanelIngresoDatos(QWidget):
             )
             self.tabla.setItem(fila_idx, self._COL_IMPORTE, item_monto(registro["Importe"]))
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(registro["Estado"]))
-        self.tabla.resizeColumnsToContents()
 
 
 class _PanelListadoPorPeriodo(QWidget):
@@ -421,10 +449,14 @@ class _PanelListadoPorPeriodo(QWidget):
     def _armar_ui(self) -> None:
         layout = QVBoxLayout(self)
 
+        # Pedido explícito de la clienta: los dos filtros más chicos
+        # para que entren los tres elementos (Período, Titular y el
+        # botón "Exportar a PDF") en la misma línea.
         fila_filtros = QHBoxLayout()
         columna_periodo = QVBoxLayout()
         columna_periodo.addWidget(_titulo_campo("Período"))
         self.combo_periodo = QComboBox()
+        self.combo_periodo.setFixedWidth(_ANCHO_CAMPO_FILTRO)
         self.combo_periodo.addItem(f"Período actual ({periodo_actual(self.conn)})", periodo_actual(self.conn))
         self.combo_periodo.addItem(
             f"Período anterior ({periodo_anterior(periodo_actual(self.conn))})",
@@ -437,12 +469,23 @@ class _PanelListadoPorPeriodo(QWidget):
         columna_titular = QVBoxLayout()
         columna_titular.addWidget(_titulo_campo("Titular cuenta receptora"))
         self.combo_titular = QComboBox()
+        self.combo_titular.setFixedWidth(_ANCHO_CAMPO_FILTRO)
         self.combo_titular.addItem("Todos", _TODOS_LOS_TITULARES)
         for valor, etiqueta in opciones_lista("CuentaReceptora")(self.conn):
             self.combo_titular.addItem(etiqueta, valor)
         self.combo_titular.currentIndexChanged.connect(self.actualizar)
         columna_titular.addWidget(self.combo_titular)
         fila_filtros.addLayout(columna_titular)
+
+        columna_exportar = QVBoxLayout()
+        columna_exportar.addWidget(_titulo_campo(""))  # mismo alto que los dos títulos de al lado, para alinear
+        self.boton_exportar_pdf = QPushButton("Exportar a PDF")
+        self.boton_exportar_pdf.setObjectName("botonSecundario")
+        self.boton_exportar_pdf.setFixedWidth(_ANCHO_CAMPO_FILTRO)
+        self.boton_exportar_pdf.clicked.connect(self._exportar_pdf)
+        columna_exportar.addWidget(self.boton_exportar_pdf)
+        fila_filtros.addLayout(columna_exportar)
+        fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
         self.tabla = QTableWidget(0, 12)
@@ -452,9 +495,24 @@ class _PanelListadoPorPeriodo(QWidget):
                 "", "", "", "", "",
             ],
         )
+        # Pedido explícito de la clienta: aprovechar todo el ancho
+        # disponible — "Nombre completo"/"Titular cuenta receptora" se
+        # estiran, el resto de las columnas de datos queda al ancho
+        # justo de su contenido y las cinco de botones al ancho fijo de
+        # cada botón.
+        header = self.tabla.horizontalHeader()
+        for columna in (self._COL_NOMBRE, self._COL_TITULAR):
+            header.setSectionResizeMode(columna, QHeaderView.ResizeMode.Stretch)
+        for columna in (
+            self._COL_FECHA, self._COL_CUIT, self._COL_RELACION, self._COL_IMPORTE, self._COL_ESTADO,
+            self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER, self._COL_CUIT_BOTON, self._COL_CONCEPTO,
+        ):
+            header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.tabla, stretch=1)
 
-        self._foco = instalar_enter_avanza_foco([self.combo_periodo, self.combo_titular], parent=self)
+        self._foco = instalar_enter_avanza_foco(
+            [self.combo_periodo, self.combo_titular, self.boton_exportar_pdf], parent=self,
+        )
 
     def reiniciar(self) -> None:
         """F5: vuelve el filtro a período actual/Todos — mismo criterio
@@ -498,7 +556,6 @@ class _PanelListadoPorPeriodo(QWidget):
                 if item is not None:
                     item.setBackground(fondo)
                     item.setForeground(QColor(COLOR_TEXTO_CLARO))
-        self.tabla.resizeColumnsToContents()
 
     def _armar_botones_fila(self, fila_idx: int, fila: FilaFacturacion) -> None:
         def _boton(columna: int, texto: str, callback) -> QPushButton:
@@ -550,6 +607,20 @@ class _PanelListadoPorPeriodo(QWidget):
 
     def _copiar_concepto(self, fila: FilaFacturacion) -> None:
         QGuiApplication.clipboard().setText(fila.concepto_a_facturar or "")
+
+    def _exportar_pdf(self) -> None:
+        """Pedido explícito de la clienta: genera un PDF con lo que está
+        filtrado en este momento (período + Titular), guardado en
+        "Módulo personal y familiar/Facturación mensual" con el nombre
+        "{yyyy-mm} - Facturación mensual.pdf"."""
+        periodo = self._periodo_elegido()
+        try:
+            directorio = carpeta_facturacion_mensual(self.conn)
+        except ValueError as error:
+            QMessageBox.warning(self, "Exportar a PDF", str(error))
+            return
+        ruta = generar_pdf_facturacion_mensual(periodo, self._filas, str(directorio))
+        QMessageBox.information(self, "Exportar a PDF", f"PDF generado con éxito: {ruta}")
 
 
 class PantallaFacturacionMensual(QWidget):

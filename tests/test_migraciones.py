@@ -928,7 +928,7 @@ def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembr
             "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
         ).fetchall()
     }
-    assert valores == {"Profesional del espacio", "Paciente de mi mujer"}
+    assert valores == {"Profesional del espacio", "Paciente de Celeste"}
     conn.close()
 
 
@@ -1283,6 +1283,65 @@ def test_aplicar_migraciones_es_idempotente_para_medio_pago_y_cuenta_receptora(t
     }
     assert "Celeste - Transferencia a cta propia" in valores
     assert "Transferencia a cta Celeste" not in valores
+    conn.close()
+
+
+def test_aplicar_migraciones_renombra_relacion_paciente_de_celeste_en_base_vieja(tmp_path):
+    """Pedido explícito de la clienta: la Relación "Paciente de mi
+    mujer" pasa a llamarse "Paciente de Celeste" — una base vieja tiene
+    el valor ANTERIOR tanto en `ListasEditables` (lo que ofrece el
+    combo) como ya escrito en `PersonaFamilia.Relacion`/`RegistroFactura
+    cionMensual.Relacion` de registros reales ya cargados (texto plano,
+    ninguna de las dos es una referencia a `ListasEditables`) — las tres
+    tienen que quedar actualizadas."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE ListasEditables SET Valor = 'Paciente de mi mujer' WHERE Valor = 'Paciente de Celeste'"
+    )
+    id_persona = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Myrian Castro', 'Paciente de mi mujer')"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO RegistroFacturacionMensual "
+        "(Fecha, NombreCompleto, Relacion, Importe, Estado) VALUES "
+        "('2026-09-10', 'Myrian Castro', 'Paciente de mi mujer', 15000, 'Pendiente')"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores_lista = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
+        ).fetchall()
+    }
+    assert valores_lista == {"Profesional del espacio", "Paciente de Celeste"}
+    persona = conn.execute("SELECT Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,)).fetchone()
+    assert persona["Relacion"] == "Paciente de Celeste"
+    registro = conn.execute("SELECT Relacion FROM RegistroFacturacionMensual").fetchone()
+    assert registro["Relacion"] == "Paciente de Celeste"
+    conn.close()
+
+
+def test_aplicar_migraciones_es_idempotente_para_relacion_paciente_de_celeste(tmp_path):
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE ListasEditables SET Valor = 'Paciente de mi mujer' WHERE Valor = 'Paciente de Celeste'"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
+        ).fetchall()
+    }
+    assert "Paciente de Celeste" in valores
+    assert "Paciente de mi mujer" not in valores
     conn.close()
 
 

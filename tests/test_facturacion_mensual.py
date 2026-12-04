@@ -10,6 +10,7 @@ from app.negocio.facturacion_mensual import (
     facturar,
     generar_instancias_facturacion,
     listar_facturacion,
+    nombre_profesional_facturacion,
     texto_concepto_facturar,
 )
 from app.repositorio.registro import obtener_repositorio
@@ -33,6 +34,29 @@ def test_texto_concepto_facturar_sustituye_mm_yyyy():
 
 def test_texto_concepto_facturar_sin_variable_queda_igual():
     assert texto_concepto_facturar("Honorarios de noviembre", "2026-11") == "Honorarios de noviembre"
+
+
+# ------------------------------------------------------------------- nombre_profesional_facturacion
+
+def test_nombre_profesional_facturacion_usa_tratamiento_nombre_apellido(conn):
+    """Bug real reportado por la clienta: el caso de R54 Myrian Castro —
+    `NombreCompleto` (texto libre, cargado a mano) tenía solo "Myrian",
+    mientras que Tratamiento/NombrePila/Apellido ya armaban "Lic. Myrian
+    Castro" — el segundo es el que tiene que ganar."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Tratamiento="Lic.", NombrePila="Myrian", Apellido="Castro",
+        NombreCompleto="Myrian",
+    )
+    fila = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert nombre_profesional_facturacion(fila) == "Lic. Myrian Castro"
+
+
+def test_nombre_profesional_facturacion_sin_datos_estructurados_cae_a_nombre_completo(conn):
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", NombreCompleto="Myrian",
+    )
+    fila = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert nombre_profesional_facturacion(fila) == "Myrian"
 
 
 def test_texto_concepto_facturar_sin_plantilla_devuelve_vacio():
@@ -123,7 +147,7 @@ def test_listar_facturacion_incluye_registro_manual_del_periodo(conn):
     periodo = periodo_actual(conn)
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-15", NombreCompleto="Juan Pérez", CUIT="20123456789",
-        Relacion="Paciente de mi mujer", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=15000,
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=15000,
     )
 
     filas = listar_facturacion(conn, periodo)
@@ -146,9 +170,15 @@ def test_listar_facturacion_no_incluye_registro_manual_de_otro_periodo(conn):
 
 
 def test_listar_facturacion_incluye_instancia_auto_resuelta_en_vivo_desde_profesional(conn):
+    """El nombre se arma desde Tratamiento/NombrePila/Apellido, NO desde
+    `NombreCompleto` (campo de texto libre que puede quedar incompleto,
+    ver `nombre_profesional_facturacion`) — `NombreCompleto` queda
+    puesto a un valor DISTINTO a propósito para confirmar que no es el
+    que gana."""
     periodo = periodo_actual(conn)
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", NombreCompleto="Lic. Ana Gómez", CUIT="27123456783",
+        CategoriaProfesional="R", Tratamiento="Lic.", NombrePila="Ana", Apellido="Gómez",
+        NombreCompleto="Ana", CUIT="27123456783",
         IncluirListadoFacturacion=1, PeriodoAListar="Actual",
         ConceptoAFacturar="Servicios profesionales período {mm-yyyy}",
     )
@@ -171,14 +201,14 @@ def test_listar_facturacion_incluye_instancia_auto_resuelta_en_vivo_desde_profes
 def test_listar_facturacion_instancia_auto_desde_persona_usa_su_propia_relacion(conn):
     periodo = periodo_actual(conn)
     obtener_repositorio(conn, "PersonaFamilia").crear(
-        Nombre="Paciente de Celeste", CUIT="27123456783", Relacion="Paciente de mi mujer",
+        Nombre="Paciente de Celeste", CUIT="27123456783", Relacion="Paciente de Celeste",
         IncluirListadoFacturacion=1, PeriodoAListar="Actual",
     )
     generar_instancias_facturacion(conn, periodo)
 
     filas = listar_facturacion(conn, periodo)
 
-    assert filas[0].relacion == "Paciente de mi mujer"
+    assert filas[0].relacion == "Paciente de Celeste"
     assert filas[0].nombre_completo == "Paciente de Celeste"
 
 

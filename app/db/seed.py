@@ -281,7 +281,7 @@ LISTAS_EDITABLES = {
     # "Titular cuenta receptora" reusa la lista "CuentaReceptora" de
     # arriba (ya identifica la cuenta por persona, ej. "Celeste - CA
     # Banco Macro") — no hace falta una lista nueva para eso.
-    "RelacionFacturacionMensual": ["Profesional del espacio", "Paciente de mi mujer"],
+    "RelacionFacturacionMensual": ["Profesional del espacio", "Paciente de Celeste"],
 }
 
 
