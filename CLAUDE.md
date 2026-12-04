@@ -1354,3 +1354,34 @@ control_pagos.py`/`test_gui_control_pagos.py`: 482 passed, 1 failed —
 el 1 es el ya documentado de calibración de fuentes del sandbox, ajeno
 a esta ronda.
 
+## Llaves y otros conceptos: carteles de proceso exitoso en todos los casos
+
+Pedido explícito de la clienta:
+
+> "Agregame en las solapas de ese formulario los carteles de alerta de
+> proceso exitoso en todos los casos."
+
+Investigado (`app/gui/pantallas/llaves.py`/`novedades.py`): de las tres
+solapas, "Estado de cuenta" es de solo lectura (sin ninguna acción que
+pudiera necesitar un cartel) y "Registro de cargos especiales" ya tenía
+el cartel en "Crear"/"Modificar" — solo faltaba en "Eliminar". La que
+de verdad no tenía ninguno era "Movimientos y tenencias de llaves": de
+sus nueve acciones, solo "Asignar"/"Registrar devolución"/"Registrar
+pérdida" ya avisaban (ronda anterior, punto #1.11) — "Nuevo tipo de
+llave", "Editar tipo de llave", "Eliminar tipo de llave", "Agregar
+acceso de llave", "Eliminar acceso de llave" e "Ingresar copia al
+stock" quedaban mudos.
+
+Se suma `QMessageBox.information(...)` al final de esas seis acciones
+(mismo texto "{Acción} con éxito.", mismo criterio que el resto del
+sistema) y una más en "Eliminar cargo especial" (`_PanelCargosEspeciales.
+_eliminar`, `novedades.py`) — ningún cambio de comportamiento más allá
+del cartel nuevo.
+
+Tests nuevos: `tests/test_gui_llaves.py` (6: uno por cada acción nueva,
+mismo patrón que el ya existente `test_asignar_con_exito_muestra_
+alerta` — monkeypatch de `QMessageBox.information` capturando llamadas);
+`tests/test_gui_novedades.py` (`test_eliminar_cargo_especial_muestra_
+alerta_de_exito`). pyflakes limpio en los cuatro archivos. Suite de
+`test_gui_llaves.py`/`test_gui_novedades.py`: 257 passed.
+

@@ -2392,6 +2392,25 @@ def test_eliminar_cargo_especial_sin_llave_lo_borra(qtbot, conn):
     assert conn.execute("SELECT COUNT(*) c FROM CargoEspecial").fetchone()["c"] == 0
 
 
+def test_eliminar_cargo_especial_muestra_alerta_de_exito(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: cartel de proceso exitoso en TODOS
+    los casos de este formulario — "Eliminar" era el único de los tres
+    sin él ("Crear"/"Modificar" ya lo tenían)."""
+    _preparar(conn)
+    panel = _PanelCargosEspeciales(conn)
+    qtbot.addWidget(panel)
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_concepto.setText("ajuste manual")
+    panel.spin_monto.setValue(1500)
+    panel._crear()
+    panel.tabla.selectRow(0)
+
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    panel._eliminar()
+    assert llamadas
+
+
 def test_modificar_cargo_especial_sin_llave_lo_precarga_para_recrear(qtbot, conn):
     _preparar(conn)
     id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]

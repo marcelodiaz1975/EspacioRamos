@@ -643,6 +643,7 @@ class _PanelLlaves(QWidget):
         self.conn.commit()
         self._actualizar_tipos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Nuevo tipo de llave", "Tipo de llave creado con éxito.")
 
     def _editar_tipo(self) -> None:
         tipo = self._tipo_seleccionado()
@@ -660,6 +661,7 @@ class _PanelLlaves(QWidget):
         self.conn.commit()
         self._actualizar_tipos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Editar tipo de llave", "Tipo de llave modificado con éxito.")
 
     def _eliminar_tipo(self) -> None:
         tipo = self._tipo_seleccionado()
@@ -680,6 +682,7 @@ class _PanelLlaves(QWidget):
         self.conn.commit()
         self._actualizar_tipos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Eliminar tipo de llave", "Tipo de llave eliminado con éxito.")
 
     # ----------------------------------------------------------- accesos
 
@@ -776,6 +779,7 @@ class _PanelLlaves(QWidget):
         self.conn.commit()
         self._actualizar_accesos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Agregar acceso", "Acceso de llave agregado con éxito.")
 
     def _eliminar_acceso(self) -> None:
         acceso = self._acceso_seleccionado()
@@ -786,6 +790,7 @@ class _PanelLlaves(QWidget):
         self.conn.commit()
         self._actualizar_accesos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Eliminar acceso", "Acceso de llave eliminado con éxito.")
 
     # ------------------------------------------------------- movimientos
 
@@ -976,6 +981,7 @@ class _PanelLlaves(QWidget):
         self._actualizar_tipos()
         self._actualizar_movimientos()
         self.boton_nuevo_tipo.setFocus()
+        QMessageBox.information(self, "Ingresar copia", "Copia ingresada al stock con éxito.")
 
     def _asignar(self) -> None:
         tipo = self._tipo_seleccionado()

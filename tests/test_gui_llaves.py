@@ -318,6 +318,42 @@ def test_nuevo_tipo_edificio_con_edificio_elegido_suma_el_nombre(qtbot, conn, mo
     assert pantalla.tabla_tipos.item(0, 0).text() == "Tipo llave E1 - Ramos 1"
 
 
+def test_nuevo_tipo_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: cartel de proceso exitoso en TODOS
+    los casos de este formulario — antes solo "Asignar" lo tenía."""
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    monkeypatch.setattr(_DialogoTipo, "exec", lambda self, *a, **k: QDialog.DialogCode.Accepted)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._nuevo_tipo()
+    assert llamadas
+
+
+def test_editar_tipo_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    _crear_tipo_con_copia(conn)
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    monkeypatch.setattr(_DialogoTipo, "exec", lambda self, *a, **k: QDialog.DialogCode.Accepted)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._editar_tipo()
+    assert llamadas
+
+
+def test_eliminar_tipo_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    crear_llave(conn)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._eliminar_tipo()
+    assert llamadas
+
+
 def test_editar_tipo_no_permite_cambiar_el_edificio(qtbot, conn):
     _crear_edificio_con_unidad(conn, nombre="Ramos 1")
     id_llave = crear_llave(conn, tipo="Edificio")
@@ -541,6 +577,36 @@ def test_eliminar_acceso(qtbot, conn, monkeypatch):
     assert pantalla.tabla_accesos.rowCount() == 0
 
 
+def test_agregar_acceso_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    crear_llave(conn)
+    _crear_edificio_con_unidad(conn)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    monkeypatch.setattr(_DialogoAcceso, "exec", lambda self: QDialog.DialogCode.Accepted)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._agregar_acceso()
+    assert llamadas
+
+
+def test_eliminar_acceso_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    crear_llave(conn)
+    _crear_edificio_con_unidad(conn)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    monkeypatch.setattr(_DialogoAcceso, "exec", lambda self: QDialog.DialogCode.Accepted)
+    pantalla._agregar_acceso()
+    pantalla.tabla_accesos.selectRow(0)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._eliminar_acceso()
+    assert llamadas
+
+
 def test_ingresar_copia_actualiza_total_y_disponibles(qtbot, conn, monkeypatch):
     crear_llave(conn)
     conn.commit()
@@ -557,6 +623,19 @@ def test_ingresar_copia_actualiza_total_y_disponibles(qtbot, conn, monkeypatch):
 
     assert pantalla.tabla_tipos.item(0, 4).text() == "3"
     assert pantalla.tabla_tipos.item(0, 5).text() == "3"
+
+
+def test_ingresar_copia_con_exito_muestra_alerta(qtbot, conn, monkeypatch):
+    crear_llave(conn)
+    conn.commit()
+    pantalla = _PanelLlaves(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_tipos.selectRow(0)
+    monkeypatch.setattr(_DialogoIngreso, "exec", lambda self, *a, **k: QDialog.DialogCode.Accepted)
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+    pantalla._ingresar_copia()
+    assert llamadas
 
 
 def test_asignar_con_filtro_de_movimientos_activo_precarga_ese_profesional(qtbot, conn):

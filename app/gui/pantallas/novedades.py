@@ -2034,6 +2034,7 @@ class _PanelCargosEspeciales(QWidget):
             self.conn.commit()
         self.actualizar()
         self.combo_profesional.setFocus()
+        QMessageBox.information(self, "Eliminar cargo especial", "Cargo especial eliminado con éxito.")
 
     def _modificar_seleccionada(self) -> None:
         """No se edita la fila in-place: se elimina la seleccionada y se
