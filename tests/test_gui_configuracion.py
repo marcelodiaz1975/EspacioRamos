@@ -3,13 +3,11 @@ from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QLabel,
     QMessageBox,
     QSpinBox,
     QTabWidget,
-    QWidget,
 )
 
 from app.db.init_db import init_database
@@ -22,12 +20,11 @@ from app.gui.pantallas.configuracion import (
     _CAMPOS_FECHA,
     _CAMPOS_NUMERICOS,
     _CAMPOS_TEXTO,
-    _GRUPOS,
+    _GRUPOS_ESPACIO,
+    _GRUPOS_SISTEMA,
     _CampoRuta,
     ConfiguracionGeneral,
 )
-from app.negocio.dias import periodo_actual
-from app.negocio.liquidaciones import emitir_liquidacion, marcar_estado_envio
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -46,10 +43,6 @@ def _sin_dialogos_modales(monkeypatch):
 
 
 def _indice_de_solapa(pantalla, titulo: str) -> int:
-    """La solapa "Bloques rígidos" (reordenamiento de formularios) se
-    intercala entre las de `_GRUPOS`, así que el índice de una solapa por
-    título ya no coincide 1 a 1 con su posición en `_GRUPOS` — se busca
-    por el texto real de la pestaña."""
     for i in range(pantalla.pestanas.count()):
         if pantalla.pestanas.tabText(i) == titulo:
             return i
@@ -61,86 +54,27 @@ def _panel_de_grupo(pantalla, titulo: str):
 
 
 def test_carga_valores_existentes(qtbot, conn):
-    conn.execute("UPDATE Configuracion SET NombreEspacio = 'Mi Espacio', HoraInicioGrilla = 7 WHERE IdConfiguracion = 1")
+    conn.execute(
+        "UPDATE Configuracion SET FrecuenciaBackupDrive = 'Semanal', MinutosInactividadBloqueo = 15 "
+        "WHERE IdConfiguracion = 1"
+    )
     conn.commit()
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    assert pantalla._entradas["NombreEspacio"].text() == "Mi Espacio"
-    assert pantalla._entradas["HoraInicioGrilla"].value() == 7.0
+    assert pantalla._entradas["FrecuenciaBackupDrive"].text() == "Semanal"
+    assert pantalla._entradas["MinutosInactividadBloqueo"].value() == 15
 
 
 def test_guardar_persiste_texto_y_numero(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    pantalla._entradas["NombreEspacio"].setText("Espacio Nuevo")
-    pantalla._entradas["ToleranciaDeudaDescuento"].setValue(500)
+    pantalla._entradas["FrecuenciaBackupDrive"].setText("Mensual")
+    pantalla._entradas["MinutosInactividadBloqueo"].setValue(45)
     pantalla._guardar()
 
     fila = conn.execute("SELECT * FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["NombreEspacio"] == "Espacio Nuevo"
-    assert fila["ToleranciaDeudaDescuento"] == 500.0
-
-
-def test_guardar_campo_que_afecta_saldo_regenera_liquidaciones_enviadas(qtbot, conn):
-    """Pedido explícito de la clienta: editar en "Valores y liquidación"
-    un campo que afecte el cálculo de saldos (ej. tolerancia de deuda)
-    tiene que regenerar TODAS las liquidaciones ya emitidas del período
-    actual y dejarlas marcadas como no enviadas — mismo criterio que
-    Fechas especiales para su propio disparador equivalente."""
-    conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Torre Norte')")
-    id_edificio = conn.execute("SELECT IdEdificio FROM Edificio").fetchone()["IdEdificio"]
-    conn.execute("INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,))
-    id_unidad = conn.execute("SELECT IdUnidad FROM Unidad").fetchone()["IdUnidad"]
-    conn.execute(
-        "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraRegularActual) VALUES (?, 1, 1000)",
-        (id_unidad,),
-    )
-    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
-    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos")
-    conn.execute(
-        "INSERT INTO ReservaRegular (IdProfesional, IdConsultorio, DiaSemana, HoraInicio, HoraFin, VigenciaInicio) "
-        "VALUES (?, ?, 'Lunes', 9, 12, '2020-01-01')",
-        (id_profesional, id_consultorio),
-    )
-    conn.commit()
-
-    periodo = periodo_actual(conn)
-    emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
-    marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
-    conn.commit()
-
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    pantalla._entradas["ToleranciaDeudaDescuento"].setValue(
-        pantalla._entradas["ToleranciaDeudaDescuento"].value() + 500
-    )
-    pantalla._guardar()
-
-    emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
-    assert len(emisiones) == 2
-    ultima = max(emisiones, key=lambda f: f["IdLiquidacion"])
-    assert ultima["EstadoEnvio"] == "Regenerada no enviada"
-
-
-def test_guardar_campo_que_no_afecta_saldo_no_regenera_liquidaciones(qtbot, conn):
-    """Contraparte del test anterior: un campo de "Valores y liquidación"
-    que NO entra en el cálculo de ningún saldo (ej. la cadencia de un
-    recordatorio) no tiene que disparar ninguna regeneración."""
-    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos")
-    periodo = periodo_actual(conn)
-    emitir_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
-    marcar_estado_envio(conn, id_profesional=id_profesional, periodo=periodo, enviada=True)
-    conn.commit()
-
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    pantalla._entradas["DiasAntesFinMesRecordatorioGeneral"].setValue(
-        pantalla._entradas["DiasAntesFinMesRecordatorioGeneral"].value() + 1
-    )
-    pantalla._guardar()
-
-    emisiones = obtener_repositorio(conn, "LiquidacionEmitida").listar(IdProfesional=id_profesional, Periodo=periodo)
-    assert len(emisiones) == 1
+    assert fila["FrecuenciaBackupDrive"] == "Mensual"
+    assert fila["MinutosInactividadBloqueo"] == 45
 
 
 def test_guardar_persiste_booleano(qtbot, conn):
@@ -152,15 +86,13 @@ def test_guardar_persiste_booleano(qtbot, conn):
     assert fila["ModoFechaFicticia"] == 1
 
 
-def test_guardar_ruta_logo_y_decimales(qtbot, conn):
+def test_guardar_persiste_decimales(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    pantalla._entradas["RutaLogo"].setText("/tmp/logo.png")
     pantalla._entradas["CantidadDecimales"].setValue(0)
     pantalla._guardar()
 
-    fila = conn.execute("SELECT RutaLogo, CantidadDecimales FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["RutaLogo"] == "/tmp/logo.png"
+    fila = conn.execute("SELECT CantidadDecimales FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
     assert fila["CantidadDecimales"] == 0.0
 
 
@@ -171,15 +103,6 @@ def test_guardar_persiste_modo_oscuro(qtbot, conn):
     pantalla._guardar()
     fila = conn.execute("SELECT ModoOscuro FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
     assert fila["ModoOscuro"] == 1
-
-
-def test_guardar_persiste_visualizar_campos_libres(qtbot, conn):
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    pantalla._entradas["VisualizarCamposLibres"].setChecked(False)
-    pantalla._guardar()
-    fila = conn.execute("SELECT VisualizarCamposLibres FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["VisualizarCamposLibres"] == 0
 
 
 def test_guardar_modo_oscuro_aplica_el_tema_sin_reiniciar(qtbot, conn):
@@ -197,55 +120,10 @@ def test_guardar_modo_oscuro_aplica_el_tema_sin_reiniciar(qtbot, conn):
     assert ventana.styleSheet() == hoja_estilos(True)
 
 
-def test_tolerancia_deuda_es_un_spinbox_y_nunca_queda_en_estado_invalido(qtbot, conn):
-    """Antes era un QLineEdit de texto libre que había que parsear a
-    mano; ahora es un QDoubleSpinBox, así que ya no existe la posibilidad
-    de tipear "no es un número" — Qt ni siquiera lo deja escribir."""
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    assert isinstance(pantalla._entradas["ToleranciaDeudaDescuento"], QDoubleSpinBox)
-
-
-def test_spinboxes_de_porcentaje_no_admiten_mas_de_cien_por_ciento(qtbot, conn):
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    campo = pantalla._entradas["RecargoPorcentajeAisladas"]
-    campo.setValue(5000)
-    assert campo.value() == 1000.0
-
-
-def test_hora_inicio_grilla_se_muestra_como_horario(qtbot, conn):
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    campo = pantalla._entradas["HoraInicioGrilla"]
-    campo.setValue(8.5)
-    assert campo.textFromValue(campo.value()) == "8:30hs"
-
-
 def test_cantidad_decimales_es_un_spinbox_entero(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
     assert isinstance(pantalla._entradas["CantidadDecimales"], QSpinBox)
-
-
-def test_decimales_total_liquidacion_es_un_spinbox_en_valores_y_liquidacion(qtbot, conn):
-    """Distinto de CantidadDecimales (en la solapa "General"): el
-    redondeo del total de la liquidación vive en "Valores y liquidación",
-    junto al resto de los parámetros que afectan ese cálculo."""
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    assert isinstance(pantalla._entradas["DecimalesTotalLiquidacion"], QSpinBox)
-    assert "DecimalesTotalLiquidacion" in dict(_GRUPOS)["Valores y liquidación"]
-    assert "DecimalesTotalLiquidacion" not in dict(_GRUPOS)["General"]
-
-
-def test_guardar_persiste_decimales_total_liquidacion(qtbot, conn):
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    pantalla._entradas["DecimalesTotalLiquidacion"].setValue(0)
-    pantalla._guardar()
-    fila = conn.execute("SELECT DecimalesTotalLiquidacion FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["DecimalesTotalLiquidacion"] == 0
 
 
 def test_fecha_ficticia_es_un_selector_de_calendario(qtbot, conn):
@@ -276,31 +154,6 @@ def test_guardar_con_fecha_ficticia_persiste_en_formato_iso(qtbot, conn):
 def _campo_ruta_de(pantalla: ConfiguracionGeneral, nombre: str) -> _CampoRuta:
     entrada = pantalla._entradas[nombre]
     return next(w for w in pantalla.findChildren(_CampoRuta) if w.campo is entrada)
-
-
-def test_ruta_logo_tiene_boton_elegir_que_abre_selector_de_archivo(qtbot, conn, monkeypatch, tmp_path):
-    archivo = tmp_path / "logo.png"
-    archivo.write_bytes(b"")
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(archivo), "")))
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-
-    campo_ruta = _campo_ruta_de(pantalla, "RutaLogo")
-    assert campo_ruta.boton.text() == "Elegir"
-    campo_ruta.boton.click()
-
-    assert pantalla._entradas["RutaLogo"].text() == str(archivo)
-
-
-def test_ruta_logo_cancelar_el_selector_no_borra_lo_que_ya_habia(qtbot, conn, monkeypatch):
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    pantalla._entradas["RutaLogo"].setText("/ya/cargado/logo.png")
-
-    _campo_ruta_de(pantalla, "RutaLogo").boton.click()
-
-    assert pantalla._entradas["RutaLogo"].text() == "/ya/cargado/logo.png"
 
 
 def test_carpeta_base_archivos_tiene_boton_elegir_que_abre_selector_de_carpeta(qtbot, conn, monkeypatch, tmp_path):
@@ -381,20 +234,6 @@ def test_guardar_con_sonidos_vacios_persiste_null(qtbot, conn):
     assert fila["SonidoError"] is None
 
 
-def test_guardar_con_json_invalido_no_persiste(qtbot, conn):
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    valor_original = conn.execute(
-        "SELECT DiasGrilla FROM Configuracion WHERE IdConfiguracion = 1"
-    ).fetchone()["DiasGrilla"]
-
-    pantalla._entradas["DiasGrilla"].setText("{esto no es json}")
-    pantalla._guardar()
-
-    fila = conn.execute("SELECT DiasGrilla FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["DiasGrilla"] == valor_original
-
-
 # --------------------------------------------------------- formato solapa
 
 
@@ -406,37 +245,41 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
     assert titulo.text() == "CONFIGURACIÓN GENERAL"
 
 
-def test_tiene_formato_solapa_con_las_nueve_pestanas(qtbot, conn):
-    """Siete solapas de campos simples (`_GRUPOS`, incluye "Sonidos de
-    alerta") + "Bloques rígidos" (reordenamiento de formularios),
-    intercalada entre "Grilla y ocupación" y "Valores y liquidación", +
-    "Porcentajes de días especiales" (ronda de "Días especiales"),
-    intercalada entre "Valores y liquidación" y "Archivos y backup"."""
+def test_tiene_formato_solapa_con_las_cinco_pestanas(qtbot, conn):
+    """Reestructuración de formularios (ver CLAUDE.md): "Configuración
+    general" se recortó a lo que es de alcance general del sistema
+    (`_GRUPOS_SISTEMA`) — el resto (Grilla y ocupación/Bloques rígidos/
+    Valores y liquidación/Porcentajes de días especiales, más la propia
+    solapa "Configuración" del espacio) se mudó a "Vista rápida y
+    configuración" (Espacio Ramos Consultorios, ver `test_gui_vista_
+    rapida_espacio.py`). Ninguna de las cinco solapas que quedan acá
+    tiene una tabla dinámica propia (Bloques rígidos/Porcentajes), así
+    que no hay ninguna intercalada."""
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
     assert solapas is not None
-    titulos_esperados = []
-    for titulo, _campos in _GRUPOS:
-        titulos_esperados.append(titulo)
-        if titulo == "Grilla y ocupación":
-            titulos_esperados.append("Bloques rígidos")
-        if titulo == "Valores y liquidación":
-            titulos_esperados.append("Porcentajes de días especiales")
+    titulos_esperados = [titulo for titulo, _campos in _GRUPOS_SISTEMA]
     assert [solapas.tabText(i) for i in range(solapas.count())] == titulos_esperados
-    assert len(pantalla.findChildren(QWidget, "panelSolapa")) == len(_GRUPOS) + 2
+    assert len(pantalla.findChildren(type(pantalla._paneles[0]), "panelSolapa")) == len(_GRUPOS_SISTEMA)
 
 
-def test_todos_los_campos_estan_agrupados_una_sola_vez(qtbot, conn):
+def test_todos_los_campos_estan_agrupados_una_sola_vez_entre_las_dos_pantallas(qtbot, conn):
     """Ningún campo se pierde ni queda duplicado al pasar del formulario
-    plano a los grupos temáticos — incluye los "campos especiales"
-    (ej. Contraseña maestra), que no se guardan como el resto pero
-    también tienen que aparecer agrupados una sola vez."""
+    plano a los grupos temáticos — incluye los "campos especiales" (ej.
+    Contraseña maestra), que no se guardan como el resto pero también
+    tienen que aparecer agrupados una sola vez. `_GRUPOS_SISTEMA` y
+    `_GRUPOS_ESPACIO` manejan subconjuntos DISJUNTOS de la misma fila de
+    `Configuracion` (ver docstring de `construir_grupos_campos`) — la
+    invariante de "una sola vez" se cumple entre las dos juntas, no en
+    cada una por separado."""
     todos = {
         nombre
         for nombre, _ in _CAMPOS_TEXTO + _CAMPOS_NUMERICOS + _CAMPOS_BOOLEANOS + _CAMPOS_FECHA + _CAMPOS_ESPECIALES
     }
-    agrupados: list[str] = [nombre for _titulo, campos in _GRUPOS for nombre in campos]
+    agrupados: list[str] = [
+        nombre for _titulo, campos in (_GRUPOS_SISTEMA + _GRUPOS_ESPACIO) for nombre in campos
+    ]
     assert sorted(agrupados) == sorted(todos)
     assert len(agrupados) == len(set(agrupados))
 
@@ -450,7 +293,7 @@ def test_cada_solapa_carga_todos_sus_campos(qtbot, conn):
     nombres_especiales = {nombre for nombre, _ in _CAMPOS_ESPECIALES}
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    for titulo, nombres in _GRUPOS:
+    for titulo, nombres in _GRUPOS_SISTEMA:
         panel = _panel_de_grupo(pantalla, titulo)
         for nombre in nombres:
             if nombre in nombres_especiales:
@@ -474,8 +317,8 @@ def test_cambiar_de_solapa_enfoca_el_primer_campo_de_la_nueva(qtbot, conn):
     qtbot.waitExposed(pantalla)
 
     pantalla.pestanas.setCurrentIndex(1)
-    primer_campo_grilla = pantalla._paneles[1].orden[0]
-    qtbot.waitUntil(lambda: primer_campo_grilla.hasFocus())
+    primer_campo_grupo = pantalla._paneles[1].orden[0]
+    qtbot.waitUntil(lambda: primer_campo_grupo.hasFocus())
 
 
 def test_cadena_de_foco_de_una_solapa_termina_en_guardar_y_vuelve_al_principio(qtbot, conn):
@@ -496,23 +339,10 @@ def test_cadena_de_foco_de_una_solapa_termina_en_guardar_y_vuelve_al_principio(q
 def test_cadena_de_foco_se_reinstala_al_cambiar_de_solapa(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    indice = _indice_de_solapa(pantalla, "Valores y liquidación")
+    indice = _indice_de_solapa(pantalla, "Seguridad")
     pantalla.pestanas.setCurrentIndex(indice)
     panel = pantalla._paneles[indice]
     assert pantalla._foco._orden == panel.orden + [pantalla.boton_guardar]
-
-
-def test_cadena_de_foco_se_salta_en_la_solapa_bloques_rigidos(qtbot, conn):
-    """Bloques rígidos arma su propia cadena de foco (Buscar → Nuevo →
-    Editar → Eliminar) — no se suma "Guardar" al final, no tiene nada
-    que ver con los campos simples que guarda ese botón."""
-    pantalla = ConfiguracionGeneral(conn)
-    qtbot.addWidget(pantalla)
-    foco_antes = pantalla._foco
-    indice = _indice_de_solapa(pantalla, "Bloques rígidos")
-    pantalla.pestanas.setCurrentIndex(indice)
-    assert pantalla._foco is foco_antes  # no se reinstaló para esta solapa
-    assert pantalla._paneles[indice] is None
 
 
 # --------------------------------------------------------------- Seguridad
@@ -655,21 +485,21 @@ def test_reiniciar_descarta_cambios_sin_guardar(qtbot, conn):
     volviendo a leer los valores reales de `Configuracion`."""
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    pantalla._entradas["NombreEspacio"].setText("Un cambio sin guardar")
+    pantalla._entradas["FrecuenciaBackupDrive"].setText("Un cambio sin guardar")
 
     pantalla.reiniciar()
 
-    fila = conn.execute("SELECT NombreEspacio FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert pantalla._entradas["NombreEspacio"].text() == (fila["NombreEspacio"] or "")
-    assert pantalla._entradas["NombreEspacio"].text() != "Un cambio sin guardar"
+    fila = conn.execute("SELECT FrecuenciaBackupDrive FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
+    assert pantalla._entradas["FrecuenciaBackupDrive"].text() == (fila["FrecuenciaBackupDrive"] or "")
+    assert pantalla._entradas["FrecuenciaBackupDrive"].text() != "Un cambio sin guardar"
 
 
 def test_mostrar_la_pantalla_dispara_reiniciar(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    pantalla._entradas["NombreEspacio"].setText("Un cambio sin guardar")
+    pantalla._entradas["FrecuenciaBackupDrive"].setText("Un cambio sin guardar")
 
     pantalla.show()
     qtbot.waitExposed(pantalla)
 
-    assert pantalla._entradas["NombreEspacio"].text() != "Un cambio sin guardar"
+    assert pantalla._entradas["FrecuenciaBackupDrive"].text() != "Un cambio sin guardar"

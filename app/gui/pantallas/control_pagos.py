@@ -3,11 +3,15 @@ mes a mes de todo lo que hay que abonar, sea del espacio o personal/
 familiar — ver el docstring de `app.negocio.control_pagos` para el
 modelo completo.
 
-Pantalla compuesta con cinco solapas: "Carga y control" e "Historial"
-(este archivo) más los tres catálogos livianos que necesita Afectación
+Pantalla compuesta con dos solapas: "Carga y control" e "Historial"
+(este archivo). Los tres catálogos livianos que necesita Afectación
 ("Inmuebles personales"/"Rodados"/"Personas", anidados de `catalogos.py`,
-sin código propio). Solo aparece en el menú si `Configuracion.
-ModulosExtendidos` está prendido — ver `gui_main.construir_secciones`."""
+sin código propio) se mudaron a "Base de datos" (Módulo personal y
+familiar, ver `app.gui.pantallas.base_datos_personal`) — reestructuración
+de formularios, pedido explícito de la clienta (ver CLAUDE.md). Vive en
+la categoría "Módulo personal y familiar", siempre visible (antes
+condicionada a `Configuracion.ModulosExtendidos`, check eliminado a
+pedido de la clienta — ver `gui_main.construir_secciones`)."""
 from __future__ import annotations
 
 import sqlite3
@@ -36,7 +40,6 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.estilos import COLOR_AMARILLO, COLOR_GRIS, COLOR_ROJO, COLOR_TEXTO_CLARO, COLOR_VERDE, COLOR_VIOLETA
-from app.gui.pantallas import catalogos
 from app.gui.pantallas.novedades import _campo_fecha_opcional, _titulo_campo
 from app.gui.pantallas.pagos import _SpinMonto
 from app.gui.pantallas.reservas import _FECHA_SIN_DATO
@@ -1586,13 +1589,7 @@ class PantallaControlPagos(QWidget):
         self.pestanas = QTabWidget()
         self.panel_carga_control = _PanelCargaControl(conn)
         self.panel_historial = _PanelHistorialControlPagos(conn)
-        self.panel_inmuebles_personales = catalogos.pantalla_inmuebles_personales(conn, anidado=True)
-        self.panel_rodados = catalogos.pantalla_rodados(conn, anidado=True)
-        self.panel_personas = catalogos.pantalla_personas_familia(conn, anidado=True)
         self.pestanas.addTab(self.panel_carga_control, "Carga y control")
         self.pestanas.addTab(self.panel_historial, "Historial")
-        self.pestanas.addTab(self.panel_inmuebles_personales, "Inmuebles personales")
-        self.pestanas.addTab(self.panel_rodados, "Rodados")
-        self.pestanas.addTab(self.panel_personas, "Personas")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)

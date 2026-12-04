@@ -21,6 +21,7 @@ from app.gui.widgets.sonidos import instalar_sonidos_alerta
 from app.gui.pantallas.archivos_y_listas import PantallaArchivosYListas
 from app.gui.pantallas.balance import PantallaBalanceDelNegocio
 from app.gui.pantallas.base_datos_espacio import PantallaBaseDatosEspacio
+from app.gui.pantallas.base_datos_personal import PantallaBaseDatosPersonal
 from app.gui.pantallas.configuracion import ConfiguracionGeneral
 from app.gui.pantallas.control_pagos import PantallaControlPagos
 from app.gui.pantallas.disponibilidad import PantallaDisponibilidad
@@ -31,13 +32,14 @@ from app.gui.pantallas.liquidacion import ProcesoLiquidacion
 from app.gui.pantallas.llaves_y_otros_conceptos import PantallaLlavesYOtrosConceptos
 from app.gui.pantallas.novedades import PantallaRegistroAusencias
 from app.gui.pantallas.pagos import PantallaPagos
-from app.gui.pantallas.panel_control import PanelControl
+from app.gui.pantallas.panel_control import PantallaBackupYAvanceMes
 from app.gui.pantallas.placas_para_timbres import PantallaPlacasParaTimbres
 from app.gui.pantallas.profesionales import PantallaProfesionales
-from app.gui.pantallas.reinicio_prueba import PantallaReinicioPrueba
 from app.gui.pantallas.reservas import PantallaReservas
 from app.gui.pantallas.usuarios import PantallaUsuarios
 from app.gui.pantallas.valores import PantallaValores
+from app.gui.pantallas.vista_rapida_espacio import PantallaVistaRapidaYConfiguracionEspacio
+from app.gui.pantallas.vista_rapida_personal import PantallaVistaRapidaYConfiguracionPersonal
 from app.negocio.backup import (
     activar_modo_sin_sincronizar,
     generar_backup,
@@ -70,26 +72,23 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
     # versión", SistemaDF v0.11.2026.10): "Sistema" pasa a llamarse
     # "Parámetros del sistema", y "Operativa diaria" pasa a mostrar el
     # nombre del espacio ya configurado (en mayúsculas, mismo criterio
-    # que el resto del sistema) en vez de un nombre de categoría fijo —
-    # "Panel de control" se saca de "Parámetros del sistema" y pasa a
-    # ser el primero de esta segunda categoría, arriba de "Grilla y
-    # mensajería" (ya no es "la portada" conceptual del sistema, es un
-    # formulario más entre los de uso diario). Como `VentanaPrincipal`
-    # arma un separador cada vez que la categoría cambia respecto de la
-    # sección anterior (no agrupa por nombre repetido en toda la lista),
-    # las cuatro de "Parámetros del sistema" van todas juntas primero y
-    # las trece de la categoría del espacio después. El orden dentro de
-    # "Parámetros del sistema" es criterio propio (no hubo pedido
-    # puntual); el del resto sí es un orden pedido explícito de la
-    # clienta, sobre el que ya había armado a criterio propio.
+    # que el resto del sistema) en vez de un nombre de categoría fijo.
+    # Como `VentanaPrincipal` arma un separador cada vez que la categoría
+    # cambia respecto de la sección anterior (no agrupa por nombre
+    # repetido en toda la lista), las de "Parámetros del sistema" van
+    # todas juntas primero, las de la categoría del espacio después y
+    # las de "Módulo personal y familiar" al final — el orden dentro de
+    # cada categoría es un orden pedido explícito de la clienta (ver
+    # CLAUDE.md, "Rediseño/reubicación de algunos formularios y
+    # solapas").
     # Fallback de "nombre del espacio" PROPIO de este menú (distinto del
     # fallback "Espacio Ramos Consultorios" que usan los PDFs/textos del
-    # negocio, sección "Localidad (catálogo propio...)" y "Panel de
-    # control..." más arriba): pedido explícito de la clienta — una base
-    # recién instalada, sin "Nombre del espacio" configurado todavía,
-    # tiene que mostrar "SISTEMA DF" en el menú lateral (el nombre del
-    # PROGRAMA, no el de un negocio de ejemplo que no es el suyo) hasta
-    # que se cargue el nombre real desde "Configuración general".
+    # negocio, sección "Localidad (catálogo propio...)"): pedido
+    # explícito de la clienta — una base recién instalada, sin "Nombre
+    # del espacio" configurado todavía, tiene que mostrar "SISTEMA DF"
+    # en el menú lateral (el nombre del PROGRAMA, no el de un negocio de
+    # ejemplo que no es el suyo) hasta que se cargue el nombre real
+    # desde la solapa "Configuración" de "Vista rápida y configuración".
     categoria_sistema = "Parámetros del sistema"
     if conn is not None:
         fila_cfg = conn.execute("SELECT NombreEspacio FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
@@ -97,26 +96,28 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
     else:
         nombre_espacio = "Sistema DF"
     categoria_espacio = nombre_espacio.upper()
+    categoria_modulos_extendidos = "Módulo personal y familiar"
 
     secciones.extend([
         Seccion(
-            "Archivos y listas", lambda conn: PantallaArchivosYListas(conn, secciones), categoria=categoria_sistema,
-            ayuda="Solapa Gestor de archivos del espacio: fotos y documentos de edificios, unidades y "
-            "consultorios usados en Propuesta/Disponibilidad/Liquidación/Oferta, más el botón "
-            "\"Manual del usuario\" para regenerarlo contra el estado actual del sistema. Solapas "
-            "Listas editables, Condiciones y normas y Detalles complementarios de la propuesta: "
-            "listas y textos de referencia usados por otras pantallas y por el PDF de Propuesta.",
+            "Backup y avance de mes", lambda conn: PantallaBackupYAvanceMes(conn), categoria=categoria_sistema,
+            ayuda="Solapa Backup y avance de mes: generación de backup manual, restaurar backup y avance "
+            "de mes. Solapa Importación datos desde Excel: importación masiva inicial de datos desde una "
+            "planilla Excel.",
         ),
         Seccion(
-            "Base datos del espacio", lambda conn: PantallaBaseDatosEspacio(conn), categoria=categoria_sistema,
-            ayuda="Localidades, Edificios, Unidades, Consultorios y Responsables — la estructura "
-            "física y de contacto del espacio, en el orden de la cadena de referencias entre ellos.",
+            "Archivos y listas", lambda conn: PantallaArchivosYListas(conn, secciones), categoria=categoria_sistema,
+            ayuda="Solapa Gestor de archivos {Nombre espacio}: fotos y documentos de edificios, unidades y "
+            "consultorios usados en Propuesta/Disponibilidad/Liquidación/Oferta, más el botón "
+            "\"Manual del usuario\" para regenerarlo contra el estado actual del sistema. Solapa "
+            "Listas editables del sistema: listas de referencia usadas por otras pantallas.",
         ),
         Seccion(
             "Configuración general", lambda conn: ConfiguracionGeneral(conn), categoria=categoria_sistema,
-            ayuda="Datos generales del espacio (nombre, logo), carpeta base de archivos, carpeta de "
-            "backup, modo de fecha ficticia para pruebas y las franjas horarias bloqueadas de forma "
-            "fija (solapa Bloques rígidos).",
+            ayuda="Modo oscuro y cantidad de decimales en los montos (alcance general del sistema). "
+            "Solapa Archivos y backup: carpeta base de archivos generados y carpeta de backup. Solapa "
+            "Modo QA: fecha ficticia para pruebas. Solapa Seguridad: minutos de inactividad para "
+            "bloqueo automático. Solapa Sonidos de alerta: sonido configurable por tipo de cartel.",
         ),
         Seccion(
             "Usuarios y permisos",
@@ -127,21 +128,22 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
             "pantalla del menú.",
         ),
         Seccion(
-            "Reinicio de prueba", lambda conn: PantallaReinicioPrueba(conn), categoria=categoria_sistema,
-            ayuda="Solapa Saldos iniciales: ajuste manual del saldo anterior de cada profesional R/A, "
-            "para arrancar con el valor real antes de usar el sistema en forma definitiva. Solapa "
-            "Depurar historial de prueba: borra, hasta el período elegido, pagos, liquidaciones, "
-            "cargos especiales, feriados trabajados, planes de pago, reservas aisladas/"
-            "extraordinarias, snapshots y estado de mensajería — sin tocar estructura física, "
-            "profesionales, reservas regulares ni archivos subidos. Pide la contraseña maestra, es "
-            "irreversible.",
+            "Vista rápida y configuración",
+            lambda conn: PantallaVistaRapidaYConfiguracionEspacio(conn),
+            categoria=categoria_espacio,
+            ayuda="Solapa Vista rápida: resumen del estado actual del espacio (ocupación, estadísticas "
+            "principales, próximos vencimientos). Solapa Configuración: nombre del espacio, logo y otros "
+            "parámetros propios del espacio, más Grilla y ocupación/Bloques rígidos/Valores y "
+            "liquidación/Porcentajes de días especiales. Solapas Saldos iniciales/Depurar historial de "
+            "prueba: ajuste manual del saldo anterior de cada profesional R/A y borrado de historial de "
+            "prueba hasta un período de corte (pide la contraseña maestra, es irreversible).",
         ),
         Seccion(
-            "Panel de control", lambda conn: PanelControl(conn), categoria=categoria_espacio,
-            ayuda="Solapa Avance de período, backup, y vista rápida: resumen del estado actual del espacio "
-            "(ocupación, estadísticas principales, próximos vencimientos y alertas), generación de backup "
-            "manual y avance de mes. Solapa Importación datos desde Excel: importación masiva inicial de "
-            "datos desde una planilla Excel.",
+            "Base de datos", lambda conn: PantallaBaseDatosEspacio(conn, secciones), categoria=categoria_espacio,
+            ayuda="Localidades, Edificios, Unidades, Consultorios y Responsables — la estructura física y "
+            "de contacto del espacio, en el orden de la cadena de referencias entre ellos. Solapas "
+            "Condiciones y normas/Detalles complementarios de la propuesta/Textos del sistema: listas y "
+            "textos de referencia usados por otras pantallas y por el PDF de Propuesta.",
         ),
         Seccion(
             "Grilla y mensajería", lambda conn: PantallaGrillaYMensajeria(conn), categoria=categoria_espacio,
@@ -225,43 +227,43 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
         ),
     ])
 
-    # Módulo extendido ME1 ("Control de pagos"): solo aparece en el menú
-    # con `Configuracion.ModulosExtendidos` prendido — con el parámetro
-    # apagado no tiene que verse ni la solapa ni nada (pedido explícito
-    # de la clienta sobre este parámetro, ver docs/historial/sistema.md).
-    # `conn is None` (algunos tests llaman esta función sin conexión):
-    # se asume apagado, mismo criterio conservador que el resto de las
-    # lecturas de `Configuracion` acá arriba. Pedido explícito de la
-    # clienta: categoría PROPIA, tercera del menú (no mezclada con
-    # "Parámetros del sistema" ni con la del espacio) — acá va cualquier
-    # módulo extendido que se sume más adelante (ME2-ME6), no solo este.
-    modulos_extendidos = False
-    if conn is not None:
-        fila_modulos = conn.execute("SELECT ModulosExtendidos FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-        modulos_extendidos = bool(fila_modulos["ModulosExtendidos"]) if fila_modulos else False
-    if modulos_extendidos:
-        categoria_modulos_extendidos = "Módulo personal y familiar"
-        secciones.append(
-            Seccion(
-                "Control de pagos", lambda conn: PantallaControlPagos(conn), categoria=categoria_modulos_extendidos,
-                ayuda="Solapa Carga y control: control mes a mes de todo lo que hay que abonar, del espacio o "
-                "personal/familiar, con generación automática de período y sincronización con Balance del "
-                "negocio para lo imputado al espacio. Solapa Historial: consulta de todo lo cargado, filtrable "
-                "por categoría/concepto/afectación/medio de pago. Solapas Inmuebles personales/Rodados/"
-                "Personas: catálogos de Afectación para lo que no es del espacio.",
-            )
-        )
-        secciones.append(
-            Seccion(
-                "Facturación mensual", lambda conn: PantallaFacturacionMensual(conn),
-                categoria=categoria_modulos_extendidos,
-                ayuda="Solapa Ingreso de datos: carga manual de una transferencia recibida ya identificada, con "
-                "búsqueda por CUIT/nombre contra profesionales del espacio u otras personas ya cargadas. Solapa "
-                "Listado por período: lo cargado a mano más lo que se genera solo para cualquier profesional o "
-                "persona con 'Incluír en el listado de facturación' tildado, con botones de Facturado/Archivar/"
-                "Deshacer y de copiar CUIT/Concepto al portapapeles.",
-            )
-        )
+    # "Módulo personal y familiar": pedido explícito de la clienta —
+    # categoría PROPIA, siempre visible (antes condicionada a
+    # `Configuracion.ModulosExtendidos`; el check se eliminó de
+    # Configuración general — "damos por sentado que siempre se
+    # muestran los módulos extendidos de ahora en más"). Acá va
+    # cualquier módulo extendido que se sume más adelante (ME2-ME6), no
+    # solo "Control de pagos"/"Facturación mensual".
+    secciones.extend([
+        Seccion(
+            "Vista rápida y configuración",
+            lambda conn: PantallaVistaRapidaYConfiguracionPersonal(conn),
+            categoria=categoria_modulos_extendidos,
+            ayuda="Solapa Vista rápida: todavía sin contenido asignado. Solapa Configuración: todavía sin "
+            "parámetros propios.",
+        ),
+        Seccion(
+            "Base de datos", lambda conn: PantallaBaseDatosPersonal(conn), categoria=categoria_modulos_extendidos,
+            ayuda="Solapas Inmuebles personales/Rodados/Personas: catálogos de Afectación para lo que no "
+            "es del espacio, usados por Control de pagos y Facturación mensual.",
+        ),
+        Seccion(
+            "Control de pagos", lambda conn: PantallaControlPagos(conn), categoria=categoria_modulos_extendidos,
+            ayuda="Solapa Carga y control: control mes a mes de todo lo que hay que abonar, del espacio o "
+            "personal/familiar, con generación automática de período y sincronización con Balance del "
+            "negocio para lo imputado al espacio. Solapa Historial: consulta de todo lo cargado, filtrable "
+            "por categoría/concepto/afectación/medio de pago.",
+        ),
+        Seccion(
+            "Facturación mensual", lambda conn: PantallaFacturacionMensual(conn),
+            categoria=categoria_modulos_extendidos,
+            ayuda="Solapa Ingreso de datos: carga manual de una transferencia recibida ya identificada, con "
+            "búsqueda por CUIT/nombre contra profesionales del espacio u otras personas ya cargadas. Solapa "
+            "Listado por período: lo cargado a mano más lo que se genera solo para cualquier profesional o "
+            "persona con 'Incluír en el listado de facturación' tildado, con botones de Facturado/Archivar/"
+            "Deshacer y de copiar CUIT/Concepto al portapapeles.",
+        ),
+    ])
     return secciones
 
 
@@ -476,16 +478,21 @@ def main() -> None:
     app.processEvents()
 
     secciones = construir_secciones(usuario, conn)
-    # "Configuración general", "Usuarios y permisos" y "Reinicio de
-    # prueba" nacen directo en Administrador (pedido explícito de la
-    # clienta para las dos primeras; la tercera es igual de sensible —
-    # ajusta saldos y borra historial financiero — así que se la suma
-    # al mismo guardarraíl) — no visibles para cualquiera hasta que
-    # alguien las suba a mano, a diferencia del resto de las pantallas
-    # nuevas del sistema.
+    # "Configuración general" y "Usuarios y permisos" nacen directo en
+    # Administrador (pedido explícito de la clienta) — no visibles para
+    # cualquiera hasta que alguien las suba a mano, a diferencia del
+    # resto de las pantallas nuevas del sistema. "Reinicio de prueba"
+    # (antes en este mismo guardarraíl) dejó de ser una Seccion propia —
+    # sus dos solapas se mudaron al final de "Vista rápida y
+    # configuración" (Espacio Ramos Consultorios), que queda SIN esta
+    # restricción a propósito (decisión confirmada con la clienta: esa
+    # pantalla tiene que quedar abierta a cualquier usuario para uso
+    # diario — "Depurar historial de prueba", la acción irreversible,
+    # sigue protegida por la contraseña maestra aparte, no por el nivel
+    # de acceso a la pantalla).
     asegurar_permisos_pantalla(
         conn, [s.nombre for s in secciones],
-        nombres_nivel_alto=frozenset({"Configuración general", "Usuarios y permisos", "Reinicio de prueba"}),
+        nombres_nivel_alto=frozenset({"Configuración general", "Usuarios y permisos"}),
     )
 
     # Recién acá `conn` es la de verdad para el resto de la sesión (ya

@@ -38,15 +38,17 @@ def _crear_concepto_unidad(panel, unidad, nombre="Edenor", *, categoria="Servici
     panel._crear()
 
 
-def test_pantalla_tiene_cinco_solapas_en_el_orden_esperado(qtbot, conn):
+def test_pantalla_tiene_dos_solapas_en_el_orden_esperado(qtbot, conn):
+    """Reestructuración de formularios (ver CLAUDE.md): los tres
+    catálogos livianos de Afectación ("Inmuebles personales"/"Rodados"/
+    "Personas") se mudaron a "Base de datos" (Módulo personal y
+    familiar, ver `test_gui_base_datos_personal.py`) — acá quedan solo
+    "Carga y control" e "Historial"."""
     pantalla = PantallaControlPagos(conn)
     qtbot.addWidget(pantalla)
-    assert pantalla.pestanas.count() == 5
+    assert pantalla.pestanas.count() == 2
     assert pantalla.pestanas.tabText(0) == "Carga y control"
     assert pantalla.pestanas.tabText(1) == "Historial"
-    assert pantalla.pestanas.tabText(2) == "Inmuebles personales"
-    assert pantalla.pestanas.tabText(3) == "Rodados"
-    assert pantalla.pestanas.tabText(4) == "Personas"
 
 
 def test_showevent_genera_las_instancias_del_periodo_actual(qtbot, conn, unidad):
@@ -613,14 +615,6 @@ def test_f5_reiniciar_tambien_reinicia_los_filtros_cascada(qtbot, conn, unidad):
 
     assert panel.tabla.rowCount() == 2
     assert all(combo.currentData() is panel._TODOS for combo in panel._combos_filtro().values())
-
-
-def test_catalogos_anidados_de_afectacion_funcionan(qtbot, conn):
-    pantalla = PantallaControlPagos(conn)
-    qtbot.addWidget(pantalla)
-    for panel in (pantalla.panel_inmuebles_personales, pantalla.panel_rodados, pantalla.panel_personas):
-        assert panel.objectName() == "panelSolapa"
-        assert panel.anidado is True
 
 
 def _instancia_actual(conn, panel, nombre="Edenor"):

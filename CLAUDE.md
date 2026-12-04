@@ -339,11 +339,12 @@ sistema — no la pantalla, la SOLAPA, en pantallas compuestas con varias:
 - F9: Oferta (solapa "Oferta de consultorios" de "Disponibilidad")
 - F10: Profesionales (solapa "Listado de profesionales" de "Profesionales")
 - F11: Pagos (solapa "Registrar pagos" de la Seccion "Pagos")
-- F12: Panel de control (Seccion "Panel de control" — sin solapa puntual,
-  "Panel de control" no es el texto de ninguna de sus dos solapas reales
-  ("Avance de período..."/"Importación datos desde Excel"), así que
-  `ir_a_solapa` no encuentra coincidencia y se queda solo con el salto a
-  la Seccion, que es lo que pidió la clienta)
+- F12: Vista rápida (solapa "Vista rápida" del formulario "Vista rápida
+  y configuración" de la Seccion "Espacio Ramos Consultorios" —
+  actualizado en la reestructuración de formularios que dividió "Panel
+  de control"; ver esa ronda más abajo para la cita completa de la
+  clienta confirmando a cuál de las dos pantallas "Vista rápida y
+  configuración" tenía que apuntar, ya que hay una por categoría)
 
 Implementado con `VentanaPrincipal.ir_a_solapa(nombre_seccion,
 texto_solapa)` (`app/gui/main_window.py`), que reusa `ir_a_seccion` (#22,
@@ -1594,4 +1595,252 @@ catalogos.py`/`test_profesionales.py`/`test_migraciones.py`/`test_
 control_pagos.py`/`test_gui_control_pagos.py`: 351 passed, 1 failed —
 el 1 es el ya documentado de calibración de fuentes del sandbox, ajeno
 a esta ronda.
+
+## Sonido de sistema: confirmado — es el beep nativo de Windows, no esta app
+
+Pregunta explícita de la clienta:
+
+> "A pesar el de check destildado en la configuración, me sigue
+> haciendo el sonido por defecto del sistema. No se si ese sonido
+> forma parte de Windows o del sistema en sí, pero te hago el
+> comentario."
+
+Ya investigado y documentado como hipótesis en una ronda anterior
+("Sonido de sistema: el 'plium' que persiste con el check destildado
+es el beep nativo de Windows") — esta vuelta confirma la conclusión
+sin encontrar ningún código nuevo que la contradiga: con el check
+"Mantener también el sonido por defecto" DESTILDADO, `_efectos_a_
+reproducir` (`app/gui/widgets/sonidos.py`) reproduce ÚNICAMENTE el
+sonido propio cargado — ningún otro lugar del sistema reproduce un
+sonido por fuera de ese mecanismo (confirmado de nuevo, línea por
+línea). El sonido de más que sigue escuchando la clienta es, por
+descarte, el beep nativo de Windows que el estilo "Windows Vista" de
+Qt dispara solo al dibujar el ícono de un `QMessageBox` — por fuera de
+Qt/esta app, sin ningún flag que lo desactive desde el código.
+
+Ningún cambio de código en esta ronda — se le reitera a la clienta la
+respuesta ya documentada, con los dos caminos posibles (desactivar los
+cuatro eventos de sonido de Windows en Panel de control → Sonido; o
+reemplazar los `QMessageBox` por un diálogo propio sin ícono nativo,
+cambio de arquitectura más grande, fuera de esta ronda) para que
+decida cuál prefiere.
+
+## Rediseño/reubicación de formularios y solapas (reestructuración completa del menú)
+
+Pedido explícito de la clienta, un solo mensaje largo que reorganiza
+buena parte del menú lateral — texto completo (ver también la cita
+completa en el historial de la conversación, acá el resumen agrupado
+por formulario):
+
+> "El formulario 'Panel de control' lo vamos a dividir y cambiar. La
+> primer solapa la vamos a llamar 'Backup y avance de mes'. La segunda
+> solapa asi como está. El formulario lo vamos a reubicar en la
+> sección 'Parámetros del sistema', va a ser el primer formulario de
+> esa sección. La primer solapa lo único no va a tener la vista
+> previa, eso lo vamos a mandar para otro lado, luego te explico. Solo
+> va a tener la parte de arriba, los tres botones y sus cuadros de la
+> derecha. Desde el botón 'Avanzar de mes', lo que está abajo de ahi,
+> los cuadritos, los pasamos para otro lado.
+>
+> Al sacar el formulario 'Panel de control' de la sección 'Espacio
+> Ramos Consultorios' el primer formulario que quedaría sería 'Grilla
+> y mensajería'. Va a ser el segundo en realidad ya que vamos a crear
+> un nuevo formulario para poner en primer lugar. Ese formulario se va
+> a llamar 'Vista rápida y configuración'. En la primer solapa, a al
+> cual vamos a llamar 'Vista rápida' vamos a poner los cuadritos que
+> sacamos del formulario original de 'Avance de período, backup, y
+> vista previa que rediseñamos'. Vamos a rediseñar la solapa en 9
+> cuadraditos, aprovechando el alto y ancho de la pantalla... Van a
+> quedar mas altos los cuadraditos que lo que están ahora. La sección
+> larga de 'Estadísticas principales mes en curso' que ocupe dos de
+> los tres cuadraditos de la derecha, como si estuvieran fusionados,
+> quedando un cuadradito libre abajo para alguna cosa que se quiera
+> agregar después.
+>
+> Abajo de ese formulario vamos a crear otro llamado 'Base de datos' y
+> vamos a mover todas las solapas que están dentro del formulario
+> 'Base de datos', y ese formulario lo eliminamos ya que va a quedar
+> vacío.
+>
+> Vamos a crear en la sección 'Módulo personal y familiar' otro
+> formulario ubicado en el primer lugar llamado igual que el de la
+> otra sección, 'Vista rápida y configuración'. En al vista rápida por
+> ahora dejá diseñados los 9 cuadraditos en blanco y luego vemos que
+> vamos poniendo ahi. En ese formulario crea una segunda solapa que
+> diga 'Configuración', por el momento vacío también, luego vemos que
+> parámetros en particular se necesitan para esa sección. Abajo de ese
+> formulario va otro llamado 'Base de datos' y ahi vamos a mover las
+> otras solapas de las base de datos que forman parte del módulo, son
+> las que se llaman 'Inmuebles personales', 'Rodados' y 'Personas',
+> están en el formulario 'Control de pagos', ahi solo queda 'Carga y
+> control' e 'Historial'.
+>
+> Del formulario 'Archivos y listas' vamos a mover las solapas
+> 'Condiciones y normas', 'Detalles complementarios de la propuesta' y
+> 'Textos de la sección' al final del nuevo formulario 'Base de datos'
+> dentro de la sección 'Espacio Ramos Consultorios'. La primer solapa
+> que quedó en ese formulario renombrala a 'Gestor de archivos
+> {Nombre espacio}' (en este caso 'Gestor de archivos Espacio Ramos
+> Consultorios'). La segunda solapa que quedó renombrala a 'Listas
+> editables del sistema'.
+>
+> Vamos a dividir el formulario 'Configuración general' dentro de la
+> sección donde está ahora. Pero ahi solo va a quedar lo
+> correspondiente al sistema en general. Con respecto a 'Configuración
+> general' dentro de parámetros vamos a dejar en la solapa 'General',
+> lo de 'Modo oscuro', y 'Cantidad de decimales en los montos'. El
+> check de 'Módulo personal y familiar' lo eliminamos, damos por
+> sentado que siempre se muestran los módulos extendidos de ahora en
+> más. El resto de los puntos que quedaron en esa solapa lo vamos a
+> mover a una solapa con el mismo nombre dentro del formulario 'Vista
+> rápida y configuración' la configuración de 'Espacio Ramos
+> Consultorios'. Las solapas 'Grilla y ocupación', 'Bloques rígidos',
+> 'Valores y liquidación' y 'Porcentajes de días especiales' las vamos
+> a mover tal cual están al formulario de 'Vista rápida y
+> configuración' de las sección de 'Espacio Ramos Consultorios'. En
+> configuración de la sección 'Parámetros del sistema' dejamos como
+> están las solapas 'Archivos y backup', 'Modo QA', 'Seguridad',
+> 'Sonidos de alerta'.
+>
+> El contenido del formulario 'Reinicio de prueba' (las solapas que
+> están ahi) las vamos a mover dentro del formulario 'Vista rápida y
+> configuración' dentro de la sección de 'Espacio Ramos Consultorios',
+> que queden al final."
+
+Aclaración puntual sobre F12 (hilo de atajos de teclado): "'F12 - Vista
+rápida', me trae la solapa 'Vista rápida' del formulario 'Vista rápida
+y configuración' de la sección 'Espacio Ramos Consultorios'" — resuelve
+la ambigüedad de a cuál de las dos pantallas "Vista rápida y
+configuración" (hay una por categoría) tiene que apuntar ese atajo.
+
+**Conflicto de permisos detectado e investigado antes de implementar**
+(no en el pedido original, hallazgo propio): `PermisoPantalla` es por
+FORMULARIO completo, no por solapa — "Reinicio de prueba" tenía nivel
+Administrador, pero el pedido lo fusiona dentro de "Vista rápida y
+configuración", que tiene que quedar abierta a cualquier usuario para
+uso diario. Consultado con la clienta (tres opciones), eligió la
+recomendada: **"Vista rápida y configuración" queda abierta a
+cualquiera** — "Depurar historial de prueba" (la acción irreversible)
+sigue protegida por su propio chequeo de contraseña maestra aparte,
+independiente del nivel de acceso a la pantalla.
+
+**Implementado, archivo por archivo:**
+
+- `app/gui/pantallas/panel_control.py`: recortado a `PantallaBackupY
+  AvanceMes` (antes `PanelControl`) — título "Backup y avance de mes",
+  dos solapas ("Backup y avance de mes"/`_PanelBackupYAvanceMes`, con
+  los tres botones Generar backup/Restaurar/Avanzar de mes tal cual;
+  "Importación datos desde Excel" sin cambios). Los seis cuadritos +
+  "Estadísticas principales" se sacaron enteros.
+- `app/gui/pantallas/vista_rapida_espacio.py` (NUEVO): `_PanelVista
+  Rapida` — grilla 3x3 con los seis cuadritos chicos (período+backup/
+  profesionales/control de pagos/ocupación/fechas especiales/
+  cumpleaños) más la tarjeta larga "Estadísticas principales mes en
+  curso" (`stretch=2`) y un noveno cuadradito vacío (`_tarjeta_vacia`,
+  `stretch=1`) — contenido de cada cuadrito idéntico al que tenían en
+  "Panel de control", solo cambia dónde viven. `PantallaVistaRapidaY
+  ConfiguracionEspacio`: 8 solapas (Vista rápida, Configuración,
+  Grilla y ocupación [+ Bloques rígidos intercalada], Valores y
+  liquidación [+ Porcentajes de días especiales intercalada], Saldos
+  iniciales, Depurar historial de prueba) — las dos últimas son
+  `_PanelSaldosIniciales`/`_PanelDepurarHistorial`, importadas tal
+  cual desde `reinicio_prueba.py` (que perdió su clase contenedora
+  `PantallaReinicioPrueba`, ahora sin uso). Botón "Guardar" compartido
+  solo visible en las solapas que de verdad guardan campos de
+  `Configuracion` (`_al_cambiar_solapa`, usa el `set[int]` que devuelve
+  `construir_grupos_campos`).
+- `app/gui/pantallas/configuracion.py`: `_GRUPOS` se separa en dos
+  listas DISJUNTAS de la misma fila de `Configuracion` — `_GRUPOS_
+  SISTEMA` (General: ModoOscuro/CantidadDecimales: Archivos y backup,
+  Modo QA, Seguridad, Sonidos de alerta — se queda en `Configuración
+  general`) y `_GRUPOS_ESPACIO` (Configuración: NombreEspacio/
+  RutaLogo/MensajesPlural/VisualizarCamposLibres; Grilla y ocupación;
+  Valores y liquidación — se mudan a "Vista rápida y configuración").
+  Se eliminó el campo booleano `ModulosExtendidos` de `_CAMPOS_
+  BOOLEANOS` (pedido explícito: "el check... lo eliminamos, damos por
+  sentado que siempre se muestran"). Funciones nuevas, genéricas sobre
+  QUÉ grupos reciben (reusadas por las dos pantallas sin duplicar
+  nada): `construir_grupos_campos`, `actualizar_campos_configuracion`,
+  `leer_campos_configuracion`, `aplicar_hooks_post_guardar` (+ su
+  helper `_regenerar_liquidaciones_si_corresponde`). **Bug real
+  encontrado y corregido en esta misma ronda** (detectado al escribir
+  los tests de "Vista rápida y configuración"): `construir_grupos_
+  campos` sumaba por error los índices de "Bloques rígidos"/
+  "Porcentajes de días especiales" al conjunto de "solapas que
+  guardan", así que el botón "Guardar" aparecía también en esas dos
+  solapas (que escriben directo a la base con sus propios botones,
+  nunca a través de "Guardar") — en `ConfiguracionGeneral` nunca se
+  notó porque ahí "Guardar" es siempre visible sin importar la solapa;
+  el bug solo se manifestaba en la pantalla nueva, que sí oculta/
+  muestra ese botón según la solapa.
+- `app/gui/pantallas/vista_rapida_personal.py` (NUEVO): mismo patrón
+  que el gemelo del espacio pero mínimo — `_PanelVistaRapidaPersonal`
+  (9 cuadraditos en blanco, `_tarjeta_vacia` importada de `vista_
+  rapida_espacio.py`) + `_PanelConfiguracionPersonal` (vacío) dentro de
+  `PantallaVistaRapidaYConfiguracionPersonal`.
+- `app/gui/pantallas/base_datos_espacio.py`: reemplaza a "Base datos
+  del espacio" — mismas 5 solapas (Localidades/Edificios/Unidades/
+  Consultorios/Responsables) + las 3 movidas desde "Archivos y listas"
+  (Condiciones y normas/Detalles complementarios de la propuesta/
+  Textos del sistema) al final — título "Base de datos", recibe
+  `secciones` (la necesita `_PanelTextosDelSistema` para la ayuda F1).
+- `app/gui/pantallas/base_datos_personal.py` (NUEVO): `PantallaBaseDatos
+  Personal` — las 3 solapas (Inmuebles personales/Rodados/Personas)
+  movidas tal cual desde "Control de pagos".
+- `app/gui/pantallas/archivos_y_listas.py`: recortado a 2 solapas
+  (Gestor de archivos/Listas editables), renombradas — "Gestor de
+  archivos del espacio" → "Gestor de archivos {Nombre espacio}"
+  (`_titulo_gestor_archivos`, usa `nombre_carpeta_espacio` — mismo
+  nombre/fallback que ya resuelve la carpeta real), "Listas editables"
+  → "Listas editables del sistema".
+- `app/gui/pantallas/control_pagos.py`: recortado a 2 solapas (Carga y
+  control/Historial) — los tres catálogos de Afectación se fueron a
+  `base_datos_personal.py`.
+- `app/gui/pantallas/reinicio_prueba.py`: se eliminó la clase
+  contenedora `PantallaReinicioPrueba` (dead code) — `_PanelSaldos
+  Iniciales`/`_PanelDepurarHistorial` siguen en este módulo, importadas
+  desde `vista_rapida_espacio.py`.
+- `gui_main.construir_secciones`: reescrito completo con el árbol
+  nuevo (22 Secciones, 3 categorías: "Parámetros del sistema" →
+  "{NOMBRE DEL ESPACIO}" → "Módulo personal y familiar", siempre las
+  tres, en ese orden, cada una contigua) — "Reinicio de prueba" sale
+  de `nombres_nivel_alto` (`asegurar_permisos_pantalla`), ya no existe
+  como Seccion propia.
+- `app/gui/main_window.py`: atajo F12 (`_atajo_vista_rapida`) pasa de
+  `ir_a_seccion("Panel de control")` a `ir_a_solapa("Vista rápida y
+  configuración", "Vista rápida")` — resuelve a la del espacio porque
+  `ir_a_solapa` busca por primer match y `construir_secciones` lista
+  "Parámetros del sistema" antes que "{Espacio}" antes que "Módulo
+  personal y familiar". Leyenda de la barra de estado actualizada
+  ("F12 – Vista rápida").
+
+**Investigado antes de escribir código** (dos decisiones propias, sin
+pedírselo a la clienta, documentadas acá por si hace falta revisarlas):
+F5 (`_panel_mas_interno`) baja siempre hasta la solapa ACTIVA real, sin
+pasar nunca por el `reiniciar()` del contenedor de afuera (si lo
+tuviera) — por eso `PantallaVistaRapidaYConfiguracionEspacio` no define
+ningún `reiniciar()` propio (sería código muerto), solo un `showEvent`
+que recarga los campos de configuración (mismo patrón que ya tenía
+"Configuración general"). Los campos nuevos de "Vista rápida y
+configuración" se insertan como solapas FLAT (no anidados en un
+sub-`QTabWidget` dentro de "Configuración") — se infirió del propio
+pedido sobre "Reinicio de prueba" ("que queden al final", mismo
+formulario, mismo nivel).
+
+Suite de tests completa actualizada para la reestructuración (sin
+regresiones nuevas más allá de los fallos ya documentados del sandbox/
+contenedor): `tests/test_gui_reinicio_prueba.py` (se sacó la clase
+contenedora y sus 2 tests), `tests/test_gui_panel_control.py`
+(recortado a `PantallaBackupYAvanceMes`), `tests/test_gui_vista_rapida_
+espacio.py` (NUEVO, cubre la grilla 3x3 + todos los campos de `_GRUPOS_
+ESPACIO` + las solapas de Reinicio de prueba movidas), `tests/test_gui_
+configuracion.py` (recortado a `_GRUPOS_SISTEMA`), `tests/test_gui_
+vista_rapida_personal.py` (NUEVO), `tests/test_gui_base_datos_espacio.py`
+(las 3 solapas movidas), `tests/test_gui_base_datos_personal.py`
+(NUEVO), `tests/test_gui_archivos_y_listas.py` (recortado a 2 solapas),
+`tests/test_gui_control_pagos.py` (recortado a 2 solapas, el test de
+los catálogos anidados se movió a `test_gui_base_datos_personal.py`),
+`tests/test_gui_main.py` (árbol de 3 categorías siempre presentes, F12
+apunta a "Vista rápida y configuración"). pyflakes limpio en todos los
+archivos de `app/`, `gui_main.py` y `tests/` tocados.
 

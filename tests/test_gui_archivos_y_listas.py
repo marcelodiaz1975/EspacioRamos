@@ -6,7 +6,7 @@ from app.db.seed import sembrar_valores_por_defecto
 from app.gui.main_window import Seccion
 from app.gui.pantallas.archivos_y_listas import PantallaArchivosYListas
 from app.gui.pantallas.imagenes import _PanelGestorArchivos
-from app.gui.pantallas.textos_sistema import _PanelTextosDelSistema
+from app.repositorio.registro import obtener_repositorio
 
 
 @pytest.fixture
@@ -35,18 +35,29 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
     assert titulo.text() == "ARCHIVOS Y LISTAS"
 
 
-def test_tiene_formato_solapa_con_las_cinco_pestanas(qtbot, conn):
+def test_tiene_formato_solapa_con_las_dos_pestanas(qtbot, conn):
+    """Reestructuración de formularios (ver CLAUDE.md): las otras tres
+    solapas ("Condiciones y normas"/"Detalles complementarios de la
+    propuesta"/"Textos del sistema") se mudaron al final de "Base de
+    datos" (Espacio Ramos Consultorios, ver `test_gui_base_datos_
+    espacio.py`) — acá quedan solo "Gestor de archivos {Nombre
+    espacio}" y "Listas editables del sistema", renombradas."""
     pantalla = PantallaArchivosYListas(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
     assert solapas is not None
     assert [solapas.tabText(i) for i in range(solapas.count())] == [
-        "Gestor de archivos del espacio",
-        "Listas editables",
-        "Condiciones y normas",
-        "Detalles complementarios de la propuesta",
-        "Textos del sistema",
+        "Gestor de archivos Sistema DF",
+        "Listas editables del sistema",
     ]
+
+
+def test_nombre_de_la_solapa_gestor_de_archivos_sigue_al_nombre_del_espacio(qtbot, conn):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Mi Espacio")
+    pantalla = PantallaArchivosYListas(conn)
+    qtbot.addWidget(pantalla)
+    solapas = pantalla.findChild(QTabWidget)
+    assert solapas.tabText(0) == "Gestor de archivos Mi Espacio"
 
 
 def test_solapa_gestor_de_archivos_es_un_panel_funcional(qtbot, conn):
@@ -57,16 +68,14 @@ def test_solapa_gestor_de_archivos_es_un_panel_funcional(qtbot, conn):
     assert pantalla.panel_gestor_archivos.combo_alcance.currentText() == "Todos los archivos"
 
 
-def test_las_tres_solapas_de_catalogo_son_pantallascrud_anidadas(qtbot, conn):
+def test_solapa_listas_editables_es_una_pantallacrud_anidada(qtbot, conn):
     pantalla = PantallaArchivosYListas(conn)
     qtbot.addWidget(pantalla)
-    for panel in (
-        pantalla.panel_listas_editables, pantalla.panel_condiciones_normas, pantalla.panel_detalles_complementarios,
-    ):
-        assert panel.objectName() == "panelSolapa"
-        assert panel.anidado is True
-        assert panel.findChild(QLabel, "tituloPantalla") is None
-        assert panel.campo_buscar is not None
+    panel = pantalla.panel_listas_editables
+    assert panel.objectName() == "panelSolapa"
+    assert panel.anidado is True
+    assert panel.findChild(QLabel, "tituloPantalla") is None
+    assert panel.campo_buscar is not None
 
 
 def test_listas_editables_carga_los_valores_sembrados(qtbot, conn):
@@ -83,12 +92,3 @@ def test_secciones_se_reenvian_al_panel_de_gestor_de_archivos(qtbot, conn):
     pantalla = PantallaArchivosYListas(conn, secciones)
     qtbot.addWidget(pantalla)
     assert pantalla.panel_gestor_archivos._secciones == secciones
-
-
-def test_solapa_textos_del_sistema_es_un_panel_funcional(qtbot, conn):
-    secciones = [Seccion("Alguna pantalla", lambda c: None, categoria="Principal", ayuda="Texto de ayuda.")]
-    pantalla = PantallaArchivosYListas(conn, secciones)
-    qtbot.addWidget(pantalla)
-    assert isinstance(pantalla.panel_textos_sistema, _PanelTextosDelSistema)
-    assert pantalla.panel_textos_sistema.objectName() == "panelSolapa"
-    assert pantalla.panel_textos_sistema._secciones == secciones

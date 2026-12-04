@@ -210,7 +210,7 @@ class VentanaPrincipal(QMainWindow):
         self._etiqueta_funciones = QLabel(
             "F1 – Ayuda / F2 – Planilla auxiliar / F3 – Regulares / F4 – Aisladas / F5 – Refrescar / "
             "F6 – Grilla / F7 – Mensajería / F8 – Predefinidos / F9 – Oferta / F10 – Profesionales / "
-            "F11 – Pagos / F12 – Panel de control"
+            "F11 – Pagos / F12 – Vista rápida"
         )
         self.statusBar().addWidget(self._etiqueta_funciones)
 
@@ -251,8 +251,10 @@ class VentanaPrincipal(QMainWindow):
         )
         self._atajo_pagos = QShortcut(Qt.Key.Key_F11, self)
         self._atajo_pagos.activated.connect(lambda: self.ir_a_solapa("Pagos", "Registrar pagos"))
-        self._atajo_panel_control = QShortcut(Qt.Key.Key_F12, self)
-        self._atajo_panel_control.activated.connect(lambda: self.ir_a_solapa("Panel de control", "Panel de control"))
+        self._atajo_vista_rapida = QShortcut(Qt.Key.Key_F12, self)
+        self._atajo_vista_rapida.activated.connect(
+            lambda: self.ir_a_solapa("Vista rápida y configuración", "Vista rápida")
+        )
 
         self._navegacion.currentRowChanged.connect(self._cambiar_seccion)
 
@@ -342,7 +344,7 @@ class VentanaPrincipal(QMainWindow):
         F5 "no hace nada" en Reservas aisladas (y, se confirmó, en
         absolutamente NINGUNA pantalla compuesta del sistema): el widget
         de una Seccion compuesta (Reservas, Grilla y mensajería, Llaves y
-        otros conceptos, Placas para timbres, Panel de control,
+        otros conceptos, Placas para timbres, Backup y avance de mes,
         Liquidación, Pagos, Novedades, Profesionales, Estadísticas,
         Balance, Disponibilidad, Archivos y listas, Valores, cualquier
         catálogo armado con `PantallaCRUD`...) NUNCA es, él mismo, un

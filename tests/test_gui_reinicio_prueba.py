@@ -1,11 +1,9 @@
 import pytest
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.pantallas.reinicio_prueba import (
-    PantallaReinicioPrueba,
     _DialogoAjustarSaldo,
     _PanelDepurarHistorial,
     _PanelSaldosIniciales,
@@ -330,21 +328,3 @@ def test_reiniciar_vuelve_el_periodo_al_mes_anterior(qtbot, conn):
     panel.selector_periodo.set_periodo("2000-01")
     panel.reiniciar()
     assert panel.selector_periodo.periodo() == sumar_meses(periodo_actual(conn), -1)
-
-
-# --- PantallaReinicioPrueba ---------------------------------------------------------------
-
-def test_pantalla_tiene_las_dos_solapas_en_orden(qtbot, conn):
-    pantalla = PantallaReinicioPrueba(conn)
-    qtbot.addWidget(pantalla)
-    assert pantalla.pestanas.tabText(0) == "Saldos iniciales"
-    assert pantalla.pestanas.tabText(1) == "Depurar historial de prueba"
-    assert pantalla.panel_saldos.objectName() == "panelSolapa"
-    assert pantalla.panel_depurar.objectName() == "panelSolapa"
-
-
-def test_tablas_excluidas_del_tab(qtbot, conn):
-    pantalla = PantallaReinicioPrueba(conn)
-    qtbot.addWidget(pantalla)
-    assert pantalla.panel_saldos.tabla.focusPolicy() == Qt.FocusPolicy.ClickFocus
-    assert pantalla.panel_depurar.tabla.focusPolicy() == Qt.FocusPolicy.ClickFocus

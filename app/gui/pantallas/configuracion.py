@@ -129,7 +129,6 @@ _CAMPOS_NUMERICOS = [
 ]
 _CAMPOS_BOOLEANOS = [
     ("RecargoAisladasActivoPorDefecto", "Recargo de aisladas activo por defecto"),
-    ("ModulosExtendidos", "Módulo personal y familiar"),
     ("ModoFechaFicticia", "Modo fecha ficticia (QA)"),
     ("MensajesPlural", 'Mensajes en plural ("les avisaremos")'),
     ("ModoOscuro", "Modo oscuro"),
@@ -205,23 +204,20 @@ _CAMPOS_MB = {"TamanoMaximoImagenMB"}
 # aparece en un único grupo; el orden acá define el orden visual dentro
 # de cada solapa (de arriba abajo) y, por lo tanto, el de la cadena de
 # foco Enter/Tab de esa pestaña.
-_GRUPOS: list[tuple[str, list[str]]] = [
-    ("General", [
-        "NombreEspacio", "RutaLogo", "ModoOscuro", "MensajesPlural",
-        "ModulosExtendidos", "VisualizarCamposLibres", "CantidadDecimales",
-    ]),
-    ("Grilla y ocupación", [
-        "DiasGrilla", "HoraInicioGrilla", "HoraFinGrilla", "FraccionGrilla",
-        "UmbralGiroGrilla", "RangosEstadisticasOcupacion",
-    ]),
-    ("Valores y liquidación", [
-        "FrecuenciaActualizacionValores", "MesesPeriodoActualizacion",
-        "RecargoPorcentajeAisladas", "RecargoAisladasActivoPorDefecto",
-        "PorcentajeAjusteSaldoAtrasado", "ToleranciaDeudaDescuento",
-        "SemanasVacacionesMaximasPorAnio", "DiasEnvioLiquidacionesRemanentes",
-        "DiasAntesFinMesRecordatorioGeneral", "RetencionHistorialListaEsperaAnios",
-        "DecimalesTotalLiquidacion", "DiasRecordatorioProfesionalXDejoEspacio",
-    ]),
+#
+# Reestructuración de formularios (pedido explícito de la clienta, ver
+# CLAUDE.md): "Configuración general" se divide en dos pantallas que
+# comparten la misma fila de `Configuracion` (IdConfiguracion=1) pero
+# cada una maneja un subconjunto DISJUNTO de campos — `_GRUPOS_SISTEMA`
+# sigue viviendo en "Configuración general" (Parámetros del sistema);
+# `_GRUPOS_ESPACIO` pasa a la solapa "Configuración" + las solapas
+# "Grilla y ocupación"/"Valores y liquidación" del formulario nuevo
+# "Vista rápida y configuración" (Espacio Ramos Consultorios). Ver
+# `_PanelesConfiguracionCampos` más abajo: la lógica de armado de
+# solapas/guardado/actualización quedó genérica sobre QUÉ grupos recibe,
+# así que las dos pantallas la reusan sin duplicar nada.
+_GRUPOS_SISTEMA: list[tuple[str, list[str]]] = [
+    ("General", ["ModoOscuro", "CantidadDecimales"]),
     ("Archivos y backup", [
         "FrecuenciaBackupDrive", "CarpetaBaseArchivos", "CarpetaBackup", "TamanoMaximoImagenMB",
     ]),
@@ -236,6 +232,21 @@ _GRUPOS: list[tuple[str, list[str]]] = [
             "SonidoConfirmacion", "SonidoConfirmacionMantenerDefault",
         ],
     ),
+]
+_GRUPOS_ESPACIO: list[tuple[str, list[str]]] = [
+    ("Configuración", ["NombreEspacio", "RutaLogo", "MensajesPlural", "VisualizarCamposLibres"]),
+    ("Grilla y ocupación", [
+        "DiasGrilla", "HoraInicioGrilla", "HoraFinGrilla", "FraccionGrilla",
+        "UmbralGiroGrilla", "RangosEstadisticasOcupacion",
+    ]),
+    ("Valores y liquidación", [
+        "FrecuenciaActualizacionValores", "MesesPeriodoActualizacion",
+        "RecargoPorcentajeAisladas", "RecargoAisladasActivoPorDefecto",
+        "PorcentajeAjusteSaldoAtrasado", "ToleranciaDeudaDescuento",
+        "SemanasVacacionesMaximasPorAnio", "DiasEnvioLiquidacionesRemanentes",
+        "DiasAntesFinMesRecordatorioGeneral", "RetencionHistorialListaEsperaAnios",
+        "DecimalesTotalLiquidacion", "DiasRecordatorioProfesionalXDejoEspacio",
+    ]),
 ]
 
 # Pedido explícito de la clienta: de todos los campos de "Valores y
@@ -526,6 +537,157 @@ class _PanelCampos(QWidget):
             self.orden[0].setFocus()
 
 
+def construir_grupos_campos(
+    pestanas: QTabWidget, paneles: list, entradas: dict[str, QWidget],
+    grupos: list[tuple[str, list[str]]], conn: sqlite3.Connection,
+) -> set[int]:
+    """Agrega a `pestanas` una solapa `_PanelCampos` por cada grupo de
+    `grupos` (más "Bloques rígidos"/"Porcentajes de días especiales",
+    insertadas a continuación de "Grilla y ocupación"/"Valores y
+    liquidación" cuando están presentes — mismas dos excepciones de
+    siempre, con tabla propia en vez de campos fijos de `Configuracion`).
+    Agrega a `paneles` (en paralelo a los índices reales de `pestanas` —
+    el llamador puede tener otras solapas propias antes/después) el
+    panel correspondiente, o `None` para las dos solapas con cadena de
+    foco propia (mismo criterio que ya usaba `ConfiguracionGeneral`).
+    Devuelve el conjunto de índices de `pestanas` que ocupó, para que un
+    llamador con solapas AJENAS a "Guardar" (ver `PantallaVistaRapida
+    YConfiguracionEspacio`) sepa en cuáles mostrar ese botón.
+
+    Reusable por "Configuración general" (`_GRUPOS_SISTEMA`) y "Vista
+    rápida y configuración" (`_GRUPOS_ESPACIO`) — las dos manejan
+    subconjuntos DISJUNTOS de la misma fila de `Configuracion`
+    (IdConfiguracion=1); `actualizar_campos_configuracion`/`leer_campos_
+    configuracion` (abajo) son genéricas sobre `entradas`, no sobre
+    `grupos`, así que cada pantalla lee/escribe únicamente los campos
+    que ella misma construyó."""
+    indices: set[int] = set()
+    for titulo_solapa, nombres in grupos:
+        panel = _PanelCampos(nombres, entradas, conn)
+        indices.add(pestanas.count())
+        pestanas.addTab(panel, titulo_solapa)
+        paneles.append(panel)
+        if titulo_solapa == "Grilla y ocupación":
+            panel_bloques_rigidos = _PanelBloquesRigidos(conn)
+            pestanas.addTab(panel_bloques_rigidos, "Bloques rígidos")
+            paneles.append(None)  # arma su propia cadena de foco, ver docstring del módulo
+        if titulo_solapa == "Valores y liquidación":
+            # Mismo criterio que "Bloques rígidos": la cantidad de filas
+            # acá es dinámica (una por Tipo de la lista editable
+            # "TipoFechaEspecial"), así que no entra en el formulario de
+            # campos FIJOS de `_PanelCampos` — arma su propia cadena de
+            # foco, sin sumarse a "Guardar". Tampoco suma su índice a
+            # `indices`: ni esta ni "Bloques rígidos" guardan a través
+            # de "Guardar" (escriben directo a la base con sus propios
+            # botones), así que ese botón no tiene que mostrarse en
+            # ninguna de las dos.
+            panel_porcentajes = _PanelPorcentajesTipoFechaEspecial(conn)
+            pestanas.addTab(panel_porcentajes, "Porcentajes de días especiales")
+            paneles.append(None)
+    return indices
+
+
+def actualizar_campos_configuracion(entradas: dict[str, QWidget], registro: sqlite3.Row) -> None:
+    """Carga en cada widget de `entradas` el valor real ya guardado en
+    `registro` (una fila de `Configuracion`) — genérica sobre qué campos
+    haya en `entradas`, clasificando por tipo (`_NOMBRES_BOOLEANOS`/
+    `_NOMBRES_NUMERICOS`/`_NOMBRES_FECHA`, texto si no es ninguno de
+    esos) en vez de iterar las listas globales `_CAMPOS_*` (que cubren
+    TODOS los campos del sistema, no solo los de la pantalla que llama)."""
+    for nombre, widget in entradas.items():
+        if nombre in _NOMBRES_BOOLEANOS:
+            widget.setChecked(bool(registro[nombre]))
+        elif nombre in _NOMBRES_NUMERICOS:
+            valor = registro[nombre]
+            widget.setValue(valor if valor is not None else 0)
+        elif nombre in _NOMBRES_FECHA:
+            valor_fecha = registro[nombre]
+            fecha = QDate.fromString(valor_fecha, "yyyy-MM-dd") if valor_fecha else QDate()
+            widget.setDate(fecha if fecha.isValid() else QDate.currentDate())
+        else:
+            valor = registro[nombre]
+            widget.setText("" if valor is None else str(valor))
+
+
+def leer_campos_configuracion(parent: QWidget, entradas: dict[str, QWidget]) -> dict | None:
+    """Lee el valor actual de cada widget de `entradas` — `None` si algún
+    campo de texto no pasa su validador (`_VALIDADORES_TEXTO`), ya
+    avisado con un cartel, nada para guardar todavía. Misma genericidad
+    que `actualizar_campos_configuracion`."""
+    valores: dict = {}
+    for nombre, widget in entradas.items():
+        if nombre in _NOMBRES_BOOLEANOS:
+            valores[nombre] = 1 if widget.isChecked() else 0
+        elif nombre in _NOMBRES_NUMERICOS:
+            valores[nombre] = widget.value()
+        elif nombre in _NOMBRES_FECHA:
+            valores[nombre] = widget.date().toString("yyyy-MM-dd")
+        else:
+            texto = widget.text().strip()
+            if texto and nombre in _VALIDADORES_TEXTO:
+                validador, formato_esperado = _VALIDADORES_TEXTO[nombre]
+                if not validador(texto):
+                    QMessageBox.warning(
+                        parent, "Guardar configuración",
+                        f"«{_ETIQUETAS[nombre]}» no tiene el formato esperado ({formato_esperado}).",
+                    )
+                    return None
+            valores[nombre] = texto or None
+    return valores
+
+
+def aplicar_hooks_post_guardar(
+    parent: QWidget, conn: sqlite3.Connection, registro_anterior: sqlite3.Row | None, valores: dict,
+) -> None:
+    """Efectos secundarios de guardar `Configuracion`, cada uno
+    disparado solo si el campo que le interesa está presente en
+    `valores` (la pantalla que llama puede manejar cualquier
+    subconjunto de campos, ver `construir_grupos_campos`)."""
+    if "ModoOscuro" in valores:
+        aplicar_tema = getattr(parent.window(), "_aplicar_tema", None)
+        if aplicar_tema is not None:
+            aplicar_tema()
+    if registro_anterior is None:
+        return
+    if any(campo in valores for campo in _CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO):
+        _regenerar_liquidaciones_si_corresponde(parent, conn, registro_anterior, valores)
+    if "NombreEspacio" in valores and valores["NombreEspacio"] != registro_anterior["NombreEspacio"]:
+        renombrar_carpeta_espacio(conn, registro_anterior["NombreEspacio"], valores["NombreEspacio"])
+
+
+def _regenerar_liquidaciones_si_corresponde(
+    parent: QWidget, conn: sqlite3.Connection, registro_anterior: sqlite3.Row, valores_nuevos: dict,
+) -> None:
+    """Pedido explícito de la clienta: editar en "Valores y
+    liquidación" cualquier campo que afecte el cálculo de un saldo ya
+    liquidado (`_CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO`) tiene que
+    regenerar TODAS las liquidaciones ya emitidas del período actual y
+    dejarlas marcadas como no enviadas, con el mismo indicador de
+    Procesando que ya usa Fechas especiales para su propio disparador
+    equivalente (`catalogos._regenerar_liquidaciones_del_periodo_
+    actual`, acotado a los profesionales de un feriado puntual — acá
+    es TODOS, sin acotar a nada, porque el cambio es general)."""
+    if not any(
+        valores_nuevos[campo] != registro_anterior[campo]
+        for campo in _CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO
+    ):
+        return
+    periodo = periodo_actual(conn)
+    ids_profesional = {
+        f["IdProfesional"] for f in obtener_repositorio(conn, "LiquidacionEmitida").listar(Periodo=periodo)
+    }
+    with Procesando(parent, "Regenerando liquidaciones...") as procesando:
+        for id_profesional in ids_profesional:
+            regenerar_si_corresponde(conn, id_profesional=id_profesional, periodo=periodo)
+            procesando.tick()
+    if ids_profesional:
+        QMessageBox.information(
+            parent, "Configuración general",
+            f"Se regeneraron {len(ids_profesional)} liquidación(es) ya emitida(s) del período {periodo}: "
+            "quedaron marcadas como no enviadas.",
+        )
+
+
 class ConfiguracionGeneral(QWidget):
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -543,23 +705,7 @@ class ConfiguracionGeneral(QWidget):
 
         self.pestanas = QTabWidget()
         self._paneles: list[_PanelCampos | None] = []
-        for titulo_solapa, nombres in _GRUPOS:
-            panel = _PanelCampos(nombres, self._entradas, self.conn)
-            self.pestanas.addTab(panel, titulo_solapa)
-            self._paneles.append(panel)
-            if titulo_solapa == "Grilla y ocupación":
-                self.panel_bloques_rigidos = _PanelBloquesRigidos(self.conn)
-                self.pestanas.addTab(self.panel_bloques_rigidos, "Bloques rígidos")
-                self._paneles.append(None)  # arma su propia cadena de foco, ver docstring del módulo
-            if titulo_solapa == "Valores y liquidación":
-                # Mismo criterio que "Bloques rígidos": la cantidad de
-                # filas acá es dinámica (una por Tipo de la lista
-                # editable "TipoFechaEspecial"), así que no entra en el
-                # formulario de campos FIJOS de `_PanelCampos` — arma su
-                # propia cadena de foco, sin sumarse a "Guardar".
-                self.panel_porcentajes_fecha_especial = _PanelPorcentajesTipoFechaEspecial(self.conn)
-                self.pestanas.addTab(self.panel_porcentajes_fecha_especial, "Porcentajes de días especiales")
-                self._paneles.append(None)
+        construir_grupos_campos(self.pestanas, self._paneles, self._entradas, _GRUPOS_SISTEMA, self.conn)
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 
@@ -568,18 +714,19 @@ class ConfiguracionGeneral(QWidget):
         self.boton_guardar.clicked.connect(self._guardar)
         layout.addWidget(self.boton_guardar)
 
-        # "Guardar" es compartido por las cinco solapas (guarda todo, no
-        # solo la pestaña visible), así que la cadena de foco de cada una
-        # se arma con SUS campos + ese botón al final — se reinstala cada
-        # vez que se cambia de pestaña para que Enter/Tab en "Guardar"
-        # vuelva siempre al primer campo de la solapa realmente visible.
+        # "Guardar" es compartido por todas las solapas de campos (guarda
+        # todo, no solo la pestaña visible), así que la cadena de foco de
+        # cada una se arma con SUS campos + ese botón al final — se
+        # reinstala cada vez que se cambia de pestaña para que Enter/Tab
+        # en "Guardar" vuelva siempre al primer campo de la solapa
+        # realmente visible.
         self.pestanas.currentChanged.connect(self._actualizar_cadena_foco)
         self._actualizar_cadena_foco(self.pestanas.currentIndex())
 
     def _actualizar_cadena_foco(self, indice: int) -> None:
         panel = self._paneles[indice]
         if panel is None:
-            return  # esta solapa (Bloques rígidos) arma su propia cadena de foco
+            return  # esta solapa (Bloques rígidos/Porcentajes) arma su propia cadena de foco
         self._foco = instalar_enter_avanza_foco(panel.orden + [self.boton_guardar], parent=self)
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -600,78 +747,14 @@ class ConfiguracionGeneral(QWidget):
         registro = self.repositorio.obtener(1)
         if registro is None:
             return
-        for nombre, _ in _CAMPOS_TEXTO:
-            valor = registro[nombre]
-            self._entradas[nombre].setText("" if valor is None else str(valor))
-        for nombre, _ in _CAMPOS_NUMERICOS:
-            valor = registro[nombre]
-            self._entradas[nombre].setValue(valor if valor is not None else 0)
-        for nombre, _ in _CAMPOS_BOOLEANOS:
-            self._entradas[nombre].setChecked(bool(registro[nombre]))
-
-        valor_fecha = registro["FechaFicticia"]
-        fecha = QDate.fromString(valor_fecha, "yyyy-MM-dd") if valor_fecha else QDate()
-        if not fecha.isValid():
-            fecha = QDate.currentDate()
-        self._entradas["FechaFicticia"].setDate(fecha)
+        actualizar_campos_configuracion(self._entradas, registro)
 
     def _guardar(self) -> None:
         registro_anterior = self.repositorio.obtener(1)
-        valores = {}
-        for nombre, _ in _CAMPOS_NUMERICOS:
-            valores[nombre] = self._entradas[nombre].value()
-        for nombre, etiqueta in _CAMPOS_TEXTO:
-            texto = self._entradas[nombre].text().strip()
-            if texto and nombre in _VALIDADORES_TEXTO:
-                validador, formato_esperado = _VALIDADORES_TEXTO[nombre]
-                if not validador(texto):
-                    QMessageBox.warning(
-                        self, "Guardar configuración",
-                        f"«{etiqueta}» no tiene el formato esperado ({formato_esperado}).",
-                    )
-                    return
-            valores[nombre] = texto or None
-        for nombre, _ in _CAMPOS_BOOLEANOS:
-            valores[nombre] = 1 if self._entradas[nombre].isChecked() else 0
-        valores["FechaFicticia"] = self._entradas["FechaFicticia"].date().toString("yyyy-MM-dd")
-
+        valores = leer_campos_configuracion(self, self._entradas)
+        if valores is None:
+            return
         self.repositorio.actualizar(1, **valores)
-        aplicar_tema = getattr(self.window(), "_aplicar_tema", None)
-        if aplicar_tema is not None:
-            aplicar_tema()
-        if registro_anterior is not None:
-            self._regenerar_liquidaciones_si_corresponde(registro_anterior, valores)
-            if valores["NombreEspacio"] != registro_anterior["NombreEspacio"]:
-                renombrar_carpeta_espacio(self.conn, registro_anterior["NombreEspacio"], valores["NombreEspacio"])
+        aplicar_hooks_post_guardar(self, self.conn, registro_anterior, valores)
         QMessageBox.information(self, "Guardar configuración", "Configuración guardada.")
         self.actualizar()
-
-    def _regenerar_liquidaciones_si_corresponde(self, registro_anterior: sqlite3.Row, valores_nuevos: dict) -> None:
-        """Pedido explícito de la clienta: editar en "Valores y
-        liquidación" cualquier campo que afecte el cálculo de un saldo ya
-        liquidado (`_CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO`) tiene que
-        regenerar TODAS las liquidaciones ya emitidas del período actual y
-        dejarlas marcadas como no enviadas, con el mismo indicador de
-        Procesando que ya usa Fechas especiales para su propio disparador
-        equivalente (`catalogos._regenerar_liquidaciones_del_periodo_
-        actual`, acotado a los profesionales de un feriado puntual — acá
-        es TODOS, sin acotar a nada, porque el cambio es general)."""
-        if not any(
-            valores_nuevos[campo] != registro_anterior[campo]
-            for campo in _CAMPOS_VALORES_LIQUIDACION_AFECTAN_SALDO
-        ):
-            return
-        periodo = periodo_actual(self.conn)
-        ids_profesional = {
-            f["IdProfesional"] for f in obtener_repositorio(self.conn, "LiquidacionEmitida").listar(Periodo=periodo)
-        }
-        with Procesando(self, "Regenerando liquidaciones...") as procesando:
-            for id_profesional in ids_profesional:
-                regenerar_si_corresponde(self.conn, id_profesional=id_profesional, periodo=periodo)
-                procesando.tick()
-        if ids_profesional:
-            QMessageBox.information(
-                self, "Configuración general",
-                f"Se regeneraron {len(ids_profesional)} liquidación(es) ya emitida(s) del período {periodo}: "
-                "quedaron marcadas como no enviadas.",
-            )

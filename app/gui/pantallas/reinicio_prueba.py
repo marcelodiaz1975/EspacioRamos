@@ -1,9 +1,20 @@
-"""Reinicio de prueba (pedido explícito de la clienta): pantalla nueva,
-propia de "Parámetros del sistema" — no una solapa de "Base de datos del
-espacio" (estructura física, sin relación con dinero), mismo criterio que
-"Usuarios y permisos" (herramienta administrativa de uso puntual, no un
-catálogo de registros). Ver `app.negocio.reinicio_prueba` para el
-contrato completo de qué toca y qué no.
+"""Reinicio de prueba (pedido explícito de la clienta): herramienta
+administrativa de uso puntual, no un catálogo de registros. Ver
+`app.negocio.reinicio_prueba` para el contrato completo de qué toca y
+qué no.
+
+Reestructuración de formularios (pedido explícito de la clienta, ver
+CLAUDE.md "Rediseño/reubicación de algunos formularios y solapas"): las
+dos solapas de abajo (`_PanelSaldosIniciales`/`_PanelDepurarHistorial`)
+dejaron de formar un formulario propio ("Reinicio de prueba", antes con
+nivel de acceso Administrador) — se mudaron, tal cual, al final de
+"Vista rápida y configuración" (Espacio Ramos Consultorios, ver `app.
+gui.pantallas.vista_rapida_espacio`), que queda SIN esa restricción de
+nivel (decisión confirmada con la clienta: "Vista rápida" tiene que
+quedar abierta a cualquier usuario para uso diario). "Depurar historial
+de prueba" (la acción irreversible) sigue pidiendo la contraseña
+maestra aparte, como siempre — esa es la protección real, no el nivel
+de acceso a la pantalla.
 
 Dos solapas:
 - "Saldos iniciales": tabla de profesionales R/A/X (ver `app.negocio.
@@ -38,7 +49,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -358,21 +368,3 @@ class _PanelDepurarHistorial(QWidget):
         depurar_historial_hasta_periodo(self.conn, periodo_corte)
         self.actualizar()
         QMessageBox.information(self, "Depurar historial de prueba", "Historial depurado con éxito.")
-
-
-class PantallaReinicioPrueba(QWidget):
-    def __init__(self, conn: sqlite3.Connection, parent=None):
-        super().__init__(parent)
-        self.conn = conn
-        layout = QVBoxLayout(self)
-        titulo = QLabel("Reinicio de prueba".upper())
-        titulo.setObjectName("tituloPantalla")
-        layout.addWidget(titulo)
-
-        self.pestanas = QTabWidget()
-        self.panel_saldos = _PanelSaldosIniciales(conn)
-        self.pestanas.addTab(self.panel_saldos, "Saldos iniciales")
-        self.panel_depurar = _PanelDepurarHistorial(conn)
-        self.pestanas.addTab(self.panel_depurar, "Depurar historial de prueba")
-        self.pestanas.tabBar().setDrawBase(False)
-        layout.addWidget(self.pestanas, stretch=1)

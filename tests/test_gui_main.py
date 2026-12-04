@@ -54,23 +54,26 @@ def test_todas_las_secciones_tienen_ayuda_cargada():
     assert sin_ayuda == []
 
 
-def test_categorias_son_parametros_del_sistema_y_el_nombre_del_espacio_y_van_contiguas():
+def test_categorias_son_parametros_del_sistema_el_nombre_del_espacio_y_modulo_personal_y_van_contiguas():
     """SistemaDF v0.11.2026.10, puntos 19/20: "Sistema" pasa a llamarse
     "Parámetros del sistema" y "Operativa diaria" pasa a mostrar el
     nombre del espacio configurado (en mayúsculas) — sin `conn`, o con
     `NombreEspacio` todavía sin configurar, cae al nombre default
     "Sistema DF" (pedido explícito de la clienta: una base recién
     instalada no tiene por qué mostrar el nombre de un negocio de
-    ejemplo que no es el suyo). `VentanaPrincipal` arma un separador
-    cada vez que la categoría cambia respecto de la sección anterior
-    (no agrupa por nombre repetido en toda la lista) — así que las de
-    una misma categoría tienen que quedar todas juntas, sin
-    intercalarse con la otra."""
+    ejemplo que no es el suyo). Reestructuración de formularios (ver
+    CLAUDE.md): "Módulo personal y familiar" pasa a ser una tercer
+    categoría siempre presente (se eliminó el check que la condicionaba
+    a `Configuracion.ModulosExtendidos`). `VentanaPrincipal` arma un
+    separador cada vez que la categoría cambia respecto de la sección
+    anterior (no agrupa por nombre repetido en toda la lista) — así que
+    las de una misma categoría tienen que quedar todas juntas, sin
+    intercalarse con las otras."""
     secciones = construir_secciones()
     categorias = [s.categoria for s in secciones]
-    assert set(categorias) == {"Parámetros del sistema", "SISTEMA DF"}
+    assert set(categorias) == {"Parámetros del sistema", "SISTEMA DF", "Módulo personal y familiar"}
     cambios = sum(1 for a, b in zip(categorias, categorias[1:]) if a != b)
-    assert cambios == 1  # un solo cambio de categoría en toda la lista
+    assert cambios == 2  # dos cambios de categoría en toda la lista (tres tramos contiguos)
 
 
 def test_categoria_del_espacio_usa_el_nombre_configurado(conn):
@@ -84,44 +87,44 @@ def test_categoria_del_espacio_usa_el_nombre_configurado(conn):
     assert "SISTEMA DF" not in categorias
 
 
-def test_panel_de_control_es_la_primera_seccion_de_la_categoria_del_espacio():
-    """Punto 74: "Panel de control" pasa a ser el primero de la categoría
-    del espacio (no de "Parámetros del sistema"), arriba de "Grilla y
-    mensajería"."""
+def test_vista_rapida_y_configuracion_es_la_primera_seccion_de_la_categoria_del_espacio():
+    """Reestructuración de formularios (ver CLAUDE.md): "Panel de
+    control" se dividió — "Backup y avance de mes" se mudó a
+    "Parámetros del sistema", y el nuevo formulario "Vista rápida y
+    configuración" pasa a ser el primero de la categoría del espacio,
+    seguido de "Base de datos" y después "Grilla y mensajería"."""
     secciones = construir_secciones()
     nombres_del_espacio = [s.nombre for s in secciones if s.categoria == "SISTEMA DF"]
-    assert nombres_del_espacio[0] == "Panel de control"
-    assert nombres_del_espacio[1] == "Grilla y mensajería"
-    assert "Panel de control" not in [s.nombre for s in secciones if s.categoria == "Parámetros del sistema"]
+    assert nombres_del_espacio[0] == "Vista rápida y configuración"
+    assert nombres_del_espacio[1] == "Base de datos"
+    assert nombres_del_espacio[2] == "Grilla y mensajería"
+    assert "Backup y avance de mes" in [s.nombre for s in secciones if s.categoria == "Parámetros del sistema"]
 
 
-def test_control_pagos_solo_aparece_con_modulos_extendidos_prendido(conn):
-    """Módulo extendido ME1: pedido explícito de la clienta sobre
-    `Configuracion.ModulosExtendidos` — con el parámetro apagado (el
-    default) no tiene que verse ni la solapa ni nada. Prendido, aparece
-    en una categoría PROPIA, tercera del menú ("Módulo personal y
-    familiar" — renombrada de "Módulos extendidos" a pedido explícito
-    de la clienta, ver CLAUDE.md), no mezclada con "Parámetros del
-    sistema" ni con la del espacio."""
-    secciones_apagado = construir_secciones(conn=conn)
-    assert "Control de pagos" not in [s.nombre for s in secciones_apagado]
-    assert "Módulo personal y familiar" not in {s.categoria for s in secciones_apagado}
+def test_modulo_personal_y_familiar_siempre_presente_con_sus_cuatro_formularios(conn):
+    """Reestructuración de formularios (pedido explícito de la clienta,
+    ver CLAUDE.md): "el check de 'Módulo personal y familiar' lo
+    eliminamos, damos por sentado que siempre se muestran los módulos
+    extendidos de ahora en más" — a diferencia de la ronda anterior
+    (`Configuracion.ModulosExtendidos`, ya sin ningún efecto sobre el
+    menú), esta categoría aparece siempre, con o sin `conn`."""
+    secciones = construir_secciones(conn=conn)
+    nombres_del_modulo = [s.nombre for s in secciones if s.categoria == "Módulo personal y familiar"]
+    assert nombres_del_modulo == [
+        "Vista rápida y configuración", "Base de datos", "Control de pagos", "Facturación mensual",
+    ]
+    seccion = next(s for s in secciones if s.nombre == "Control de pagos")
+    assert seccion.ayuda.strip() != ""
 
     conn.execute("UPDATE Configuracion SET ModulosExtendidos = 1 WHERE IdConfiguracion = 1")
     conn.commit()
-    secciones_prendido = construir_secciones(conn=conn)
-    seccion = next(s for s in secciones_prendido if s.nombre == "Control de pagos")
-    assert seccion.ayuda.strip() != ""
-    assert seccion.categoria == "Módulo personal y familiar"
-    # Tres categorías, cada una contigua (un solo tramo de cada una,
-    # no intercalada con las otras) — mismo criterio que la pantalla
-    # arma los separadores del menú lateral.
-    categorias = [s.categoria for s in secciones_prendido]
-    cambios = sum(1 for a, b in zip(categorias, categorias[1:]) if a != b)
-    assert cambios == 2
+    secciones_con_flag_prendido = construir_secciones(conn=conn)
+    assert [s.nombre for s in secciones_con_flag_prendido if s.categoria == "Módulo personal y familiar"] == (
+        nombres_del_modulo
+    )
 
     secciones_sin_conn = construir_secciones()
-    assert "Control de pagos" not in [s.nombre for s in secciones_sin_conn]
+    assert "Control de pagos" in [s.nombre for s in secciones_sin_conn]
 
 
 def test_archivos_y_listas_recibe_la_lista_completa_de_secciones(qtbot, conn):
