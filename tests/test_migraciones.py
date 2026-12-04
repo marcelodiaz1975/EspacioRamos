@@ -910,6 +910,28 @@ def test_aplicar_migraciones_es_idempotente_para_listas_control_pagos(tmp_path):
     conn.close()
 
 
+def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembrada(tmp_path):
+    """Mismo criterio que las listas de Control de pagos: una base YA en
+    uso (`ListasEditables` con algo sembrado de antes) recibe también la
+    lista nueva "RelacionFacturacionMensual" (pedido explícito de la
+    clienta: "Relación... o algo mas que surja de una lista editable")."""
+    conn = init_database(tmp_path / "vieja.db")
+    conn.execute(
+        "INSERT INTO ListasEditables (TipoLista, Valor, Activo, Orden) VALUES ('CondicionFiscal', 'Monotributo', 1, 0)"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
+        ).fetchall()
+    }
+    assert valores == {"Profesional del espacio", "Paciente de mi mujer"}
+    conn.close()
+
+
 def test_aplicar_migraciones_ignora_nivel_acceso_que_no_existe_todavia(tmp_path):
     """Una base sin la tabla NivelAcceso (de antes de la solapa Seguridad)
     no debería romper — solo salteársela."""

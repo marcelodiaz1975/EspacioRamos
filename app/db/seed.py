@@ -275,6 +275,13 @@ LISTAS_EDITABLES = {
         "Tarjeta Bco Patagonia", "Tarjeta Bco Provincia", "Tarjeta Bco Hipotecario", "Tarjeta Bco Macro",
         "Pago manual",
     ],
+    # Facturación mensual (módulo extendido ME1): "Relación (puede ser
+    # profesional del espacio o paciente de mi mujer, o algo mas que
+    # surja de una lista editable)" — pedido explícito de la clienta.
+    # "Titular cuenta receptora" reusa la lista "CuentaReceptora" de
+    # arriba (ya identifica la cuenta por persona, ej. "Celeste - CA
+    # Banco Macro") — no hace falta una lista nueva para eso.
+    "RelacionFacturacionMensual": ["Profesional del espacio", "Paciente de mi mujer"],
 }
 
 

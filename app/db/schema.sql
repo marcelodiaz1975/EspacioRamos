@@ -182,6 +182,18 @@ CREATE TABLE IF NOT EXISTS Profesional (
     -- desde 1 sin saltear ningún número (ver `condiciones_normas`,
     -- `app/pdf/valores_pdf.py`).
     OcultarCondicionesVacacionesLicenciasPdf INTEGER NOT NULL DEFAULT 0,
+    -- Facturación mensual (módulo extendido ME1, "Módulo personal y
+    -- familiar"): pedido explícito de la clienta — "agregaría un check
+    -- en la ficha de los profesionales que diga 'Incluír dentro del
+    -- listado de facturación'... para que los que estén tildados me
+    -- los incluya en el listado de facturación automáticamente". Con el
+    -- check tildado, `PeriodoAListar` ("Actual"/"Anterior") y
+    -- `ConceptoAFacturar` (texto libre, puede tener la variable
+    -- "{mm-yyyy}") quedan habilitados — ver `app.negocio.facturacion_
+    -- mensual.generar_instancias_facturacion`.
+    IncluirListadoFacturacion INTEGER NOT NULL DEFAULT 0,
+    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')),
+    ConceptoAFacturar TEXT,
     CampoLibre1 TEXT,
     CampoLibre2 TEXT,
     CampoLibre3 TEXT
@@ -970,9 +982,71 @@ CREATE TABLE IF NOT EXISTS Rodado (
 CREATE TABLE IF NOT EXISTS PersonaFamilia (
     IdPersonaFamilia INTEGER PRIMARY KEY AUTOINCREMENT,
     Nombre TEXT NOT NULL,
+    -- Facturación mensual (pedido explícito de la clienta: "esa BD
+    -- paralela que habría que crear con los pacientes de Celeste, Obras
+    -- Sociales, etc" — reusa este catálogo YA existente en vez de uno
+    -- nuevo, mismo criterio "cruce de info entre los módulos sin
+    -- problema" de la ronda de renombre de "Módulo personal y
+    -- familiar"). Mismos tres campos y mismo criterio que los de
+    -- Profesional, arriba — ver su comentario para el detalle completo.
+    CUIT TEXT,
+    CondicionFiscal TEXT,
+    -- A diferencia de un Profesional (siempre "Profesional del
+    -- espacio" al generar su instancia, no hace falta guardarlo), una
+    -- PersonaFamilia puede ser cualquier cosa ("paciente de mi mujer",
+    -- una obra social, etc.) — se elige una vez por registro, no se
+    -- vuelve a pedir cada período.
+    Relacion TEXT,
+    IncluirListadoFacturacion INTEGER NOT NULL DEFAULT 0,
+    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')),
+    ConceptoAFacturar TEXT,
     CampoLibre1 TEXT,
     CampoLibre2 TEXT,
     CampoLibre3 TEXT
+);
+
+-- Facturación mensual (módulo extendido ME1, "Módulo personal y
+-- familiar"): pedido explícito de la clienta, ver CLAUDE.md
+-- ("Facturación mensual") para la cita completa y el diseño. Dos
+-- tablas, igual que Control de pagos separa "lo que se carga a mano"
+-- de "lo que se genera solo por período":
+--
+-- RegistroFacturacionMensual: carga manual desde la solapa "Ingreso de
+-- datos" — una transferencia recibida ya identificada, con sus propios
+-- Fecha/Nombre/CUIT/Relación/Titular/Importe (texto plano, no FK — el
+-- cuadro de búsqueda por CUIT/nombre contra Profesional/PersonaFamilia
+-- es solo para PRECARGAR estos campos, el registro queda independiente
+-- de dónde salió el dato una vez creado).
+--
+-- InstanciaFacturacionMensual: generada sola por período (`generar_
+-- instancias_facturacion`, mismo criterio que `generar_instancias_
+-- periodo` de Control de pagos) para cada Profesional/PersonaFamilia
+-- con `IncluirListadoFacturacion` tildado — sin Fecha/Importe/Titular
+-- propios (no es una transferencia, es un recordatorio de facturación
+-- recurrente): Nombre/CUIT/Concepto se resuelven siempre en vivo contra
+-- el Profesional/PersonaFamilia de origen (OrigenTipo + IdOrigen), igual
+-- criterio que `texto_afectacion` en Control de pagos. UNIQUE evita
+-- duplicar la instancia de un mismo origen para el mismo período.
+CREATE TABLE IF NOT EXISTS RegistroFacturacionMensual (
+    IdRegistroFacturacion INTEGER PRIMARY KEY AUTOINCREMENT,
+    Fecha TEXT NOT NULL,
+    NombreCompleto TEXT NOT NULL,
+    CUIT TEXT,
+    Relacion TEXT,
+    TitularCuentaReceptora TEXT,
+    Importe REAL NOT NULL,
+    Estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado')),
+    MotivoArchivado TEXT
+);
+
+CREATE TABLE IF NOT EXISTS InstanciaFacturacionMensual (
+    IdInstanciaFacturacion INTEGER PRIMARY KEY AUTOINCREMENT,
+    OrigenTipo TEXT NOT NULL CHECK (OrigenTipo IN ('Profesional', 'PersonaFamilia')),
+    IdOrigen INTEGER NOT NULL,
+    Periodo TEXT NOT NULL,
+    Estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado')),
+    MotivoArchivado TEXT,
+    UNIQUE (OrigenTipo, IdOrigen, Periodo)
 );
 
 -- 3.36 ConceptoControlPago (módulo extendido ME1): el "maestro" recurrente
