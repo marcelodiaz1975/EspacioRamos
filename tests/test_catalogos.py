@@ -190,7 +190,7 @@ def test_editar_consultorio_cambia_numero_renombra_carpeta_de_imagenes(qtbot, co
     conn.execute("INSERT INTO Consultorio (IdUnidad, NumeroConsultorio) VALUES (?, 1)", (id_unidad,))
     conn.commit()
 
-    carpeta_vieja = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Consultorio___Torre Norte_1A_C1"
+    carpeta_vieja = tmp_path / "Sistema DF" / "Imagenes" / "Consultorio___Torre Norte_1A_C1"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -206,7 +206,7 @@ def test_editar_consultorio_cambia_numero_renombra_carpeta_de_imagenes(qtbot, co
     pantalla._editar()
 
     assert conn.execute("SELECT NumeroConsultorio FROM Consultorio").fetchone()["NumeroConsultorio"] == 2
-    carpeta_nueva = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Consultorio___Torre Norte_1A_C2"
+    carpeta_nueva = tmp_path / "Sistema DF" / "Imagenes" / "Consultorio___Torre Norte_1A_C2"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -219,7 +219,7 @@ def test_editar_localidad_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn
     conn.execute("INSERT INTO Localidad (Localidad) VALUES ('Ramos Mejia')")
     conn.commit()
 
-    carpeta_vieja = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia"
+    carpeta_vieja = tmp_path / "Sistema DF" / "Imagenes" / "Localidad_Ramos Mejia"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -234,7 +234,7 @@ def test_editar_localidad_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn
     monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _cambia_nombre)
     pantalla._editar()
 
-    carpeta_nueva = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Localidad_Haedo"
+    carpeta_nueva = tmp_path / "Sistema DF" / "Imagenes" / "Localidad_Haedo"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -246,7 +246,7 @@ def test_editar_edificio_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn,
     conn.execute("INSERT INTO Edificio (Nombre, IdLocalidad) VALUES ('Imperio', ?)", (id_localidad,))
     conn.commit()
 
-    carpeta_vieja = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
+    carpeta_vieja = tmp_path / "Sistema DF" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -261,7 +261,7 @@ def test_editar_edificio_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn,
     monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _cambia_nombre)
     pantalla._editar()
 
-    carpeta_nueva = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Torre Norte"
+    carpeta_nueva = tmp_path / "Sistema DF" / "Imagenes" / "Edificio_Ramos Mejia_Torre Norte"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -275,7 +275,7 @@ def test_editar_unidad_cambia_departamento_renombra_carpeta_de_imagenes(qtbot, c
     conn.execute("INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '7mo L')", (id_edificio,))
     conn.commit()
 
-    carpeta_vieja = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
+    carpeta_vieja = tmp_path / "Sistema DF" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -290,7 +290,7 @@ def test_editar_unidad_cambia_departamento_renombra_carpeta_de_imagenes(qtbot, c
     monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _cambia_departamento)
     pantalla._editar()
 
-    carpeta_nueva = tmp_path / "Sistema DF" / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_1A"
+    carpeta_nueva = tmp_path / "Sistema DF" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_1A"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -969,7 +969,7 @@ def test_personas_incluir_listado_facturacion_destildado_deshabilita_los_otros_d
 def test_personas_editar_con_listado_facturacion_tildado_abre_habilitado_y_cargado(qtbot, conn):
     id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
         Nombre="Paciente de Celeste", CUIT="27-12345678-3", CondicionFiscal="Monotributo",
-        Relacion="Paciente de mi mujer", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        Relacion="Paciente de Celeste", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
         ConceptoAFacturar="Honorarios período {mm-yyyy}",
     )
     pantalla = catalogos.pantalla_personas_familia(conn)

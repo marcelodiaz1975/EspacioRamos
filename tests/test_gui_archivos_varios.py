@@ -89,7 +89,7 @@ def test_elegir_documento_sin_archivos_muestra_aviso_y_no_genera_nada(qtbot, con
 
     pantalla._seleccionar("propuesta")
 
-    carpeta = tmp_path / "Sistema DF" / "Archivos varios" / "Propuesta"
+    carpeta = tmp_path / "Sistema DF" / "Propuesta"
     assert not carpeta.exists() or list(carpeta.iterdir()) == []
     assert "Regenerar documento" in pantalla.etiqueta_preview.text()
 
@@ -115,7 +115,7 @@ def test_regenerar_propuesta_genera_archivo_y_actualiza_la_vista_previa(qtbot, c
     pantalla._seleccionar("propuesta")
     pantalla._regenerar_seleccionado()
 
-    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Propuesta").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Propuesta").iterdir())
     assert len(generados) == 1
     assert generados[0].name.startswith("Propuesta Espacio Ramos Consultorios")
     assert pantalla.etiqueta_preview.text() != _SIN_SELECCION
@@ -158,7 +158,7 @@ def test_regenerar_disponibilidad_genera_archivo(qtbot, conn, tmp_path):
     pantalla._seleccionar("disponibilidad")
     pantalla._regenerar_seleccionado()
 
-    generados = list((tmp_path / "Sistema DF" / "Archivos varios" / "Disponibilidad").iterdir())
+    generados = list((tmp_path / "Sistema DF" / "Disponibilidad").iterdir())
     assert len(generados) == 1
     assert generados[0].name.startswith("Disponibilidad Espacio Ramos Consultorios")
 

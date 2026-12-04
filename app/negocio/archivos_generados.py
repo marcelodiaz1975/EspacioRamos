@@ -4,20 +4,31 @@ edificios/unidades/consultorios, documentación de profesionales): todos se
 guardan bajo una única carpeta base configurada una sola vez (Configuracion.
 CarpetaBaseArchivos), en subcarpetas fijas:
 
-    {base}/{Espacio}/Archivos varios/Propuesta/
-    {base}/{Espacio}/Archivos varios/Disponibilidad/
-    {base}/{Espacio}/Archivos varios/Oferta/
-    {base}/{Espacio}/Archivos varios/Placas/
+    {base}/{Espacio}/Propuesta/
+    {base}/{Espacio}/Disponibilidad/
+    {base}/{Espacio}/Oferta/
+    {base}/{Espacio}/Placas/
     {base}/{Espacio}/Profesionales/{IdCodigo}/
     {base}/{Espacio}/Profesionales/{IdCodigo}/Documentación/
-    {base}/{Espacio}/Archivos varios/Imagenes/Espacio/
-    {base}/{Espacio}/Archivos varios/Imagenes/Localidad_{Localidad}/
-    {base}/{Espacio}/Archivos varios/Imagenes/Edificio_{Localidad}_{Edificio}/
-    {base}/{Espacio}/Archivos varios/Imagenes/Unidad_{Localidad}_{Edificio}_{Departamento}/
-    {base}/{Espacio}/Archivos varios/Imagenes/Consultorio_{Localidad}_{Edificio}_{Departamento}_C{Número}/
-    {base}/{Espacio}/Archivos varios/Liquidaciones simuladas/
+    {base}/{Espacio}/Imagenes/Espacio/
+    {base}/{Espacio}/Imagenes/Localidad_{Localidad}/
+    {base}/{Espacio}/Imagenes/Edificio_{Localidad}_{Edificio}/
+    {base}/{Espacio}/Imagenes/Unidad_{Localidad}_{Edificio}_{Departamento}/
+    {base}/{Espacio}/Imagenes/Consultorio_{Localidad}_{Edificio}_{Departamento}_C{Número}/
+    {base}/{Espacio}/Liquidaciones simuladas/
     {base}/Módulo personal y familiar/Comprobantes de pagos/{yyyy}/{yyyy-mm}/
     {base}/Módulo personal y familiar/Factura maestra/
+    {base}/Módulo personal y familiar/Facturación mensual/
+
+"Aplanar Archivos varios" (pedido explícito de la clienta, arrepentimiento
+sobre la ronda anterior — "Rutas de los archivos"): hasta esta ronda, todo lo
+de arriba salvo "Profesionales" vivía un nivel más abajo, dentro de
+"{Espacio}/Archivos varios/...". La clienta pidió que ese nivel intermedio
+desaparezca y todo quede a la par de "Profesionales", directo bajo
+"{Espacio}/" — ver `_aplanar_archivos_varios`, que hace esa migración (mismas
+precauciones que el resto de este módulo: resiliente a bloqueos de Windows,
+actualiza `Imagen.RutaArchivo`) desde `migrar_estructura_espacio`, en cada
+arranque.
 
 `{Espacio}` (pedido explícito de la clienta — ver "Rutas de los archivos":
 "tendría en principio dos carpetas con los nombres de las secciones que
@@ -219,6 +230,35 @@ def migrar_estructura_espacio(conn: sqlite3.Connection) -> None:
                 _mover_contenido_carpeta(conn, origen, destino / nombre)
             except OSError:
                 continue
+    _aplanar_archivos_varios(conn, destino)
+
+
+def _aplanar_archivos_varios(conn: sqlite3.Connection, base_espacio: Path) -> None:
+    """Pedido explícito de la clienta ("Cambio de rutas", arrepentimiento
+    sobre "Rutas de los archivos"): el contenido de "{Espacio}/Archivos
+    varios/*" (Propuesta/Disponibilidad/Oferta/Placas/Manual/Imagenes/
+    Liquidaciones simuladas) pasa a vivir directo bajo "{Espacio}/", a la
+    par de "Profesionales" — se elimina la carpeta intermedia "Archivos
+    varios". Mismo patrón que `migrar_estructura_espacio` de arriba: cada
+    subcarpeta se mueve con `_mover_contenido_carpeta` (conserva lo ya
+    generado, resiliente a bloqueos de Windows, actualiza `Imagen.
+    RutaArchivo` de rebote) y "Archivos varios" se borra al final si quedó
+    vacía. Se llama en cada arranque, DESPUÉS de mover "Archivos varios"
+    entero a "{Espacio}/" (de ahí recién está en condiciones de aplanarse)
+    — sin efecto una vez aplanado."""
+    origen = base_espacio / "Archivos varios"
+    if not origen.is_dir():
+        return
+    for entrada in list(origen.iterdir()):
+        try:
+            _mover_contenido_carpeta(conn, entrada, base_espacio / entrada.name)
+        except OSError:
+            continue
+    try:
+        if not any(origen.iterdir()):
+            origen.rmdir()
+    except OSError:
+        pass
 
 
 def renombrar_carpeta_espacio(
@@ -248,8 +288,13 @@ def renombrar_carpeta_espacio(
 
 
 def carpeta_archivos_varios(conn: sqlite3.Connection, subcarpeta: str) -> Path:
-    """"{Espacio}/Archivos varios/{subcarpeta}" bajo la carpeta base. La crea si hace falta."""
-    carpeta = carpeta_espacio(conn) / "Archivos varios" / subcarpeta
+    """"{Espacio}/{subcarpeta}" bajo la carpeta base (antes "{Espacio}/
+    Archivos varios/{subcarpeta}" — ver "aplanar Archivos varios" en el
+    docstring del módulo). La crea si hace falta. El nombre de la función
+    se deja sin cambiar (menos ruido en el resto del código, que ya la
+    llama así en media docena de lugares) aunque ya no construya nada
+    dentro de ninguna carpeta "Archivos varios"."""
+    carpeta = carpeta_espacio(conn) / subcarpeta
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
 
@@ -466,7 +511,7 @@ def _renombrar_carpeta_imagenes_si_cambio(
     nueva vacía)."""
     if nombre_nuevo == nombre_anterior:
         return
-    carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
+    carpeta_base_imagenes = base / "Imagenes"
     _mover_contenido_carpeta(conn, carpeta_base_imagenes / nombre_anterior, carpeta_base_imagenes / nombre_nuevo)
 
 
@@ -582,21 +627,13 @@ _FORMATO_CONSULTORIO_ANTERIOR = (
 
 
 def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | None = None) -> Path:
-    """"Archivos varios/Imagenes/{Alcance}" (alcance "Espacio", sin id:
-    imágenes generales del sistema) bajo la carpeta base. La crea si
-    hace falta.
-
-    Pedido explícito de la clienta: "Imagenes" pasa a vivir DENTRO de
-    "Archivos varios" (antes directo bajo la carpeta base, al mismo
-    nivel que "Profesionales") — el resto de las carpetas generadas por
-    el sistema ya vivía ahí (Propuesta/Disponibilidad/Oferta/Placas/
-    Manual, ver `carpeta_archivos_varios`); "Profesionales" es la única
-    que se deja a propósito FUERA, al mismo nivel que "Archivos varios".
-    Si todavía existe la carpeta vieja "Imagenes" al nivel de arriba (de
-    antes de este cambio), se migra sola la primera vez que se accede a
-    CUALQUIER imagen (ver `_migrar_carpeta_imagenes_al_nivel_viejo`) —
-    mismo criterio de "no hace falta mover nada a mano" que el resto de
-    las migraciones de este módulo.
+    """"{Espacio}/Imagenes/{Alcance}" (alcance "Espacio", sin id: imágenes
+    generales del sistema) bajo la carpeta base. La crea si hace falta —
+    directo a la par de "Profesionales" (antes dentro de "Archivos
+    varios", ver "aplanar Archivos varios" en el docstring del módulo;
+    `migrar_estructura_espacio`/`_aplanar_archivos_varios` ya corrieron
+    para entonces, en cada arranque, así que acá no hace falta ninguna
+    migración propia).
 
     Para "Localidad", "Edificio", "Unidad" y "Consultorio" usa en
     cambio el nombre descriptivo de cada nivel (`nombre_carpeta_
@@ -608,8 +645,7 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
     además migra, de la misma forma, desde su formato descriptivo
     anterior con guiones (ver `_FORMATO_CONSULTORIO_ANTERIOR`)."""
     base = carpeta_espacio(conn)
-    _migrar_carpeta_imagenes_al_nivel_viejo(conn, base)
-    carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
+    carpeta_base_imagenes = base / "Imagenes"
     datos = _DATOS_PARA_CARPETA.get(alcance)
     if datos is not None and id_valor is not None:
         buscar_fila, armar_nombre = datos
@@ -628,43 +664,6 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
         carpeta = carpeta_base_imagenes / nombre
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
-
-
-def _migrar_carpeta_imagenes_al_nivel_viejo(conn: sqlite3.Connection, base: Path) -> None:
-    """Si todavía existe "Imagenes" al nivel viejo (bajo la carpeta
-    base, al lado de "Archivos varios"/"Profesionales"), mueve TODO su
-    contenido a "Archivos varios/Imagenes" de una sola vez — se llama al
-    principio de `carpeta_imagenes`, así que corre sola la primera vez
-    que se accede a cualquier imagen después de esta ronda, sin tocar
-    nada a mano. No usa `_mover_contenido_carpeta` directo (que mueve
-    TODO lo de `origen`, sin mirar si `destino` ya tiene algo con el
-    mismo nombre) porque acá adentro hay subcarpetas por registro — si
-    "Archivos varios/Imagenes" ya tuviera una subcarpeta con el mismo
-    nombre (poco probable pero posible, ej. corriendo esta migración dos
-    veces con algo creado en el medio), hay que fusionar el contenido de
-    cada una en vez de que `shutil.move` falle.
-
-    Bug real reportado por la clienta: en Windows, `rmdir()` de la
-    carpeta vieja ya vacía puede tirar `PermissionError` (ej. un
-    antivirus o el propio Explorer la tiene abierta/bloqueada en ese
-    instante) — como esto corre en CADA arranque (`resincronizar_
-    carpetas_imagenes`, llamada desde `init_database`), ese error
-    tiraba abajo el arranque entero de la aplicación. El contenido ya
-    se movió para entonces (lo único que falla es borrar la carpeta
-    vieja, ya vacía), así que no borrarla todavía no es motivo para
-    interrumpir el arranque — se reintenta sola en el próximo arranque."""
-    carpeta_vieja = base / "Imagenes"
-    if not carpeta_vieja.is_dir():
-        return
-    carpeta_nueva = base / "Archivos varios" / "Imagenes"
-    carpeta_nueva.mkdir(parents=True, exist_ok=True)
-    for entrada in list(carpeta_vieja.iterdir()):
-        _mover_contenido_carpeta(conn, entrada, carpeta_nueva / entrada.name)
-    if not any(carpeta_vieja.iterdir()):
-        try:
-            carpeta_vieja.rmdir()
-        except OSError:
-            pass
 
 
 def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
@@ -692,14 +691,13 @@ def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
     cantidad de carpetas migradas, para quien quiera loguearlo — el
     llamador de `init_database` no hace nada con el valor. Corre
     DESPUÉS de `migrar_estructura_espacio` (ver `init_database`) — si no,
-    buscaría "Archivos varios/Imagenes" en una ruta que todavía no
-    existe la primera vez que se abre el sistema después de esa ronda."""
+    buscaría "Imagenes" en una ruta que todavía no existe la primera vez
+    que se abre el sistema después de esa ronda."""
     base_raw = carpeta_base(conn)
     if base_raw is None:
         return 0
     base = base_raw / nombre_carpeta_espacio(conn)
-    _migrar_carpeta_imagenes_al_nivel_viejo(conn, base)
-    carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
+    carpeta_base_imagenes = base / "Imagenes"
     if not carpeta_base_imagenes.is_dir():
         return 0
 
@@ -723,26 +721,16 @@ def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
 
 
 def carpeta_liquidaciones_simuladas(conn: sqlite3.Connection) -> Path:
-    """"{Espacio}/Archivos varios/Liquidaciones simuladas" bajo la carpeta base —
-    carpeta ÚNICA compartida por todos los profesionales (a diferencia
-    de `carpeta_profesional`, una por código): la retención acá es corta
+    """"{Espacio}/Liquidaciones simuladas" bajo la carpeta base — carpeta
+    ÚNICA compartida por todos los profesionales (a diferencia de
+    `carpeta_profesional`, una por código): la retención acá es corta
     (`limpiar_liquidaciones_simuladas_antiguas`), no hace falta separar
-    por profesional. La crea si hace falta.
-
-    Pedido explícito de la clienta: pasa a vivir DENTRO de "Archivos
-    varios" (antes directo bajo la carpeta base, al mismo nivel que
-    "Profesionales") — mismo criterio que `carpeta_imagenes`. Si
-    todavía existe la carpeta vieja al nivel de arriba, se migra sola
-    (mueve TODO su contenido, sin pisar nada si la nueva ya tiene algo
-    con el mismo nombre — mismas liquidaciones simuladas generadas en
-    dos corridas distintas antes de reabrir el sistema, caso de borde
-    poco probable pero cubierto)."""
-    base = carpeta_espacio(conn)
-    carpeta = base / "Archivos varios" / SUBCARPETA_LIQUIDACIONES_SIMULADAS
-    carpeta_vieja = base / SUBCARPETA_LIQUIDACIONES_SIMULADAS
-    if carpeta_vieja.is_dir():
-        carpeta.parent.mkdir(parents=True, exist_ok=True)  # _mover_contenido_carpeta necesita el padre ya creado
-        _mover_contenido_carpeta(conn, carpeta_vieja, carpeta)
+    por profesional. La crea si hace falta. Directo a la par de
+    "Profesionales" (antes dentro de "Archivos varios" — ver "aplanar
+    Archivos varios" en el docstring del módulo; `migrar_estructura_
+    espacio`/`_aplanar_archivos_varios` ya corrieron para entonces, en
+    cada arranque, así que acá no hace falta ninguna migración propia)."""
+    carpeta = carpeta_espacio(conn) / SUBCARPETA_LIQUIDACIONES_SIMULADAS
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
 
@@ -887,6 +875,15 @@ def renombrar_carpeta_profesional(conn: sqlite3.Connection, nombre_carpeta_anter
             shutil.move(str(carpeta_anterior), str(carpeta_nueva))
     else:
         carpeta_nueva.mkdir(parents=True, exist_ok=True)
+
+
+def carpeta_facturacion_mensual(conn: sqlite3.Connection) -> Path:
+    """"Módulo personal y familiar/Facturación mensual" bajo la carpeta
+    base — pedido explícito de la clienta ("Exportar a PDF" de "Listado
+    por período"), carpeta ÚNICA (no por período: el nombre de archivo
+    ya identifica el período, ver `app.pdf.facturacion_mensual_pdf.
+    nombre_archivo_facturacion_mensual`). La crea si hace falta."""
+    return carpeta_modulo_personal(conn, "Facturación mensual")
 
 
 # --------------------------------------------------------- comprobantes de pago (Control de pagos)

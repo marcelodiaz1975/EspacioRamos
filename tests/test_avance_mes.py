@@ -354,9 +354,9 @@ def test_avanzar_mes_regenera_archivos_varios_y_limpia_liquidaciones_antiguas(co
     assert resumen.liquidaciones_antiguas_eliminadas == 1
     assert not (carpeta_profesional(conn, "R1") / "2020-01 - Liquidación Vieja.pdf").exists()
     assert list(carpeta_archivos_varios(conn, "Oferta").iterdir()) == []
-    assert any((tmp_path / "Sistema DF" / "Archivos varios" / "Propuesta").iterdir())
-    assert any((tmp_path / "Sistema DF" / "Archivos varios" / "Disponibilidad").iterdir())
-    assert any((tmp_path / "Sistema DF" / "Archivos varios" / "Placas").iterdir())
+    assert any((tmp_path / "Sistema DF" / "Propuesta").iterdir())
+    assert any((tmp_path / "Sistema DF" / "Disponibilidad").iterdir())
+    assert any((tmp_path / "Sistema DF" / "Placas").iterdir())
 
 
 def test_avanzar_mes_elimina_fechas_especiales_del_periodo_cerrado_y_anteriores(conn):
