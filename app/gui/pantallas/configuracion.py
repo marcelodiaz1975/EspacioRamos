@@ -62,6 +62,7 @@ from app.gui.pantallas.porcentajes_fecha_especial import _PanelPorcentajesTipoFe
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.procesando import Procesando
+from app.negocio.archivos_generados import renombrar_carpeta_espacio
 from app.negocio.dias import periodo_actual
 from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.liquidaciones import regenerar_si_corresponde
@@ -628,6 +629,8 @@ class ConfiguracionGeneral(QWidget):
             aplicar_tema()
         if registro_anterior is not None:
             self._regenerar_liquidaciones_si_corresponde(registro_anterior, valores)
+            if valores["NombreEspacio"] != registro_anterior["NombreEspacio"]:
+                renombrar_carpeta_espacio(self.conn, registro_anterior["NombreEspacio"], valores["NombreEspacio"])
         QMessageBox.information(self, "Guardar configuración", "Configuración guardada.")
         self.actualizar()
 

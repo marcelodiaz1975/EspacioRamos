@@ -10,17 +10,22 @@ from app.negocio.archivos_generados import (
     carpeta_archivos_varios,
     carpeta_base,
     carpeta_documentacion_profesional,
+    carpeta_espacio,
     carpeta_imagenes,
     carpeta_liquidaciones_simuladas,
+    carpeta_modulo_personal,
     carpeta_profesional,
     destino_sin_colision,
     limpiar_liquidaciones_antiguas,
     limpiar_liquidaciones_simuladas_antiguas,
+    migrar_estructura_espacio,
     nombre_carpeta_consultorio,
     nombre_carpeta_edificio,
+    nombre_carpeta_espacio,
     nombre_carpeta_localidad,
     nombre_carpeta_profesional,
     nombre_carpeta_unidad,
+    renombrar_carpeta_espacio,
     renombrar_carpeta_imagenes_consultorio,
     renombrar_carpeta_imagenes_edificio,
     renombrar_carpeta_imagenes_localidad,
@@ -30,6 +35,13 @@ from app.negocio.archivos_generados import (
     vaciar_carpeta,
 )
 from app.repositorio.registro import obtener_repositorio
+
+# Ninguno de los fixtures/tests de este archivo configura `NombreEspacio`
+# (ver "Rutas de los archivos" en CLAUDE.md) — así que, para cualquier
+# función que viva bajo "{Espacio}", el nombre real de esa carpeta siempre
+# cae al mismo fallback que usa el propio menú (`gui_main.construir_
+# secciones`) cuando no está configurado: "Sistema DF".
+_ESPACIO_DEFAULT = "Sistema DF"
 
 
 @pytest.fixture
@@ -56,14 +68,14 @@ def test_carpeta_archivos_varios_falla_sin_carpeta_base(conn):
 def test_carpeta_archivos_varios_crea_subcarpeta(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_archivos_varios(conn, "Propuesta")
-    assert carpeta == tmp_path / "Archivos varios" / "Propuesta"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Propuesta"
     assert carpeta.is_dir()
 
 
 def test_carpeta_profesional_crea_subcarpeta(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_profesional(conn, "R1")
-    assert carpeta == tmp_path / "Profesionales" / "R1"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1"
     assert carpeta.is_dir()
 
 
@@ -82,7 +94,7 @@ def test_carpeta_profesional_incluye_el_nombre_cuando_existe_el_registro(conn, t
         CategoriaProfesional="R", IdCodigo="R1", Tratamiento="Lic.", NombrePila="Virginia", Apellido="Lo Veci",
     )
     carpeta = carpeta_profesional(conn, "R1")
-    assert carpeta == tmp_path / "Profesionales" / "R1 - Lic. Virginia Lo Veci"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1 - Lic. Virginia Lo Veci"
     assert carpeta.is_dir()
 
 
@@ -129,23 +141,24 @@ def test_limpiar_liquidaciones_antiguas_borra_mas_de_un_anio(tmp_path):
 def test_carpeta_liquidaciones_simuladas_crea_subcarpeta_unica(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_liquidaciones_simuladas(conn)
-    assert carpeta == tmp_path / "Archivos varios" / "Liquidaciones simuladas"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Liquidaciones simuladas"
     assert carpeta.is_dir()
 
 
 def test_carpeta_liquidaciones_simuladas_migra_sola_desde_el_nivel_viejo(conn, tmp_path):
     """Pedido explícito de la clienta: "Liquidaciones simuladas" pasa a
     vivir dentro de "Archivos varios" (antes al mismo nivel que
-    "Profesionales") — si todavía existe la carpeta vieja, se migra sola
-    la primera vez que se accede, sin perder lo ya generado."""
+    "Profesionales") — si todavía existe la carpeta vieja (al nivel de
+    "{Espacio}", de antes de que existiera "Archivos varios"), se migra
+    sola la primera vez que se accede, sin perder lo ya generado."""
     _configurar_carpeta_base(conn, tmp_path)
-    carpeta_vieja = tmp_path / "Liquidaciones simuladas"
-    carpeta_vieja.mkdir()
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Liquidaciones simuladas"
+    carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "2026-09 - Liquidación simulada Juan Perez.pdf").write_text("x")
 
     carpeta = carpeta_liquidaciones_simuladas(conn)
 
-    assert carpeta == tmp_path / "Archivos varios" / "Liquidaciones simuladas"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Liquidaciones simuladas"
     assert (carpeta / "2026-09 - Liquidación simulada Juan Perez.pdf").exists()
     assert not carpeta_vieja.exists()
 
@@ -174,7 +187,7 @@ def test_renombrar_carpeta_profesional_conserva_archivos(conn, tmp_path):
 
     renombrar_carpeta_profesional(conn, "R1", "X34")
 
-    carpeta_x34 = tmp_path / "Profesionales" / "X34"
+    carpeta_x34 = tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "X34"
     assert carpeta_x34.is_dir()
     assert (carpeta_x34 / "2026-08 - Liquidación Juan Perez.pdf").exists()
     assert not carpeta_r1.exists()
@@ -204,10 +217,10 @@ def test_aplicar_cambio_codigo_registra_historial_y_renombra_carpeta(conn, tmp_p
     # así que la carpeta nueva conserva ese mismo nombre, con el código
     # nuevo (pedido general: "Profesionales/{código} - {tratamiento
     # nombre apellido}", ver `nombre_carpeta_profesional`).
-    carpeta_nueva = tmp_path / "Profesionales" / "X34 - Ramos"
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "X34 - Ramos"
     assert (carpeta_nueva / "2026-08 - Liquidación Ramos.pdf").exists()
     assert not (carpeta_nueva / "2025-01 - Liquidación Ramos.pdf").exists()
-    assert not (tmp_path / "Profesionales" / "R3 - Ramos").exists()
+    assert not (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R3 - Ramos").exists()
 
 
 def test_aplicar_cambio_codigo_sin_cambios_no_hace_nada(conn, tmp_path):
@@ -224,14 +237,14 @@ def test_aplicar_cambio_codigo_sin_cambios_no_hace_nada(conn, tmp_path):
 def test_carpeta_documentacion_profesional_crea_subcarpeta(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_documentacion_profesional(conn, "R1")
-    assert carpeta == tmp_path / "Profesionales" / "R1" / "Documentación"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1" / "Documentación"
     assert carpeta.is_dir()
 
 
 def test_carpeta_imagenes_crea_subcarpeta_por_id(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_imagenes(conn, "Consultorio", 7)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_7"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_7"
     assert carpeta.is_dir()
 
 
@@ -239,10 +252,10 @@ def test_carpeta_imagenes_migra_sola_desde_el_nivel_viejo(conn, tmp_path):
     """Pedido explícito de la clienta: "Imagenes" pasa a vivir dentro de
     "Archivos varios" (antes al mismo nivel que "Profesionales") — si
     todavía existe la carpeta vieja completa (con varias subcarpetas
-    adentro, de distintos registros), se migra sola de una, sin perder
-    nada de lo ya cargado."""
+    adentro, de distintos registros) al nivel de "{Espacio}", se migra
+    sola de una, sin perder nada de lo ya cargado."""
     _configurar_carpeta_base(conn, tmp_path)
-    carpeta_vieja_base = tmp_path / "Imagenes"
+    carpeta_vieja_base = tmp_path / _ESPACIO_DEFAULT / "Imagenes"
     (carpeta_vieja_base / "Consultorio_7").mkdir(parents=True)
     (carpeta_vieja_base / "Consultorio_7" / "foto.jpg").write_text("x")
     (carpeta_vieja_base / "Espacio").mkdir()
@@ -250,9 +263,9 @@ def test_carpeta_imagenes_migra_sola_desde_el_nivel_viejo(conn, tmp_path):
 
     carpeta = carpeta_imagenes(conn, "Consultorio", 7)
 
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_7"
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_7" / "foto.jpg").exists()
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Espacio" / "logo.png").exists()
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_7"
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_7" / "foto.jpg").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Espacio" / "logo.png").exists()
     assert not carpeta_vieja_base.exists()
 
 
@@ -319,7 +332,7 @@ def test_carpeta_imagenes_de_localidad_real_usa_nombre_descriptivo(conn, tmp_pat
     _configurar_carpeta_base(conn, tmp_path)
     id_localidad = _crear_localidad(conn)
     carpeta = carpeta_imagenes(conn, "Localidad", id_localidad)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia"
     assert carpeta.is_dir()
 
 
@@ -327,7 +340,7 @@ def test_carpeta_imagenes_de_edificio_real_usa_nombre_descriptivo(conn, tmp_path
     _configurar_carpeta_base(conn, tmp_path)
     id_edificio = _crear_edificio(conn)
     carpeta = carpeta_imagenes(conn, "Edificio", id_edificio)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
     assert carpeta.is_dir()
 
 
@@ -341,14 +354,14 @@ def test_carpeta_imagenes_de_edificio_sin_localidad_usa_signo_de_pregunta(conn, 
     _configurar_carpeta_base(conn, tmp_path)
     id_edificio = _crear_edificio(conn, localidad=None)
     carpeta = carpeta_imagenes(conn, "Edificio", id_edificio)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Edificio___Imperio"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Edificio___Imperio"
 
 
 def test_carpeta_imagenes_de_unidad_real_usa_nombre_descriptivo(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_unidad = _crear_unidad(conn)
     carpeta = carpeta_imagenes(conn, "Unidad", id_unidad)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
     assert carpeta.is_dir()
 
 
@@ -359,7 +372,7 @@ def test_carpeta_imagenes_de_consultorio_real_usa_nombre_descriptivo(conn, tmp_p
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn)
     carpeta = carpeta_imagenes(conn, "Consultorio", id_consultorio)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
     assert carpeta.is_dir()
 
 
@@ -381,13 +394,13 @@ def test_carpeta_imagenes_migra_sola_la_carpeta_vieja_basada_en_id(conn, tmp_pat
     para los cuatro alcances, no solo Consultorio."""
     _configurar_carpeta_base(conn, tmp_path)
     id_valor = crear(conn)
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / f"{alcance}_{id_valor}"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"{alcance}_{id_valor}"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
     carpeta = carpeta_imagenes(conn, alcance, id_valor)
 
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / nombre_nuevo
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / nombre_nuevo
     assert (carpeta / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -400,13 +413,13 @@ def test_carpeta_imagenes_consultorio_migra_sola_el_formato_anterior_con_guiones
     vieja basada en ID) también se migra sola al nombre nuevo."""
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn)
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio - Imperio - 7mo L - 3"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio - Imperio - 7mo L - 3"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
     carpeta = carpeta_imagenes(conn, "Consultorio", id_consultorio)
 
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
     assert (carpeta / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -417,7 +430,7 @@ def test_carpeta_imagenes_consultorio_sin_registro_sigue_usando_el_id(conn, tmp_
     cae al esquema viejo por ID en vez de romper."""
     _configurar_carpeta_base(conn, tmp_path)
     carpeta = carpeta_imagenes(conn, "Consultorio", 999)
-    assert carpeta == tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_999"
+    assert carpeta == tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_999"
 
 
 def test_resincronizar_carpetas_imagenes_migra_los_cuatro_alcances_de_una(conn, tmp_path):
@@ -433,10 +446,10 @@ def test_resincronizar_carpetas_imagenes_migra_los_cuatro_alcances_de_una(conn, 
     id_unidad = _crear_unidad(conn)
     id_consultorio = _crear_consultorio(conn)
     carpetas_viejas = {
-        "Localidad": tmp_path / "Archivos varios" / "Imagenes" / f"Localidad_{id_localidad}",
-        "Edificio": tmp_path / "Archivos varios" / "Imagenes" / f"Edificio_{id_edificio}",
-        "Unidad": tmp_path / "Archivos varios" / "Imagenes" / f"Unidad_{id_unidad}",
-        "Consultorio": tmp_path / "Archivos varios" / "Imagenes" / f"Consultorio_{id_consultorio}",
+        "Localidad": tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"Localidad_{id_localidad}",
+        "Edificio": tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"Edificio_{id_edificio}",
+        "Unidad": tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"Unidad_{id_unidad}",
+        "Consultorio": tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"Consultorio_{id_consultorio}",
     }
     for carpeta_vieja in carpetas_viejas.values():
         carpeta_vieja.mkdir(parents=True)
@@ -445,10 +458,11 @@ def test_resincronizar_carpetas_imagenes_migra_los_cuatro_alcances_de_una(conn, 
     migradas = resincronizar_carpetas_imagenes(conn)
 
     assert migradas == 4
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia" / "foto.jpg").exists()
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio" / "foto.jpg").exists()
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L" / "foto.jpg").exists()
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
+    base = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes"
+    assert (base / "Localidad_Ramos Mejia" / "foto.jpg").exists()
+    assert (base / "Edificio_Ramos Mejia_Imperio" / "foto.jpg").exists()
+    assert (base / "Unidad_Ramos Mejia_Imperio_7mo L" / "foto.jpg").exists()
+    assert (base / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
     for carpeta_vieja in carpetas_viejas.values():
         assert not carpeta_vieja.exists()
 
@@ -456,14 +470,14 @@ def test_resincronizar_carpetas_imagenes_migra_los_cuatro_alcances_de_una(conn, 
 def test_resincronizar_carpetas_imagenes_migra_el_formato_anterior_con_guiones(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn)
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio - Imperio - 7mo L - 3"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio - Imperio - 7mo L - 3"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
     migradas = resincronizar_carpetas_imagenes(conn)
 
     assert migradas == 1
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
     assert id_consultorio  # usado solo para crear el registro
 
@@ -475,12 +489,12 @@ def test_resincronizar_carpetas_imagenes_no_crea_carpetas_vacias(conn, tmp_path)
     directo, que siempre crea la carpeta)."""
     _configurar_carpeta_base(conn, tmp_path)
     _crear_consultorio(conn)
-    (tmp_path / "Archivos varios" / "Imagenes").mkdir(parents=True)  # existe la carpeta base de Imagenes, pero vacía
+    (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes").mkdir(parents=True)  # existe la carpeta base de Imagenes, pero vacía
 
     migradas = resincronizar_carpetas_imagenes(conn)
 
     assert migradas == 0
-    assert list((tmp_path / "Archivos varios" / "Imagenes").iterdir()) == []
+    assert list((tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes").iterdir()) == []
 
 
 def test_resincronizar_carpetas_imagenes_migra_tambien_el_nivel_viejo(conn, tmp_path):
@@ -490,15 +504,15 @@ def test_resincronizar_carpetas_imagenes_migra_tambien_el_nivel_viejo(conn, tmp_
     puntual."""
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn)
-    carpeta_vieja = tmp_path / "Imagenes" / f"Consultorio_{id_consultorio}"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Imagenes" / f"Consultorio_{id_consultorio}"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
     migradas = resincronizar_carpetas_imagenes(conn)
 
     assert migradas == 1
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
-    assert not (tmp_path / "Imagenes").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
+    assert not (tmp_path / _ESPACIO_DEFAULT / "Imagenes").exists()
 
 
 def test_resincronizar_carpetas_imagenes_no_rompe_si_no_puede_borrar_la_carpeta_vieja(conn, tmp_path, monkeypatch):
@@ -510,14 +524,14 @@ def test_resincronizar_carpetas_imagenes_no_rompe_si_no_puede_borrar_la_carpeta_
     interrumpir nada: se reintenta sola en el próximo arranque."""
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn)
-    carpeta_vieja = tmp_path / "Imagenes" / f"Consultorio_{id_consultorio}"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Imagenes" / f"Consultorio_{id_consultorio}"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
     rmdir_original = Path.rmdir
 
     def rmdir_que_falla(self):
-        if self == tmp_path / "Imagenes":
+        if self == tmp_path / _ESPACIO_DEFAULT / "Imagenes":
             raise PermissionError("Acceso denegado")
         return rmdir_original(self)
 
@@ -526,8 +540,8 @@ def test_resincronizar_carpetas_imagenes_no_rompe_si_no_puede_borrar_la_carpeta_
     migradas = resincronizar_carpetas_imagenes(conn)
 
     assert migradas == 1
-    assert (tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
-    assert (tmp_path / "Imagenes").is_dir()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Imagenes").is_dir()
 
 
 def test_resincronizar_carpetas_imagenes_sin_carpeta_base_no_hace_nada(conn):
@@ -545,7 +559,7 @@ def test_init_database_resincroniza_carpetas_de_imagenes_al_reabrir_la_base(tmp_
     sembrar_valores_por_defecto(conn)
     _configurar_carpeta_base(conn, tmp_path / "base")
     id_consultorio = _crear_consultorio(conn)
-    carpeta_vieja = tmp_path / "base" / "Archivos varios" / "Imagenes" / f"Consultorio_{id_consultorio}"
+    carpeta_vieja = tmp_path / "base" / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / f"Consultorio_{id_consultorio}"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
     conn.commit()
@@ -553,7 +567,7 @@ def test_init_database_resincroniza_carpetas_de_imagenes_al_reabrir_la_base(tmp_
 
     conn = init_database(db_path)  # simula el próximo arranque de la app
 
-    assert (tmp_path / "base" / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
+    assert (tmp_path / "base" / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3" / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
     conn.close()
 
@@ -561,7 +575,7 @@ def test_init_database_resincroniza_carpetas_de_imagenes_al_reabrir_la_base(tmp_
 def test_renombrar_carpeta_imagenes_localidad_conserva_archivos(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_localidad = _crear_localidad(conn, "Ramos Mejia")
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Localidad_Ramos Mejia"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -569,7 +583,7 @@ def test_renombrar_carpeta_imagenes_localidad_conserva_archivos(conn, tmp_path):
     conn.commit()
     renombrar_carpeta_imagenes_localidad(conn, id_localidad, "Localidad_Ramos Mejia")
 
-    carpeta_nueva = tmp_path / "Archivos varios" / "Imagenes" / "Localidad_Haedo"
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Localidad_Haedo"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -577,7 +591,7 @@ def test_renombrar_carpeta_imagenes_localidad_conserva_archivos(conn, tmp_path):
 def test_renombrar_carpeta_imagenes_edificio_conserva_archivos(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_edificio = _crear_edificio(conn, "Imperio")
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Imperio"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -585,7 +599,7 @@ def test_renombrar_carpeta_imagenes_edificio_conserva_archivos(conn, tmp_path):
     conn.commit()
     renombrar_carpeta_imagenes_edificio(conn, id_edificio, "Edificio_Ramos Mejia_Imperio")
 
-    carpeta_nueva = tmp_path / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Torre Norte"
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Edificio_Ramos Mejia_Torre Norte"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -593,7 +607,7 @@ def test_renombrar_carpeta_imagenes_edificio_conserva_archivos(conn, tmp_path):
 def test_renombrar_carpeta_imagenes_unidad_conserva_archivos(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_unidad = _crear_unidad(conn, unidad="7mo L")
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_7mo L"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -601,7 +615,7 @@ def test_renombrar_carpeta_imagenes_unidad_conserva_archivos(conn, tmp_path):
     conn.commit()
     renombrar_carpeta_imagenes_unidad(conn, id_unidad, "Unidad_Ramos Mejia_Imperio_7mo L")
 
-    carpeta_nueva = tmp_path / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_1A"
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Unidad_Ramos Mejia_Imperio_1A"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -609,7 +623,7 @@ def test_renombrar_carpeta_imagenes_unidad_conserva_archivos(conn, tmp_path):
 def test_renombrar_carpeta_imagenes_consultorio_conserva_archivos(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn, numero=3)
-    carpeta_vieja = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
     carpeta_vieja.mkdir(parents=True)
     (carpeta_vieja / "foto.jpg").write_text("x")
 
@@ -617,7 +631,7 @@ def test_renombrar_carpeta_imagenes_consultorio_conserva_archivos(conn, tmp_path
     conn.commit()
     renombrar_carpeta_imagenes_consultorio(conn, id_consultorio, "Consultorio_Ramos Mejia_Imperio_7mo L_C3")
 
-    carpeta_nueva = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C4"
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C4"
     assert (carpeta_nueva / "foto.jpg").exists()
     assert not carpeta_vieja.exists()
 
@@ -625,7 +639,7 @@ def test_renombrar_carpeta_imagenes_consultorio_conserva_archivos(conn, tmp_path
 def test_renombrar_carpeta_imagenes_consultorio_sin_cambios_no_hace_nada(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn, numero=3)
-    carpeta = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    carpeta = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
     carpeta.mkdir(parents=True)
     (carpeta / "foto.jpg").write_text("x")
 
@@ -648,9 +662,177 @@ def test_destino_sin_colision_agrega_sufijo_si_ya_existe(tmp_path):
 def test_renombrar_carpeta_profesional_conserva_la_subcarpeta_documentacion(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     carpeta_documentacion_profesional(conn, "R3")  # crea Profesionales/R3/Documentación
-    (tmp_path / "Profesionales" / "R3" / "Documentación" / "dni.pdf").write_text("x")
+    (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R3" / "Documentación" / "dni.pdf").write_text("x")
 
     renombrar_carpeta_profesional(conn, "R3", "X34")
 
-    assert (tmp_path / "Profesionales" / "X34" / "Documentación" / "dni.pdf").exists()
-    assert not (tmp_path / "Profesionales" / "R3").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "X34" / "Documentación" / "dni.pdf").exists()
+    assert not (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R3").exists()
+
+
+# ----------------------------------------------------------------------------------- "{Espacio}"
+# Pedido explícito de la clienta ("Rutas de los archivos"): separar los
+# archivos propios del espacio ("{NombreEspacio}") de los del "Módulo
+# personal y familiar" — ver el docstring del módulo y la sección
+# correspondiente de CLAUDE.md.
+
+
+def test_nombre_carpeta_espacio_sin_configurar_cae_al_default(conn):
+    assert nombre_carpeta_espacio(conn) == _ESPACIO_DEFAULT
+
+
+def test_nombre_carpeta_espacio_usa_el_configurado(conn):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Espacio Ramos")
+    assert nombre_carpeta_espacio(conn) == "Espacio Ramos"
+
+
+def test_nombre_carpeta_espacio_sanea_caracteres_invalidos(conn):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Mi/Espacio")
+    assert nombre_carpeta_espacio(conn) == "Mi_Espacio"
+
+
+def test_carpeta_espacio_falla_sin_carpeta_base(conn):
+    with pytest.raises(ValueError):
+        carpeta_espacio(conn)
+
+
+def test_carpeta_espacio_usa_el_nombre_configurado(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Espacio Ramos")
+    carpeta = carpeta_espacio(conn)
+    assert carpeta == tmp_path / "Espacio Ramos"
+    assert carpeta.is_dir()
+
+
+def test_carpeta_modulo_personal_crea_subcarpeta(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta = carpeta_modulo_personal(conn, "Comprobantes de pagos")
+    assert carpeta == tmp_path / "Módulo personal y familiar" / "Comprobantes de pagos"
+    assert carpeta.is_dir()
+
+
+def test_carpeta_modulo_personal_sin_subcarpeta(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta = carpeta_modulo_personal(conn)
+    assert carpeta == tmp_path / "Módulo personal y familiar"
+    assert carpeta.is_dir()
+
+
+def test_migrar_estructura_espacio_sin_carpeta_base_no_rompe(conn):
+    migrar_estructura_espacio(conn)  # no debe lanzar ninguna excepción
+
+
+def test_migrar_estructura_espacio_mueve_profesionales_y_archivos_varios(conn, tmp_path):
+    """Pedido explícito de la clienta: al abrir el sistema después de esta
+    ronda, lo que ya estaba generado bajo la carpeta base ("Profesionales",
+    "Archivos varios") pasa a vivir dentro de "{Espacio}" sin que haga
+    falta mover nada a mano."""
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Profesionales" / "R1").mkdir(parents=True)
+    (tmp_path / "Profesionales" / "R1" / "liquidacion.pdf").write_text("x")
+    (tmp_path / "Archivos varios" / "Propuesta").mkdir(parents=True)
+    (tmp_path / "Archivos varios" / "Propuesta" / "propuesta.pdf").write_text("x")
+
+    migrar_estructura_espacio(conn)
+
+    assert (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1" / "liquidacion.pdf").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Propuesta" / "propuesta.pdf").exists()
+    assert not (tmp_path / "Profesionales").exists()
+    assert not (tmp_path / "Archivos varios").exists()
+
+
+def test_migrar_estructura_espacio_usa_el_nombre_ya_configurado(conn, tmp_path):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Consultorio Ramos")
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Profesionales" / "R1").mkdir(parents=True)
+    (tmp_path / "Profesionales" / "R1" / "liquidacion.pdf").write_text("x")
+
+    migrar_estructura_espacio(conn)
+
+    assert (tmp_path / "Consultorio Ramos" / "Profesionales" / "R1" / "liquidacion.pdf").exists()
+
+
+def test_migrar_estructura_espacio_mueve_tambien_restos_mas_viejos(conn, tmp_path):
+    """"Imagenes" y "Liquidaciones simuladas" sueltas directo bajo la
+    carpeta base (de rondas más viejas todavía, previas a que existiera
+    "Archivos varios") también se migran dentro de "{Espacio}" —
+    quedan al nivel de "{Espacio}" (no dentro de "Archivos varios"
+    todavía: esa segunda migración la hace cada función puntual, ver
+    `test_carpeta_liquidaciones_simuladas_migra_sola_desde_el_nivel_
+    viejo`/`test_carpeta_imagenes_migra_sola_desde_el_nivel_viejo`)."""
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Imagenes" / "Consultorio_7").mkdir(parents=True)
+    (tmp_path / "Imagenes" / "Consultorio_7" / "foto.jpg").write_text("x")
+    (tmp_path / "Liquidaciones simuladas").mkdir(parents=True)
+    (tmp_path / "Liquidaciones simuladas" / "2026-09 - Liquidación simulada Juan Perez.pdf").write_text("x")
+
+    migrar_estructura_espacio(conn)
+
+    assert (tmp_path / _ESPACIO_DEFAULT / "Imagenes" / "Consultorio_7" / "foto.jpg").exists()
+    assert (tmp_path / _ESPACIO_DEFAULT / "Liquidaciones simuladas" / "2026-09 - Liquidación simulada Juan Perez.pdf").exists()
+    assert not (tmp_path / "Imagenes").exists()
+    assert not (tmp_path / "Liquidaciones simuladas").exists()
+
+
+def test_migrar_estructura_espacio_no_rompe_si_ya_no_hay_nada_para_migrar(conn, tmp_path):
+    """Una base recién configurada (o ya migrada en un arranque anterior)
+    no tiene ninguna de las carpetas viejas — no debe fallar ni crear
+    "{Espacio}" de la nada."""
+    _configurar_carpeta_base(conn, tmp_path)
+
+    migrar_estructura_espacio(conn)
+
+    assert not (tmp_path / _ESPACIO_DEFAULT).exists()
+
+
+def test_init_database_migra_la_estructura_del_espacio_al_reabrir_la_base(tmp_path):
+    """Mismo criterio que `test_init_database_resincroniza_carpetas_de_
+    imagenes_al_reabrir_la_base`: alcanza con reabrir la base (sin tocar
+    nada a mano) para que lo generado antes de esta ronda quede migrado
+    dentro de "{Espacio}" — `init_database` corre `migrar_estructura_
+    espacio` sola en cada arranque, ANTES de `resincronizar_carpetas_
+    imagenes` (ver el docstring de esa función)."""
+    db_path = tmp_path / "test.db"
+    conn = init_database(db_path)
+    sembrar_valores_por_defecto(conn)
+    _configurar_carpeta_base(conn, tmp_path / "base")
+    (tmp_path / "base" / "Profesionales" / "R1").mkdir(parents=True)
+    (tmp_path / "base" / "Profesionales" / "R1" / "liquidacion.pdf").write_text("x")
+    conn.commit()
+    conn.close()
+
+    conn = init_database(db_path)  # simula el próximo arranque de la app
+
+    assert (tmp_path / "base" / _ESPACIO_DEFAULT / "Profesionales" / "R1" / "liquidacion.pdf").exists()
+    assert not (tmp_path / "base" / "Profesionales").exists()
+    conn.close()
+
+
+def test_renombrar_carpeta_espacio_sin_carpeta_base_no_hace_nada(conn):
+    renombrar_carpeta_espacio(conn, "Antes", "Después")  # no debe lanzar ninguna excepción
+
+
+def test_renombrar_carpeta_espacio_conserva_archivos(conn, tmp_path):
+    """Al cambiar `Configuracion.NombreEspacio` desde Configuración
+    general, la carpeta "{Espacio}" se renombra conservando todo lo ya
+    generado — mismo criterio que `renombrar_carpeta_profesional`."""
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta_anterior = tmp_path / _ESPACIO_DEFAULT
+    carpeta_anterior.mkdir(parents=True)
+    (carpeta_anterior / "Profesionales").mkdir()
+    (carpeta_anterior / "Profesionales" / "R1.pdf").write_text("x")
+
+    renombrar_carpeta_espacio(conn, None, "Espacio Ramos")
+
+    assert (tmp_path / "Espacio Ramos" / "Profesionales" / "R1.pdf").exists()
+    assert not carpeta_anterior.exists()
+
+
+def test_renombrar_carpeta_espacio_sin_cambio_real_no_hace_nada(conn, tmp_path):
+    """Si el nombre saneado no cambió en los hechos (acá, literalmente
+    el mismo nombre), no se crea ni se toca ninguna carpeta."""
+    _configurar_carpeta_base(conn, tmp_path)
+
+    renombrar_carpeta_espacio(conn, "Mi Espacio", "Mi Espacio")
+
+    assert not (tmp_path / "Mi Espacio").exists()

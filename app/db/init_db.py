@@ -17,11 +17,17 @@ def init_database(db_path: Path | str = DB_PATH_DEFAULT) -> sqlite3.Connection:
     conn.executescript(schema_sql)
     conn.commit()
     aplicar_migraciones(conn)
+    # Pedido explícito de la clienta: migra sola, en cada arranque, lo que
+    # ya estaba generado bajo la carpeta base a la estructura nueva
+    # "{Espacio}/..." (ver el docstring de `migrar_estructura_espacio`) —
+    # tiene que correr ANTES de `resincronizar_carpetas_imagenes`, que ya
+    # busca "Archivos varios/Imagenes" dentro de "{Espacio}".
+    from app.negocio.archivos_generados import migrar_estructura_espacio, resincronizar_carpetas_imagenes
+    migrar_estructura_espacio(conn)
     # Pedido explícito de la clienta: migra sola, en cada arranque, las
     # carpetas de imágenes de Localidad/Edificio/Unidad/Consultorio que
     # hayan quedado con un formato de nombre anterior — ver el docstring
     # de `resincronizar_carpetas_imagenes` para el porqué completo.
-    from app.negocio.archivos_generados import resincronizar_carpetas_imagenes
     resincronizar_carpetas_imagenes(conn)
     conn.commit()
     return conn

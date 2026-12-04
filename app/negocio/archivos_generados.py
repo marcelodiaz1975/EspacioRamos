@@ -4,18 +4,39 @@ edificios/unidades/consultorios, documentación de profesionales): todos se
 guardan bajo una única carpeta base configurada una sola vez (Configuracion.
 CarpetaBaseArchivos), en subcarpetas fijas:
 
-    {base}/Archivos varios/Propuesta/
-    {base}/Archivos varios/Disponibilidad/
-    {base}/Archivos varios/Oferta/
-    {base}/Archivos varios/Placas/
-    {base}/Profesionales/{IdCodigo}/
-    {base}/Profesionales/{IdCodigo}/Documentación/
-    {base}/Imagenes/Espacio/
-    {base}/Imagenes/Localidad_{Localidad}/
-    {base}/Imagenes/Edificio_{Localidad}_{Edificio}/
-    {base}/Imagenes/Unidad_{Localidad}_{Edificio}_{Departamento}/
-    {base}/Imagenes/Consultorio_{Localidad}_{Edificio}_{Departamento}_C{Número}/
-    {base}/Liquidaciones simuladas/
+    {base}/{Espacio}/Archivos varios/Propuesta/
+    {base}/{Espacio}/Archivos varios/Disponibilidad/
+    {base}/{Espacio}/Archivos varios/Oferta/
+    {base}/{Espacio}/Archivos varios/Placas/
+    {base}/{Espacio}/Profesionales/{IdCodigo}/
+    {base}/{Espacio}/Profesionales/{IdCodigo}/Documentación/
+    {base}/{Espacio}/Archivos varios/Imagenes/Espacio/
+    {base}/{Espacio}/Archivos varios/Imagenes/Localidad_{Localidad}/
+    {base}/{Espacio}/Archivos varios/Imagenes/Edificio_{Localidad}_{Edificio}/
+    {base}/{Espacio}/Archivos varios/Imagenes/Unidad_{Localidad}_{Edificio}_{Departamento}/
+    {base}/{Espacio}/Archivos varios/Imagenes/Consultorio_{Localidad}_{Edificio}_{Departamento}_C{Número}/
+    {base}/{Espacio}/Archivos varios/Liquidaciones simuladas/
+    {base}/Módulo personal y familiar/Comprobantes de pagos/{yyyy}/{yyyy-mm}/
+    {base}/Módulo personal y familiar/Factura maestra/
+
+`{Espacio}` (pedido explícito de la clienta — ver "Rutas de los archivos":
+"tendría en principio dos carpetas con los nombres de las secciones que
+tengo en el menú lateral actualmente... 'Espacio Ramos Consultorios' y
+'Módulo personal y familiar'... el del espacio puede llegar a cambiar si
+dentro de parámetros cambio el nombre del espacio en algún momento. En
+ese momento habría que renombrar la carpeta") es `Configuracion.
+NombreEspacio` tal cual lo tipeó la clienta (sin mayúsculas forzadas —
+eso es solo cosmético del menú lateral, ver `gui_main.construir_
+secciones`), saneado para nombre de carpeta; sin configurar todavía, cae
+al mismo fallback que usa el menú ("Sistema DF", ver `nombre_carpeta_
+espacio`). Mudarse a esta carpeta nueva es automático la primera vez que
+se abre el sistema después de esta ronda (`migrar_estructura_espacio`,
+corre en cada arranque igual que el resto de las migraciones de este
+módulo) y vuelve a renombrarse sola si se cambia `NombreEspacio` desde
+Configuración general (`renombrar_carpeta_espacio`, hook de `app.gui.
+pantallas.configuracion`). "Módulo personal y familiar" (`carpeta_modulo_
+personal`) es, en cambio, un nombre FIJO — coincide con el literal de
+`gui_main.categoria_modulos_extendidos`, no con ningún dato editable.
 
 Los tres primeros son documentos únicos del espacio en general: cada
 regeneración sobrescribe el anterior, no se acumula historial de archivos.
@@ -51,6 +72,27 @@ profesionales (a diferencia de Profesionales/{IdCodigo}) porque su
 retención es corta (3 meses, ver `limpiar_liquidaciones_simuladas_
 antiguas`) — son ejemplos descartables, no un historial por profesional
 que haya que conservar ni mudar si cambia el código.
+
+"Comprobantes de pagos" y "Factura maestra" (pedido explícito de la
+clienta, ver "Carpeta para comprobantes de pagos" — módulo extendido ME1
+"Control de pagos", `app.negocio.control_pagos`) son las dos primeras
+carpetas de "Módulo personal y familiar". Comprobantes de pago es por
+PERÍODO (una fila de `InstanciaControlPago`) y admite VARIOS archivos
+(pagos parciales, cada uno con un número al final del nombre — ver
+`subir_comprobante_pago`); Factura maestra es por CONCEPTO (`Concepto
+ControlPago`, no por período) y admite un ÚNICO archivo que se
+reemplaza al subir uno nuevo (ver `subir_factura_maestra`). Ninguna de
+las dos persiste nada en la base más allá del propio archivo en disco
+— "hay comprobante" se resuelve siempre escaneando la carpeta en el
+momento (por el nombre armado, nunca por un registro aparte), mismo
+criterio de "la carpeta es la fuente de verdad" que el resto de este
+módulo. Las dos tienen un identificador textual (Nombre del concepto,
+más su Afectación en Comprobantes de pago) que en teoría no es único al
+100% (dos conceptos pueden compartir Nombre — bug real ya documentado en
+`app.negocio.control_pagos.sincronizar_gasto_operativo`) — Comprobantes
+de pago se arriesga a eso (dos conceptos con el mismo Nombre+Afectación
+comparten slot, caso extremo); Factura maestra lo evita sumando
+`IdConcepto` al nombre de archivo, que sí es estable y único.
 """
 from __future__ import annotations
 
@@ -85,6 +127,10 @@ _RETENCION_LIQUIDACIONES_ANIOS = 1
 _RETENCION_LIQUIDACIONES_SIMULADAS_MESES = 3
 
 
+_NOMBRE_ESPACIO_DEFAULT = "Sistema DF"  # mismo fallback que gui_main.construir_secciones
+SUBCARPETA_MODULO_PERSONAL = "Módulo personal y familiar"  # literal, coincide con gui_main.categoria_modulos_extendidos
+
+
 def carpeta_base(conn: sqlite3.Connection) -> Path | None:
     fila = conn.execute("SELECT CarpetaBaseArchivos FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
     ruta = fila["CarpetaBaseArchivos"] if fila else None
@@ -100,9 +146,100 @@ def _requerir_carpeta_base(conn: sqlite3.Connection) -> Path:
     return base
 
 
+def _nombre_carpeta_espacio_desde(nombre_espacio: str | None) -> str:
+    texto = nombre_espacio or _NOMBRE_ESPACIO_DEFAULT
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
+def nombre_carpeta_espacio(conn: sqlite3.Connection) -> str:
+    fila = conn.execute("SELECT NombreEspacio FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
+    return _nombre_carpeta_espacio_desde(fila["NombreEspacio"] if fila else None)
+
+
+def carpeta_espacio(conn: sqlite3.Connection) -> Path:
+    """"{Espacio}" bajo la carpeta base (ver el docstring del módulo). La
+    crea si hace falta — mismo criterio que el resto de las `carpeta_*`
+    de este módulo (falla con `ValueError` si la carpeta base todavía no
+    está configurada)."""
+    carpeta = _requerir_carpeta_base(conn) / nombre_carpeta_espacio(conn)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def _carpeta_espacio_opcional(conn: sqlite3.Connection) -> Path | None:
+    """Mismo resultado que `carpeta_espacio`, pero sin crear la carpeta
+    ni fallar si la carpeta base todavía no está configurada — para los
+    hooks de renombrado (`renombrar_carpeta_imagenes_*`) que ya tienen su
+    propio criterio de "sin base configurada, no hay nada para hacer"."""
+    base = carpeta_base(conn)
+    return None if base is None else base / nombre_carpeta_espacio(conn)
+
+
+def carpeta_modulo_personal(conn: sqlite3.Connection, subcarpeta: str | None = None) -> Path:
+    """"Módulo personal y familiar[/{subcarpeta}]" bajo la carpeta base
+    (nombre fijo, ver el docstring del módulo). La crea si hace falta."""
+    carpeta = _requerir_carpeta_base(conn) / SUBCARPETA_MODULO_PERSONAL
+    if subcarpeta:
+        carpeta = carpeta / subcarpeta
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def migrar_estructura_espacio(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta ("Rutas de los archivos"): separar
+    los archivos del espacio de los del "Módulo personal y familiar" bajo
+    carpetas propias — "Profesionales" y "Archivos varios" (y, de rondas
+    más viejas todavía sin migrar, "Imagenes"/"Liquidaciones simuladas"
+    sueltas directo bajo la carpeta base, de antes de que existiera
+    "Archivos varios") pasan a vivir dentro de "{base}/{Espacio}/". Corre
+    en cada arranque (`init_database`), igual que el resto de las
+    migraciones de este módulo — sin efecto una vez migrado
+    (`_mover_contenido_carpeta` no hace nada si el origen no existe), así
+    que tampoco rompe nada en una base que ya se abrió por primera vez
+    después de esta ronda. "Pedido explícito: que esto no haga explotar
+    el sistema la primera vez que se abre" — por eso corre ANTES que
+    cualquier otra función de este módulo que construya una ruta bajo
+    `carpeta_espacio`, nunca a pedido de una pantalla puntual."""
+    base = carpeta_base(conn)
+    if base is None:
+        return
+    destino = base / nombre_carpeta_espacio(conn)
+    for nombre in ("Profesionales", "Archivos varios", "Imagenes", SUBCARPETA_LIQUIDACIONES_SIMULADAS):
+        origen = base / nombre
+        if origen.is_dir() and origen != destino:
+            destino.mkdir(parents=True, exist_ok=True)
+            _mover_contenido_carpeta(origen, destino / nombre)
+
+
+def renombrar_carpeta_espacio(
+    conn: sqlite3.Connection, nombre_espacio_anterior: str | None, nombre_espacio_nuevo: str | None,
+) -> None:
+    """Al cambiar `Configuracion.NombreEspacio` desde Configuración
+    general, la carpeta "{Espacio}" se renombra para seguir el nombre
+    actual (conserva todo lo ya generado) — mismo criterio que
+    `renombrar_carpeta_profesional`. Sin efecto si la carpeta base
+    todavía no está configurada, o si el nombre saneado no cambió en los
+    hechos (ej. solo cambió un espacio o un carácter inválido que de
+    todas formas se reemplaza igual)."""
+    base = carpeta_base(conn)
+    if base is None:
+        return
+    anterior = _nombre_carpeta_espacio_desde(nombre_espacio_anterior)
+    nuevo = _nombre_carpeta_espacio_desde(nombre_espacio_nuevo)
+    if anterior == nuevo:
+        return
+    carpeta_anterior = base / anterior
+    carpeta_nueva = base / nuevo
+    if carpeta_anterior.is_dir():
+        carpeta_nueva.parent.mkdir(parents=True, exist_ok=True)
+        _mover_contenido_carpeta(carpeta_anterior, carpeta_nueva)
+    else:
+        carpeta_nueva.mkdir(parents=True, exist_ok=True)
+
+
 def carpeta_archivos_varios(conn: sqlite3.Connection, subcarpeta: str) -> Path:
-    """"Archivos varios/{subcarpeta}" bajo la carpeta base. La crea si hace falta."""
-    carpeta = _requerir_carpeta_base(conn) / "Archivos varios" / subcarpeta
+    """"{Espacio}/Archivos varios/{subcarpeta}" bajo la carpeta base. La crea si hace falta."""
+    carpeta = carpeta_espacio(conn) / "Archivos varios" / subcarpeta
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
 
@@ -126,11 +263,11 @@ def nombre_carpeta_profesional(
 
 
 def carpeta_profesional(conn: sqlite3.Connection, codigo: str) -> Path:
-    """"Profesionales/{código} - {tratamiento nombre apellido}" bajo la
-    carpeta base. La crea si hace falta. El nombre completo es puramente
-    descriptivo (para que el operador identifique la carpeta a simple
-    vista en el explorador de archivos) — toda la lógica de negocio
-    sigue resolviendo siempre por código, nunca por este nombre."""
+    """"{Espacio}/Profesionales/{código} - {tratamiento nombre apellido}"
+    bajo la carpeta base. La crea si hace falta. El nombre completo es
+    puramente descriptivo (para que el operador identifique la carpeta a
+    simple vista en el explorador de archivos) — toda la lógica de
+    negocio sigue resolviendo siempre por código, nunca por este nombre."""
     if not codigo:
         raise ValueError("El profesional no tiene código cargado: no se puede determinar su carpeta.")
     fila = conn.execute(
@@ -140,7 +277,7 @@ def carpeta_profesional(conn: sqlite3.Connection, codigo: str) -> Path:
         codigo, fila["Tratamiento"] if fila else None, fila["NombrePila"] if fila else None,
         fila["Apellido"] if fila else None,
     )
-    carpeta = _requerir_carpeta_base(conn) / "Profesionales" / nombre_carpeta
+    carpeta = carpeta_espacio(conn) / "Profesionales" / nombre_carpeta
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
 
@@ -266,7 +403,7 @@ def renombrar_carpeta_imagenes_localidad(conn: sqlite3.Connection, id_localidad:
     Localidad de la que dependen cambió) — limitación conocida, mismo
     criterio documentado desde siempre para Consultorio, no resuelta en
     esta ronda."""
-    base = carpeta_base(conn)
+    base = _carpeta_espacio_opcional(conn)
     if base is None:
         return
     fila = _datos_localidad_para_carpeta(conn, id_localidad)
@@ -284,7 +421,7 @@ def renombrar_carpeta_imagenes_edificio(conn: sqlite3.Connection, id_edificio: i
     que `renombrar_carpeta_imagenes_localidad` (no cascada hacia
     Unidad/Consultorio, ni hacia atrás si cambia el nombre de la
     Localidad desde SU pantalla)."""
-    base = carpeta_base(conn)
+    base = _carpeta_espacio_opcional(conn)
     if base is None:
         return
     fila = _datos_edificio_para_carpeta(conn, id_edificio)
@@ -303,7 +440,7 @@ def renombrar_carpeta_imagenes_unidad(conn: sqlite3.Connection, id_unidad: int, 
     que `renombrar_carpeta_imagenes_localidad` (no cascada hacia
     Consultorio, ni hacia atrás si cambia el nombre del Edificio o la
     Localidad desde SU pantalla)."""
-    base = carpeta_base(conn)
+    base = _carpeta_espacio_opcional(conn)
     if base is None:
         return
     fila = _datos_unidad_para_carpeta(conn, id_unidad)
@@ -323,7 +460,7 @@ def renombrar_carpeta_imagenes_consultorio(conn: sqlite3.Connection, id_consulto
     hacia atrás si cambia el nombre de la Unidad/Edificio/Localidad
     desde SU propia pantalla — editar el consultorio sin cambiar nada
     alcanza para que esta misma función lo reconcilie)."""
-    base = carpeta_base(conn)
+    base = _carpeta_espacio_opcional(conn)
     if base is None:
         return
     fila = _datos_consultorio_para_carpeta(conn, id_consultorio)
@@ -390,7 +527,7 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
     ese registro, sin que haga falta renombrar nada a mano. Consultorio
     además migra, de la misma forma, desde su formato descriptivo
     anterior con guiones (ver `_FORMATO_CONSULTORIO_ANTERIOR`)."""
-    base = _requerir_carpeta_base(conn)
+    base = carpeta_espacio(conn)
     _migrar_carpeta_imagenes_al_nivel_viejo(base)
     carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
     datos = _DATOS_PARA_CARPETA.get(alcance)
@@ -473,10 +610,14 @@ def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
     directo, que SIEMPRE crea la carpeta si no existe). Sin efecto si la
     carpeta base de archivos todavía no está configurada. Devuelve la
     cantidad de carpetas migradas, para quien quiera loguearlo — el
-    llamador de `init_database` no hace nada con el valor."""
-    base = carpeta_base(conn)
-    if base is None:
+    llamador de `init_database` no hace nada con el valor. Corre
+    DESPUÉS de `migrar_estructura_espacio` (ver `init_database`) — si no,
+    buscaría "Archivos varios/Imagenes" en una ruta que todavía no
+    existe la primera vez que se abre el sistema después de esa ronda."""
+    base_raw = carpeta_base(conn)
+    if base_raw is None:
         return 0
+    base = base_raw / nombre_carpeta_espacio(conn)
     _migrar_carpeta_imagenes_al_nivel_viejo(base)
     carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
     if not carpeta_base_imagenes.is_dir():
@@ -502,7 +643,7 @@ def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
 
 
 def carpeta_liquidaciones_simuladas(conn: sqlite3.Connection) -> Path:
-    """"Archivos varios/Liquidaciones simuladas" bajo la carpeta base —
+    """"{Espacio}/Archivos varios/Liquidaciones simuladas" bajo la carpeta base —
     carpeta ÚNICA compartida por todos los profesionales (a diferencia
     de `carpeta_profesional`, una por código): la retención acá es corta
     (`limpiar_liquidaciones_simuladas_antiguas`), no hace falta separar
@@ -516,7 +657,7 @@ def carpeta_liquidaciones_simuladas(conn: sqlite3.Connection) -> Path:
     con el mismo nombre — mismas liquidaciones simuladas generadas en
     dos corridas distintas antes de reabrir el sistema, caso de borde
     poco probable pero cubierto)."""
-    base = _requerir_carpeta_base(conn)
+    base = carpeta_espacio(conn)
     carpeta = base / "Archivos varios" / SUBCARPETA_LIQUIDACIONES_SIMULADAS
     carpeta_vieja = base / SUBCARPETA_LIQUIDACIONES_SIMULADAS
     if carpeta_vieja.is_dir():
@@ -651,7 +792,7 @@ def renombrar_carpeta_profesional(conn: sqlite3.Connection, nombre_carpeta_anter
     (`nombre_carpeta_profesional`), no solo el código."""
     if not nombre_carpeta_nuevo or nombre_carpeta_anterior == nombre_carpeta_nuevo:
         return
-    base = carpeta_base(conn)
+    base = _carpeta_espacio_opcional(conn)
     if base is None:
         return
     carpeta_anterior = base / "Profesionales" / nombre_carpeta_anterior if nombre_carpeta_anterior else None
@@ -666,3 +807,133 @@ def renombrar_carpeta_profesional(conn: sqlite3.Connection, nombre_carpeta_anter
             shutil.move(str(carpeta_anterior), str(carpeta_nueva))
     else:
         carpeta_nueva.mkdir(parents=True, exist_ok=True)
+
+
+# --------------------------------------------------------- comprobantes de pago (Control de pagos)
+
+
+def carpeta_comprobantes_pago(conn: sqlite3.Connection, periodo: str) -> Path:
+    """"Módulo personal y familiar/Comprobantes de pagos/{yyyy}/{yyyy-mm}"
+    bajo la carpeta base — una por cada Período de `InstanciaControlPago`
+    (ya en formato "yyyy-mm"). La crea si hace falta."""
+    anio = periodo.split("-")[0]
+    carpeta = carpeta_modulo_personal(conn, "Comprobantes de pagos") / anio / periodo
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def _nombre_base_comprobante_pago(periodo: str, nombre_concepto: str, texto_afectacion: str) -> str:
+    texto = f"{periodo} - {nombre_concepto} - {texto_afectacion}"
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
+def _coincide_comprobante(archivo: Path, prefijo: str) -> bool:
+    """`archivo` es UN comprobante de ese período/concepto/afectación si
+    su nombre (sin extensión) es exactamente el prefijo armado, o el
+    prefijo + " (n)" (el numerador de pagos parciales, ver `subir_
+    comprobante_pago`) — no un `startswith` suelto, para no confundir
+    "Edenor" con "Edenor 2" si dos conceptos tuvieran nombres parecidos."""
+    return archivo.stem == prefijo or archivo.stem.startswith(f"{prefijo} (")
+
+
+def listar_comprobantes_pago(
+    conn: sqlite3.Connection, periodo: str, nombre_concepto: str, texto_afectacion: str,
+) -> list[Path]:
+    """Todos los comprobantes ya subidos para este período/concepto —
+    ninguno persiste en la base, se resuelven siempre escaneando la
+    carpeta (ver el docstring del módulo). Lista vacía si no hay
+    ninguno, nunca crea la carpeta de la nada."""
+    carpeta = carpeta_modulo_personal(conn, "Comprobantes de pagos") / periodo.split("-")[0] / periodo
+    if not carpeta.is_dir():
+        return []
+    prefijo = _nombre_base_comprobante_pago(periodo, nombre_concepto, texto_afectacion)
+    return sorted(a for a in carpeta.iterdir() if a.is_file() and _coincide_comprobante(a, prefijo))
+
+
+def subir_comprobante_pago(
+    conn: sqlite3.Connection, periodo: str, nombre_concepto: str, texto_afectacion: str, ruta_origen: Path,
+) -> Path:
+    """Pedido explícito de la clienta: "cuando se sube el archivo al
+    completar el proceso lo borra desde la carpeta original desde donde
+    se está levantando, y lo guarda donde corresponde con el formato
+    'yyyy-mm - {Nombre} - {Afectación}'... se puede subir mas de un
+    comprobante en el caso de hacer algún pago parcial, diferencia uno y
+    otro con un número al final del nombre" — el primero sin numerar, el
+    segundo "(2)", etc., según cuántos haya ya subidos (se recalcula
+    solo: borrar el primero y volver a subir uno nuevo lo deja otra vez
+    sin numerar, sin que haga falta ningún contador aparte)."""
+    existentes = listar_comprobantes_pago(conn, periodo, nombre_concepto, texto_afectacion)
+    numero = len(existentes) + 1
+    sufijo = "" if numero == 1 else f" ({numero})"
+    prefijo = _nombre_base_comprobante_pago(periodo, nombre_concepto, texto_afectacion)
+    destino = carpeta_comprobantes_pago(conn, periodo) / f"{prefijo}{sufijo}{ruta_origen.suffix}"
+    shutil.move(str(ruta_origen), str(destino))
+    return destino
+
+
+def descargar_comprobantes_pago(
+    conn: sqlite3.Connection, periodo: str, nombre_concepto: str, texto_afectacion: str, carpeta_destino: Path,
+) -> list[Path]:
+    """Pedido explícito de la clienta: "Descargar comprobante de pago"...
+    si hay mas de uno descarga todos los que haya en ese período" — copia
+    (no mueve) cada comprobante a `carpeta_destino`, sin pisar un archivo
+    que ya esté ahí con el mismo nombre (`destino_sin_colision`)."""
+    destinos = []
+    for archivo in listar_comprobantes_pago(conn, periodo, nombre_concepto, texto_afectacion):
+        destino = destino_sin_colision(carpeta_destino, archivo.name)
+        shutil.copy2(str(archivo), str(destino))
+        destinos.append(destino)
+    return destinos
+
+
+def eliminar_comprobantes_pago(
+    conn: sqlite3.Connection, periodo: str, nombre_concepto: str, texto_afectacion: str,
+) -> int:
+    """Pedido explícito de la clienta: "Eliminar comprobante de pago"...
+    si hay mas de uno elimina todos los que haya en ese período" —
+    devuelve la cantidad borrada."""
+    archivos = listar_comprobantes_pago(conn, periodo, nombre_concepto, texto_afectacion)
+    for archivo in archivos:
+        archivo.unlink()
+    return len(archivos)
+
+
+# ------------------------------------------------------------------- factura maestra (Control de pagos)
+
+
+def _nombre_base_factura_maestra(id_concepto: int, nombre_concepto: str) -> str:
+    """A diferencia de los comprobantes de pago (que arriesgan compartir
+    slot si dos conceptos comparten Nombre+Afectación, caso extremo), la
+    factura maestra es UN único archivo por concepto — suma `IdConcepto`
+    (identidad real y estable, mismo criterio que `sincronizar_gasto_
+    operativo`) para que dos conceptos con el mismo Nombre nunca
+    compartan ni se pisen el archivo."""
+    texto = f"{nombre_concepto} (ID {id_concepto})"
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
+def ruta_factura_maestra(conn: sqlite3.Connection, id_concepto: int, nombre_concepto: str) -> Path | None:
+    """La factura maestra ya subida de este concepto, o `None` si todavía
+    no se subió ninguna — no persiste en la base, se resuelve siempre
+    escaneando la carpeta (ver el docstring del módulo)."""
+    carpeta = carpeta_modulo_personal(conn, "Factura maestra")
+    prefijo = _nombre_base_factura_maestra(id_concepto, nombre_concepto)
+    return next((a for a in carpeta.iterdir() if a.is_file() and a.stem == prefijo), None)
+
+
+def subir_factura_maestra(conn: sqlite3.Connection, id_concepto: int, nombre_concepto: str, ruta_origen: Path) -> Path:
+    """Pedido explícito de la clienta: "vamos a subir un único archivo
+    que va a servir de referencia del servicio o cargo que se esta
+    abonando, no hace falta guardar todos, solo con una es suficiente.
+    Puedo reemplazar archivos subidos con alguno nuevo" — borra la
+    anterior (si había, sea la extensión que sea) antes de mover la
+    nueva, igual que "borra desde la carpeta original" de los
+    comprobantes de pago."""
+    anterior = ruta_factura_maestra(conn, id_concepto, nombre_concepto)
+    if anterior is not None:
+        anterior.unlink()
+    carpeta = carpeta_modulo_personal(conn, "Factura maestra")
+    prefijo = _nombre_base_factura_maestra(id_concepto, nombre_concepto)
+    destino = carpeta / f"{prefijo}{ruta_origen.suffix}"
+    shutil.move(str(ruta_origen), str(destino))
+    return destino
