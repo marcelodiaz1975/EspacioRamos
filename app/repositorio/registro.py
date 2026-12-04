@@ -58,6 +58,8 @@ TABLAS = [
     "PersonaFamilia",
     "ConceptoControlPago",
     "InstanciaControlPago",
+    "RegistroFacturacionMensual",
+    "InstanciaFacturacionMensual",
 ]
 
 
