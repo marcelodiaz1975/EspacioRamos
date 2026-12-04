@@ -1,0 +1,338 @@
+import pytest
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+from app.db.init_db import init_database
+from app.db.seed import sembrar_valores_por_defecto
+from app.gui.pantallas.facturacion_mensual import PantallaFacturacionMensual
+from app.negocio.dias import periodo_actual, periodo_anterior
+from app.repositorio.registro import obtener_repositorio
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(connection)
+    yield connection
+    connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _sin_dialogos_modales(monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+
+
+def test_pantalla_tiene_dos_solapas_en_el_orden_esperado(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
+        "Ingreso de datos", "Listado por período",
+    ]
+
+
+# -------------------------------------------------------------------- Ingreso de datos
+
+def test_buscar_profesional_precarga_nombre_cuit_y_relacion(qtbot, conn):
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", NombreCompleto="Lic. Ana Gómez", CUIT="27123456783",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    indice = panel.combo_busqueda.findText("Lic. Ana Gómez - CUIT 27123456783")
+    assert indice >= 0
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    assert panel.campo_nombre.text() == "Lic. Ana Gómez"
+    assert panel.campo_cuit.text() == "27123456783"
+    assert panel.combo_relacion.currentText() == "Profesional del espacio"
+
+
+def test_buscar_persona_precarga_nombre_cuit_y_su_propia_relacion(qtbot, conn):
+    obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente de Celeste", CUIT="20123456789", Relacion="Paciente de mi mujer",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    indice = panel.combo_busqueda.findText("Paciente de Celeste - CUIT 20123456789")
+    assert indice >= 0
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    assert panel.campo_nombre.text() == "Paciente de Celeste"
+    assert panel.campo_cuit.text() == "20123456789"
+    assert panel.combo_relacion.currentText() == "Paciente de mi mujer"
+
+
+def test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda(qtbot, conn, monkeypatch):
+    from app.gui.pantallas.facturacion_mensual import _DialogoAgregarPersonaRapido
+
+    def _exec_falso(self):
+        self.campo_nombre.setText("Obra Social X")
+        self.campo_cuit.setText("30123456785")
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoAgregarPersonaRapido, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    panel._agregar_a_base()
+
+    personas = obtener_repositorio(conn, "PersonaFamilia").listar()
+    assert any(p["Nombre"] == "Obra Social X" and p["CUIT"] == "30123456785" for p in personas)
+    assert panel.combo_busqueda.findText("Obra Social X - CUIT 30123456785") >= 0
+
+
+def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.campo_cuit.setText("20-12345678-9")
+    panel.combo_relacion.setCurrentText("Paciente de mi mujer")
+    panel.combo_titular.setCurrentText("Celeste - CA Banco Macro")
+    panel.spin_importe.setValue(15000)
+
+    panel._crear()
+
+    registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert len(registros) == 1
+    assert registros[0]["NombreCompleto"] == "Juan Pérez"
+    assert registros[0]["CUIT"] == "20123456789"
+    assert registros[0]["Estado"] == "Pendiente"
+    assert panel.campo_nombre.text() == ""
+
+
+def test_crear_sin_nombre_no_crea_nada(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_crear_con_importe_cero_no_crea_nada(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_nombre.setText("Juan Pérez")
+
+    panel._crear()
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_seleccionar_fila_carga_el_formulario_y_habilita_editar_eliminar(qtbot, conn):
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20123456789", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    assert not panel.boton_guardar_edicion.isEnabled()
+    panel.tabla.selectRow(0)
+
+    assert panel._id_seleccionado == id_registro
+    assert panel.campo_nombre.text() == "Juan Pérez"
+    assert panel.boton_guardar_edicion.isEnabled()
+    assert panel.boton_eliminar.isEnabled()
+
+
+def test_guardar_edicion_actualiza_el_registro_seleccionado(qtbot, conn):
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.tabla.selectRow(0)
+    panel.campo_nombre.setText("Juan Carlos Pérez")
+    panel.spin_importe.setValue(2000)
+
+    panel._guardar_edicion()
+
+    registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
+    assert registro["NombreCompleto"] == "Juan Carlos Pérez"
+    assert registro["Importe"] == 2000
+
+
+def test_eliminar_borra_el_registro_seleccionado(qtbot, conn):
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.tabla.selectRow(0)
+
+    panel._eliminar()
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+# ----------------------------------------------------------------- Listado por período
+
+def test_combo_periodo_arranca_en_periodo_actual(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.combo_periodo.currentData() == periodo_actual(conn)
+
+
+def test_filtro_periodo_anterior_muestra_registros_de_ese_periodo(qtbot, conn):
+    periodo_anterior_real = periodo_anterior(periodo_actual(conn))
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo_anterior_real}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    assert panel.tabla.rowCount() == 0
+
+    panel.combo_periodo.setCurrentIndex(1)
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Juan Pérez"
+
+
+def test_filtro_titular_oculta_las_filas_automaticas(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", TitularCuentaReceptora="Celeste - CA Banco Macro",
+        Importe=1000, Estado="Pendiente",
+    )
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+    assert panel.tabla.rowCount() == 2
+
+    indice = panel.combo_titular.findText("Celeste - CA Banco Macro")
+    panel.combo_titular.setCurrentIndex(indice)
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Juan Pérez"
+
+
+def test_boton_facturado_cambia_estado(qtbot, conn):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._facturar(panel._filas[0])
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Facturado"
+    assert panel.tabla.item(0, panel._COL_ESTADO).text() == "Facturado"
+
+
+def test_boton_archivar_pide_motivo_y_lo_guarda(qtbot, conn, monkeypatch):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("No correspondía", True)))
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._archivar(panel._filas[0])
+
+    registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
+    assert registro["Estado"] == "Archivado"
+    assert registro["MotivoArchivado"] == "No correspondía"
+
+
+def test_boton_archivar_cancelado_no_cambia_nada(qtbot, conn, monkeypatch):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._archivar(panel._filas[0])
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Pendiente"
+
+
+def test_boton_deshacer_vuelve_a_pendiente(qtbot, conn):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Facturado",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._deshacer(panel._filas[0])
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Pendiente"
+
+
+def test_boton_cuit_copia_al_portapapeles_sin_guiones(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CUIT="20123456789", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._copiar_cuit(panel._filas[0])
+
+    assert QGuiApplication.clipboard().text() == "20123456789"
+
+
+def test_boton_concepto_copia_el_texto_resuelto_de_la_fila_automatica(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        ConceptoAFacturar="Servicios profesionales período {mm-yyyy}",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+
+    panel._copiar_concepto(panel._filas[0])
+
+    anio, mes = periodo.split("-")
+    assert QGuiApplication.clipboard().text() == f"Servicios profesionales período {mes}-{anio}"
+
+
+def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(1)
+    indice_celeste = panel.combo_titular.findText("Celeste - CA Banco Macro")
+    panel.combo_titular.setCurrentIndex(indice_celeste)
+
+    # F5 solo reinicia la solapa ACTIVA (CLAUDE.md) — se para en "Listado
+    # por período" antes de disparar `reiniciar()` de la pantalla entera.
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    assert panel.combo_periodo.currentIndex() == 0
+    assert panel.combo_titular.currentIndex() == 0

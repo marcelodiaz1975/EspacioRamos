@@ -1113,11 +1113,114 @@ documentado de calibración de fuentes del sandbox (`test_
 pantalla_profesionales_botones_quedan_a_la_mitad_del_alto_default`),
 ajeno a esta ronda.
 
-**Pendiente, todavía dentro de "Facturación mensual"**: el motor de
-negocio (`app/negocio/facturacion_mensual.py` — CRUD de
-`RegistroFacturacionMensual`, `generar_instancias_facturacion`,
-Facturado/Archivar/Deshacer, sustitución de `{mm-yyyy}`) y la pantalla
-nueva en sí (solapas "Ingreso de datos"/"Listado por período",
-alta/Sección del menú debajo de "Control de pagos") — se retoman en la
-próxima ronda, mismo archivo de CLAUDE.md.
+El motor de negocio (`app/negocio/facturacion_mensual.py`) y la pantalla
+nueva en sí se completaron en la misma ronda — ver la sección siguiente
+("Facturación mensual: pantalla nueva") para el cierre completo.
+
+## Facturación mensual: pantalla nueva ("Ingreso de datos"/"Listado por período")
+
+Cierre de la ronda de arriba: `app/negocio/facturacion_mensual.py`
+(motor de negocio) y `app/gui/pantallas/facturacion_mensual.py`
+(pantalla nueva), Sección "Facturación mensual" debajo de "Control de
+pagos" en "Módulo personal y familiar" (`gui_main.construir_secciones`).
+
+**Motor de negocio** (`app/negocio/facturacion_mensual.py`):
+
+- `generar_instancias_facturacion(conn, periodo)`: para cada
+  Profesional/PersonaFamilia con `IncluirListadoFacturacion` tildado,
+  si su período EFECTIVO (según su propio `PeriodoAListar` — "Actual"
+  = `periodo_actual(conn)` de HOY, "Anterior" = el mes anterior a eso,
+  nunca relativo al período que esté mirando la pantalla) coincide con
+  `periodo`, crea la `InstanciaFacturacionMensual` que falte. Mismo
+  criterio "idempotente, se llama las veces que haga falta" que
+  `generar_instancias_periodo` de Control de pagos (`UNIQUE
+  (OrigenTipo, IdOrigen, Periodo)` lo garantiza).
+- `listar_facturacion(conn, periodo, titular_cuenta_receptora=None)`:
+  combina la carga manual (`RegistroFacturacionMensual`, filtrada por
+  `Fecha` cayendo en ese "yyyy-mm") con las instancias automáticas ya
+  generadas, en una sola lista de `FilaFacturacion` — cada fila
+  automática resuelve Nombre/CUIT/Relación/Concepto EN VIVO contra su
+  Profesional/PersonaFamilia de origen (si el origen ya no existe, esa
+  fila se omite en silencio). El filtro de titular solo se aplica a las
+  filas manuales (las automáticas no tienen titular propio — no son una
+  transferencia real, son un recordatorio recurrente) — con un titular
+  puntual elegido, las automáticas quedan afuera; con "Todos" se ven
+  las dos.
+- `texto_concepto_facturar`/`cuit_sin_guiones`: helpers de texto/
+  portapapeles — el CUIT ya se guarda sin guiones desde siempre
+  (`normalizar_cuit`, sección 3.4), así que el segundo es solo una
+  defensa.
+- `facturar`/`archivar`/`deshacer`: despachan por `tipo` ("manual" →
+  `RegistroFacturacionMensual`, "auto" → `InstanciaFacturacionMensual`)
+  para que la pantalla no tenga que saber de qué tabla viene cada fila.
+  `archivar` pide un motivo (`MotivoArchivado`) — a diferencia de
+  Control de pagos, donde "Archivado" no tiene ningún motivo asociado,
+  acá la clienta lo pidió explícitamente ("dejando alguna constancia de
+  estado en que ese registro por algo no se facturó").
+
+**Pantalla** (`app/gui/pantallas/facturacion_mensual.py`):
+
+- "Ingreso de datos" (`_PanelIngresoDatos`): cuadro de búsqueda
+  (`habilitar_busqueda_profesional`, reusado tal cual — es genérico, no
+  depende de que las opciones sean profesionales) que combina
+  Profesional y PersonaFamilia en un solo desplegable; elegir una
+  opción solo PRECARGA Nombre/CUIT (+ Relación: "Profesional del
+  espacio" fijo para un Profesional, la propia `Relacion` guardada para
+  una PersonaFamilia) — el registro que se crea queda en su propia
+  tabla, sin ninguna referencia de vuelta al origen. "Agregar nuevo a
+  la base" (`_DialogoAgregarPersonaRapido`) da de alta una PersonaFamilia
+  rápida (Nombre/CUIT/Condición fiscal) sin salir de la pantalla,
+  resuelve el pedido explícito de "si quiero ingresar un CUIT que NO
+  está cargado... que me dé la opción de ingresarlo a la base". Debajo,
+  el formulario (Fecha/Nombre completo/CUIT/Relación/Titular cuenta
+  receptora/Importe) + Crear/Guardar edición/Eliminar sobre una tabla
+  con TODOS los registros manuales ya cargados (sin filtrar por
+  período — es el log completo de "Ingreso de datos"); seleccionar una
+  fila de la tabla precarga el formulario para editarla o borrarla.
+- "Listado por período" (`_PanelListadoPorPeriodo`): filtro de Período
+  (combo de solo dos opciones, "Período actual (yyyy-mm)"/"Período
+  anterior (yyyy-mm)", default actual — mismo criterio simple que pidió
+  la clienta, no un selector de año/mes libre) + Titular cuenta
+  receptora ("Todos" + la `ListaEditable` "CuentaReceptora"). Llama a
+  `generar_instancias_facturacion` antes de listar, cada vez que cambia
+  el filtro. Fila verde si "Pendiente", gris si "Facturado"/"Archivado"
+  (mismo criterio exacto que Control de pagos agrupa Abonado/Archivado
+  en gris). Botones por fila: "Facturado" (pasa a gris directo),
+  "Archivar" (pide el motivo con `QInputDialog.getText`, cancelable sin
+  cambiar nada), "↩" deshacer (vuelve a Pendiente y borra el motivo),
+  "CUIT" (copia sin guiones al portapapeles, siempre habilitado si hay
+  CUIT) y "Concepto" (copia el texto ya resuelto con la variable
+  sustituida — solo habilitado en una fila automática, que es la única
+  con ese campo).
+- "Titular cuenta receptora" reusa la `ListaEditable` "CuentaReceptora"
+  que ya usa Pagos — ver la ronda anterior para por qué (ya identifica
+  la cuenta por persona, "Celeste - CA Banco Macro" etc., exactamente
+  lo que pidió la clienta).
+- Queda afuera de esta ronda, a propósito (pedido explícito de la
+  clienta — "lo de la importación es para algo que te voy a explicar
+  después, un tercer formulario"): "Listado por período" NO importa
+  nada de "Pagos por transferencias de los profesionales" (esas se
+  cargan sin fecha, no se puede identificar el período) ni de ningún
+  extracto bancario — eso es un tercer formulario todavía sin
+  especificar, dentro de la misma Sección.
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (20, motor de
+negocio: sustitución de variable, generación por período efectivo
+Actual/Anterior, idempotencia, resolución en vivo desde Profesional y
+desde PersonaFamilia, filtro de titular excluye automáticas, omite
+instancias con origen borrado, facturar/archivar/deshacer para los dos
+tipos); `tests/test_gui_facturacion_mensual.py` (20, la pantalla
+completa: precarga desde la búsqueda para los dos orígenes, alta rápida
+de PersonaFamilia, CRUD de "Ingreso de datos" con sus validaciones,
+filtros de "Listado por período", los cinco botones por fila, F5).
+pyflakes limpio en los seis archivos tocados (`app/gui/pantallas/
+facturacion_mensual.py`, `app/negocio/facturacion_mensual.py`,
+`app/repositorio/registro.py`, `gui_main.py`, los dos archivos de
+test). Suite completa (incluyendo todo lo de esta ronda y la anterior):
+sin regresiones nuevas más allá de los 10 fallos ya documentados del
+sandbox/contenedor.
+
+Con esto queda completo #205 salvo la importación de extractos
+bancarios (en stand by, a pedido explícito de la clienta) y el tercer
+formulario mencionado arriba, todavía sin especificar.
 

@@ -25,6 +25,7 @@ from app.gui.pantallas.configuracion import ConfiguracionGeneral
 from app.gui.pantallas.control_pagos import PantallaControlPagos
 from app.gui.pantallas.disponibilidad import PantallaDisponibilidad
 from app.gui.pantallas.estadisticas import PantallaEstadisticas
+from app.gui.pantallas.facturacion_mensual import PantallaFacturacionMensual
 from app.gui.pantallas.grilla_y_mensajeria import PantallaGrillaYMensajeria
 from app.gui.pantallas.liquidacion import ProcesoLiquidacion
 from app.gui.pantallas.llaves_y_otros_conceptos import PantallaLlavesYOtrosConceptos
@@ -248,6 +249,17 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
                 "negocio para lo imputado al espacio. Solapa Historial: consulta de todo lo cargado, filtrable "
                 "por categoría/concepto/afectación/medio de pago. Solapas Inmuebles personales/Rodados/"
                 "Personas: catálogos de Afectación para lo que no es del espacio.",
+            )
+        )
+        secciones.append(
+            Seccion(
+                "Facturación mensual", lambda conn: PantallaFacturacionMensual(conn),
+                categoria=categoria_modulos_extendidos,
+                ayuda="Solapa Ingreso de datos: carga manual de una transferencia recibida ya identificada, con "
+                "búsqueda por CUIT/nombre contra profesionales del espacio u otras personas ya cargadas. Solapa "
+                "Listado por período: lo cargado a mano más lo que se genera solo para cualquier profesional o "
+                "persona con 'Incluír en el listado de facturación' tildado, con botones de Facturado/Archivar/"
+                "Deshacer y de copiar CUIT/Concepto al portapapeles.",
             )
         )
     return secciones
