@@ -999,3 +999,125 @@ pyflakes limpio en los cinco archivos tocados (`app/db/schema.sql`,
 `test_migraciones.py`/`test_gui_widget_sonidos.py`/`test_gui_
 configuracion.py`/`test_gui_main.py`: 118 passed.
 
+## Facturación mensual (en curso): esquema + ficha de Profesional/Personas
+
+Pedido explícito de la clienta (texto completo, repetido acá porque es
+largo y gobierna varias rondas de implementación — ver la cita
+original completa en el historial de la conversación, no solo este
+resumen):
+
+> "Dentro de la sección 'Módulo personal y familiar' abajo de 'Control
+> de pagos' vamos a crear el formulario 'Facturación mensual'... la
+> idea es organizar un listado de lo que tengo que facturar a mi nombre
+> o de algún integrante de mi familia por la página de ARCA, de acuerdo
+> a las transferencias recibidas... [dos solapas:] 'Ingreso de datos'
+> (carga manual, buscando por CUIT o nombre contra profesionales del
+> espacio u otras personas ya cargadas, con la opción de agregar un
+> CUIT nuevo a la base si no está — registro con Fecha, Nombre
+> Completo, CUIT, Relación, Titular cuenta receptora, Importe) y
+> 'Listado por período' (agrupado por período, con botones Facturado/
+> Archivar [dejando alguna constancia de estado]/Deshacer, filtrable
+> por período y titular de cuenta receptora)... agregaría un check en
+> la ficha de los profesionales que diga 'Incluír dentro del listado de
+> facturación', por defecto destildado — tildado habilita 'Período a
+> listar' (actual/anterior) y 'Concepto a facturar' (texto con
+> variables, ej. '{mm-yyyy}'), más botones para copiar CUIT (sin
+> guiones) y Concepto al portapapeles. Lo mismo habría que hacer con
+> esa BD paralela que habría que crear con los pacientes de Celeste,
+> Obras Sociales, etc."
+
+La importación de extractos bancarios queda en stand by (pedido previo
+de la clienta, ver más arriba); un tercer formulario (todavía sin
+especificar) cubrirá después "otros registros importados" en "Listado
+por período" — ninguno de los dos entra en esta ronda.
+
+**Decisiones de diseño tomadas sin preguntar** (investigando el código
+existente antes de escribir nada nuevo, mismo criterio de siempre):
+
+- **"Esa BD paralela"** reusa `PersonaFamilia`, el catálogo YA
+  existente (`app.gui.pantallas.catalogos.pantalla_personas_familia`,
+  solapa "Personas" de Control de pagos) para "Afectación" — en vez de
+  una tabla nueva. Encaja exacto con el pedido ("pacientes de Celeste,
+  Obras Sociales, etc": gente/entidades de la familia que NO son del
+  espacio) y la clienta ya había habilitado explícitamente el cruce de
+  info entre módulos al renombrar "Módulos extendidos" → "Módulo
+  personal y familiar" ("puede haber algún cruce de info... sin
+  problema alguno"). Suma CUIT/CondicionFiscal (mismo criterio que
+  Profesional) + Relación (propia, a diferencia de un Profesional que
+  siempre es "Profesional del espacio") + los mismos tres campos de
+  "incluir en el listado" que Profesional.
+- **"Titular cuenta receptora"** reusa la `ListaEditable` "CuentaReceptora"
+  que ya usa Pagos (`app.negocio.pagos`, sección "Registrar pagos") —
+  ya identifica la cuenta por persona ("Celeste - CA Banco Macro",
+  "Marcelo - CA Banco Hipotecario/Patagonia"), exactamente los valores
+  que pidió la clienta ("puedo ser yo Marcelo, Celeste o algún
+  integrante de la BD personas" — un integrante nuevo se agrega como
+  un valor más de esta misma lista, sin tabla aparte).
+- **"Relación"** es una `ListaEditable` nueva, "RelacionFacturacionMensual"
+  (seeds: "Profesional del espacio"/"Paciente de mi mujer"), pedido
+  explícito ("o algo mas que surja de una lista editable").
+- **CUIT "sin guiones"**: `normalizar_cuit` (`app.negocio.profesionales`)
+  ya guarda el CUIT SIN guiones en la base desde siempre (sección 3.4)
+  — el botón "CUIT" de más adelante copia el valor tal cual está
+  guardado, no necesita ninguna transformación nueva.
+- **Los tres campos "incluir en el listado"** (`IncluirListadoFacturacion`
+  booleano, `PeriodoAListar` combo Actual/Anterior, `ConceptoAFacturar`
+  texto con la variable `{mm-yyyy}` vía el mecanismo YA existente
+  `Campo.variables`/`_armar_fila_variables` de Mensajes predefinidos)
+  se factorizan en un módulo compartido nuevo
+  (`app/gui/widgets/campos_facturacion_mensual.py`:
+  `campos_incluir_listado_facturacion`/`habilitar_segun_incluir_listado`)
+  en vez de duplicarse en `profesionales.py` Y `catalogos.py`, porque
+  Profesional y PersonaFamilia alimentan el MISMO motor de generación
+  por período (`app.negocio.facturacion_mensual`, todavía sin escribir)
+  y tienen que evolucionar juntos. `habilitar_segun_incluir_listado`
+  deshabilita "Período a listar"/"Concepto a facturar" mientras el
+  check esté destildado — mismo criterio (`setEnabled`, no ocultar) que
+  ya usa `_al_abrir_dialogo` de Profesional para "Cabeza de equipo".
+
+Esquema (`app/db/schema.sql`/`migraciones.py`): los tres campos nuevos
+en `Profesional` y seis en `PersonaFamilia` (los tres + CUIT/
+CondicionFiscal/Relacion); dos tablas nuevas, mismo criterio "a mano"
+vs. "automático por período" que ya separa `ConceptoControlPago`/
+`InstanciaControlPago` en Control de pagos:
+
+- `RegistroFacturacionMensual`: la carga manual de "Ingreso de datos"
+  — Fecha/NombreCompleto/CUIT/Relacion/TitularCuentaReceptora/Importe
+  en texto plano (el buscador por CUIT/nombre solo PRECARGA estos
+  campos al elegir un Profesional/PersonaFamilia existente; el registro
+  queda independiente de ahí en más), Estado (Pendiente/Facturado/
+  Archivado) + MotivoArchivado (a diferencia de `InstanciaControlPago`,
+  que no tiene motivo — "dejando alguna constancia de estado" sí lo
+  pide la clienta para esta pantalla).
+- `InstanciaFacturacionMensual`: generada sola por período para cada
+  Profesional/PersonaFamilia con el check tildado (`OrigenTipo` +
+  `IdOrigen`, sin Fecha/Importe/Titular propios — no es una
+  transferencia, es un recordatorio recurrente; Nombre/CUIT/Concepto se
+  resuelven siempre en vivo contra el origen, mismo criterio que
+  `texto_afectacion` en Control de pagos). `UNIQUE (OrigenTipo,
+  IdOrigen, Periodo)` evita duplicar la instancia de un mismo origen
+  para el mismo período.
+
+Tests nuevos: `tests/test_migraciones.py`
+(`test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_
+ya_sembrada`); `tests/test_profesionales.py` (destildado deshabilita
+Período/Concepto, tildar habilita, editar un profesional ya tildado
+abre habilitado y cargado, botón de variable "{mm-yyyy}", `valores()`
+persiste los tres); `tests/test_catalogos.py` (mismos tres casos para
+Personas/PersonaFamilia, más que el catálogo tiene los campos CUIT/
+CondicionFiscal/Relacion). pyflakes limpio en los seis archivos
+tocados + el módulo nuevo. Suite de `test_migraciones.py`/`test_
+profesionales.py`/`test_catalogos.py`/`test_gui_control_pagos.py`/
+`test_control_pagos.py`: 299 passed, 1 failed — el 1 es el ya
+documentado de calibración de fuentes del sandbox (`test_
+pantalla_profesionales_botones_quedan_a_la_mitad_del_alto_default`),
+ajeno a esta ronda.
+
+**Pendiente, todavía dentro de "Facturación mensual"**: el motor de
+negocio (`app/negocio/facturacion_mensual.py` — CRUD de
+`RegistroFacturacionMensual`, `generar_instancias_facturacion`,
+Facturado/Archivar/Deshacer, sustitución de `{mm-yyyy}`) y la pantalla
+nueva en sí (solapas "Ingreso de datos"/"Listado por período",
+alta/Sección del menú debajo de "Control de pagos") — se retoman en la
+próxima ronda, mismo archivo de CLAUDE.md.
+

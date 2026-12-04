@@ -18,6 +18,7 @@ import sqlite3
 from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QTextEdit, QVBoxLayout, QWidget
 
 from app.gui.crud_generico import Campo, PantallaCRUD, campos_libres
+from app.gui.widgets.campos_facturacion_mensual import campos_incluir_listado_facturacion, habilitar_segun_incluir_listado
 from app.gui.widgets.procesando import Procesando
 from app.negocio.archivos_generados import (
     nombre_carpeta_consultorio,
@@ -37,6 +38,8 @@ from app.negocio.detalles_complementarios import reordenar_al_guardar as reorden
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista, reordenar_al_guardar
 from app.negocio.oferta_busqueda import TAMANOS_CONSULTORIO
+from app.negocio.profesionales import normalizar_cuit
+from app.negocio.validaciones import FORMATO_CUIT, es_cuit_valido
 from app.pdf.estilos import clave_orden_unidad
 from app.negocio.validaciones import (
     FORMATO_DIA_MES,
@@ -631,6 +634,26 @@ def pantalla_rodados(conn: sqlite3.Connection, *, anidado: bool = False) -> Pant
 def pantalla_personas_familia(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
     campos = [
         Campo("Nombre", "Nombre", requerido=True),
+        # Facturación mensual (pedido explícito de la clienta): "esa BD
+        # paralela que habría que crear con los pacientes de Celeste,
+        # Obras Sociales, etc" reusa este catálogo YA existente (ver
+        # schema.sql, comentario de PersonaFamilia) — CUIT/Condición
+        # fiscal con el mismo criterio que Profesional; Relación, a
+        # diferencia de un Profesional (siempre "Profesional del
+        # espacio"), se elige una vez por registro.
+        Campo("CUIT", "CUIT", normalizar=normalizar_cuit, validador=es_cuit_valido, formato_esperado=FORMATO_CUIT),
+        Campo(
+            "CondicionFiscal", "Condición fiscal", tipo="combo",
+            opciones=opciones_lista("CondicionFiscal"), combo_editable=True,
+        ),
+        Campo(
+            "Relacion", "Relación", tipo="combo",
+            opciones=opciones_lista("RelacionFacturacionMensual"), combo_editable=True,
+        ),
+        *campos_incluir_listado_facturacion(),
         *campos_libres(conn),
     ]
-    return PantallaCRUD(conn, "PersonaFamilia", "Personas", campos, anidado=anidado, columna_prioritaria="Nombre")
+    return PantallaCRUD(
+        conn, "PersonaFamilia", "Personas", campos, anidado=anidado, columna_prioritaria="Nombre",
+        al_abrir_dialogo=habilitar_segun_incluir_listado,
+    )

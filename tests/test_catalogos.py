@@ -940,3 +940,45 @@ def test_fecha_especial_sin_regeneracion_no_muestra_cartel_de_regeneracion(qtbot
     pantalla._nuevo()
 
     assert not any("se regeneraron" in a[-1].lower() for a in avisos)
+
+
+# ------------------------------- Personas (PersonaFamilia): Facturación mensual
+
+def test_personas_tiene_los_campos_de_facturacion_y_cuit(qtbot, conn):
+    pantalla = catalogos.pantalla_personas_familia(conn)
+    qtbot.addWidget(pantalla)
+    nombres = {campo.nombre for campo in pantalla.campos}
+    assert {"CUIT", "CondicionFiscal", "Relacion", "IncluirListadoFacturacion", "PeriodoAListar", "ConceptoAFacturar"} <= nombres
+
+
+def test_personas_incluir_listado_facturacion_destildado_deshabilita_los_otros_dos(qtbot, conn):
+    pantalla = catalogos.pantalla_personas_familia(conn)
+    qtbot.addWidget(pantalla)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    pantalla.al_abrir_dialogo(dialogo)
+
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is False
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is False
+
+    dialogo._entradas["IncluirListadoFacturacion"].setChecked(True)
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is True
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is True
+
+
+def test_personas_editar_con_listado_facturacion_tildado_abre_habilitado_y_cargado(qtbot, conn):
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente de Celeste", CUIT="27-12345678-3", CondicionFiscal="Monotributo",
+        Relacion="Paciente de mi mujer", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        ConceptoAFacturar="Honorarios período {mm-yyyy}",
+    )
+    pantalla = catalogos.pantalla_personas_familia(conn)
+    qtbot.addWidget(pantalla)
+    registro = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    pantalla.al_abrir_dialogo(dialogo)
+
+    assert dialogo._entradas["IncluirListadoFacturacion"].isChecked() is True
+    assert dialogo._entradas["PeriodoAListar"].currentData() == "Actual"
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == "Honorarios período {mm-yyyy}"

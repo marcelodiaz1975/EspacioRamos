@@ -41,6 +41,7 @@ from app.gui.crud_generico import _FECHA_SIN_DATO, Campo, PantallaCRUD, campos_l
 from app.gui.pantallas import catalogos
 from app.gui.pantallas.imagenes import _pixmap_primera_pagina_pdf
 from app.gui.pantallas.reservas import _opciones_profesional as _opciones_profesional_canonico
+from app.gui.widgets.campos_facturacion_mensual import campos_incluir_listado_facturacion, habilitar_segun_incluir_listado
 from app.gui.widgets.eliminar_tecla import instalar_eliminar_con_tecla
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
 from app.negocio.archivos_generados import aplicar_cambio_codigo
@@ -311,6 +312,7 @@ def _campos_profesional(conn: sqlite3.Connection) -> list[Campo]:
             "OcultarCondicionesVacacionesLicenciasPdf",
             "Ocultar condiciones de Vacaciones/Licencias en el PDF", tipo="booleano",
         ),
+        *campos_incluir_listado_facturacion(),
         *campos_libres(conn),
     ]
 
@@ -534,6 +536,8 @@ def _al_abrir_dialogo(dialogo) -> None:
     entrada_plazo = dialogo._entradas["PlazoPagoExtendido"]
     filtro_plazo = _FiltroCalendarioPlazoArrancaEnPeriodo(conn, entrada_plazo, parent=entrada_plazo)
     entrada_plazo.calendarWidget().installEventFilter(filtro_plazo)
+
+    habilitar_segun_incluir_listado(dialogo)
 
 
 def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: sqlite3.Connection) -> dict | None:

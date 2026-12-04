@@ -432,6 +432,65 @@ def test_editar_profesional_e_existente_abre_con_cabeza_de_equipo_habilitada_y_c
     assert combo.currentData() == id_r
 
 
+# ----------------------------------------------- Facturación mensual: 3 campos nuevos
+
+def test_incluir_listado_facturacion_destildado_por_defecto_deshabilita_los_otros_dos(qtbot, conn):
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    assert dialogo._entradas["IncluirListadoFacturacion"].isChecked() is False
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is False
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is False
+
+
+def test_tildar_incluir_listado_facturacion_habilita_periodo_y_concepto(qtbot, conn):
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    dialogo._entradas["IncluirListadoFacturacion"].setChecked(True)
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is True
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is True
+
+    dialogo._entradas["IncluirListadoFacturacion"].setChecked(False)
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is False
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is False
+
+
+def test_editar_profesional_con_listado_facturacion_tildado_abre_habilitado_y_cargado(qtbot, conn):
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
+        ConceptoAFacturar="Servicios profesionales período {mm-yyyy}",
+    )
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    _al_abrir_dialogo(dialogo)
+
+    assert dialogo._entradas["IncluirListadoFacturacion"].isChecked() is True
+    assert dialogo._entradas["PeriodoAListar"].isEnabled() is True
+    assert dialogo._entradas["PeriodoAListar"].currentData() == "Anterior"
+    assert dialogo._entradas["ConceptoAFacturar"].isEnabled() is True
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == "Servicios profesionales período {mm-yyyy}"
+
+
+def test_concepto_a_facturar_tiene_boton_de_variable_mm_yyyy(qtbot, conn):
+    """Pedido explícito de la clienta: el texto "puede tener como
+    variables el período, por ejemplo el texto diría 'Servicios
+    profesionales período {mm-yyyy}'" — mismo mecanismo de botones de
+    variable ya usado en Mensajes predefinidos (`Campo.variables`)."""
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    botones = [b for b in dialogo.findChildren(QPushButton) if b.text() == "{mm-yyyy}"]
+    assert len(botones) == 1
+
+
+def test_guardar_persiste_los_tres_campos_nuevos(qtbot, conn):
+    dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
+    dialogo._entradas["IncluirListadoFacturacion"].setChecked(True)
+    dialogo._entradas["PeriodoAListar"].setCurrentIndex(dialogo._entradas["PeriodoAListar"].findData("Actual"))
+    dialogo._entradas["ConceptoAFacturar"].setPlainText("Servicios profesionales período {mm-yyyy}")
+
+    valores = dialogo.valores()
+    assert valores["IncluirListadoFacturacion"] == 1
+    assert valores["PeriodoAListar"] == "Actual"
+    assert valores["ConceptoAFacturar"] == "Servicios profesionales período {mm-yyyy}"
+
+
 def test_dialogo_saldo_actual_muestra_el_combinado_sin_fila_de_saldo_total(qtbot, conn):
     """Redefinición completa del modelo de saldos (pedido explícito de la
     clienta, caso testigo Vanesa Moreno — ver CLAUDE.md): maneja/ve DOS
