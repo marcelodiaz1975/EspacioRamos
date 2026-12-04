@@ -216,7 +216,7 @@ def migrar_estructura_espacio(conn: sqlite3.Connection) -> None:
         if origen.is_dir() and origen != destino:
             try:
                 destino.mkdir(parents=True, exist_ok=True)
-                _mover_contenido_carpeta(origen, destino / nombre)
+                _mover_contenido_carpeta(conn, origen, destino / nombre)
             except OSError:
                 continue
 
@@ -242,7 +242,7 @@ def renombrar_carpeta_espacio(
     carpeta_nueva = base / nuevo
     if carpeta_anterior.is_dir():
         carpeta_nueva.parent.mkdir(parents=True, exist_ok=True)
-        _mover_contenido_carpeta(carpeta_anterior, carpeta_nueva)
+        _mover_contenido_carpeta(conn, carpeta_anterior, carpeta_nueva)
     else:
         carpeta_nueva.mkdir(parents=True, exist_ok=True)
 
@@ -372,12 +372,46 @@ def _datos_consultorio_para_carpeta(conn: sqlite3.Connection, id_consultorio: in
     ).fetchone()
 
 
-def _mover_contenido_carpeta(origen: Path, destino: Path) -> None:
+def _actualizar_rutas_imagenes_bajo_prefijo(conn: sqlite3.Connection, prefijo_anterior: Path, prefijo_nuevo: Path) -> None:
+    """`Imagen.RutaArchivo` guarda la ruta ABSOLUTA completa del archivo
+    en disco (a diferencia de `LiquidacionEmitida.NombreArchivo`, que
+    guarda solo el nombre y deriva la carpeta en el momento vía
+    `carpeta_profesional`) — mover una carpeta que podía contener
+    imágenes deja esa ruta guardada apuntando al lugar VIEJO si no se
+    la actualiza acá. Bug real reportado por la clienta (consultando
+    ANTES de actualizar su sistema, por las dudas): sin esto, cualquier
+    imagen ya cargada bajo la carpeta que se mueve (ej. "Archivos
+    varios" entero al migrar a "{Espacio}") queda con un `RutaArchivo`
+    que ya no existe — el archivo se movió bien, pero la app sigue
+    buscándolo en la ubicación anterior.
+
+    Reescribe cualquier fila cuyo valor caiga bajo `prefijo_anterior`
+    (`Path.relative_to` tira `ValueError` para cualquier otra cosa —
+    una fila "Enlace", que guarda una URL en vez de una ruta real,
+    nunca cae bajo ningún prefijo de carpeta real, así que queda afuera
+    sin necesidad de chequear `es_enlace` a mano)."""
+    if prefijo_anterior == prefijo_nuevo:
+        return
+    filas = conn.execute("SELECT IdImagen, RutaArchivo FROM Imagen WHERE RutaArchivo IS NOT NULL").fetchall()
+    for fila in filas:
+        try:
+            relativa = Path(fila["RutaArchivo"]).relative_to(prefijo_anterior)
+        except ValueError:
+            continue
+        conn.execute(
+            "UPDATE Imagen SET RutaArchivo = ? WHERE IdImagen = ?", (str(prefijo_nuevo / relativa), fila["IdImagen"]),
+        )
+    conn.commit()
+
+
+def _mover_contenido_carpeta(conn: sqlite3.Connection, origen: Path, destino: Path) -> None:
     """Mueve TODO el contenido de `origen` a `destino` (creándola si hace
-    falta) y borra `origen` — a diferencia de un simple `rename`, sirve
-    tanto si `destino` todavía no existe como si ya existe (ej. ya se
-    había migrado antes a mano, o dos consultorios distintos terminan
-    apuntando al mismo nombre por datos repetidos).
+    falta), actualiza `Imagen.RutaArchivo` de cualquier imagen que
+    cayera bajo `origen` (ver `_actualizar_rutas_imagenes_bajo_
+    prefijo`) y borra `origen` — a diferencia de un simple `rename`,
+    sirve tanto si `destino` todavía no existe como si ya existe (ej.
+    ya se había migrado antes a mano, o dos consultorios distintos
+    terminan apuntando al mismo nombre por datos repetidos).
 
     Bug real reportado por la clienta (Windows, `migrar_estructura_
     espacio` en el primer arranque después de esta ronda): un `rename`
@@ -401,21 +435,30 @@ def _mover_contenido_carpeta(origen: Path, destino: Path) -> None:
     if not destino.exists():
         try:
             origen.rename(destino)
+            _actualizar_rutas_imagenes_bajo_prefijo(conn, origen, destino)
             return
         except OSError:
             destino.mkdir(parents=True, exist_ok=True)
+    # Actualiza el prefijo de imágenes POR ENTRADA (no de una sola vez
+    # sobre toda `origen`): si alguna entrada puntual no llega a
+    # moverse (`continue` abajo), su/s imagen/es tienen que seguir
+    # apuntando a `origen`, no a un `destino` donde el archivo real
+    # nunca llegó.
     for archivo in origen.iterdir():
         try:
             shutil.move(str(archivo), str(destino / archivo.name))
         except OSError:
             continue
+        _actualizar_rutas_imagenes_bajo_prefijo(conn, archivo, destino / archivo.name)
     try:
         origen.rmdir()
     except OSError:
         pass
 
 
-def _renombrar_carpeta_imagenes_si_cambio(base: Path, nombre_anterior: str, nombre_nuevo: str) -> None:
+def _renombrar_carpeta_imagenes_si_cambio(
+    conn: sqlite3.Connection, base: Path, nombre_anterior: str, nombre_nuevo: str,
+) -> None:
     """Helper compartido por los cuatro `renombrar_carpeta_imagenes_*`
     de abajo: si el nombre no cambió, no toca nada; si cambió, mueve el
     contenido de la carpeta vieja a la nueva (`_mover_contenido_
@@ -424,7 +467,7 @@ def _renombrar_carpeta_imagenes_si_cambio(base: Path, nombre_anterior: str, nomb
     if nombre_nuevo == nombre_anterior:
         return
     carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
-    _mover_contenido_carpeta(carpeta_base_imagenes / nombre_anterior, carpeta_base_imagenes / nombre_nuevo)
+    _mover_contenido_carpeta(conn, carpeta_base_imagenes / nombre_anterior, carpeta_base_imagenes / nombre_nuevo)
 
 
 def renombrar_carpeta_imagenes_localidad(conn: sqlite3.Connection, id_localidad: int, nombre_anterior: str) -> None:
@@ -446,7 +489,7 @@ def renombrar_carpeta_imagenes_localidad(conn: sqlite3.Connection, id_localidad:
     fila = _datos_localidad_para_carpeta(conn, id_localidad)
     if fila is None:
         return
-    _renombrar_carpeta_imagenes_si_cambio(base, nombre_anterior, nombre_carpeta_localidad(fila["Localidad"]))
+    _renombrar_carpeta_imagenes_si_cambio(conn, base, nombre_anterior, nombre_carpeta_localidad(fila["Localidad"]))
 
 
 def renombrar_carpeta_imagenes_edificio(conn: sqlite3.Connection, id_edificio: int, nombre_anterior: str) -> None:
@@ -465,7 +508,7 @@ def renombrar_carpeta_imagenes_edificio(conn: sqlite3.Connection, id_edificio: i
     if fila is None:
         return
     nombre_nuevo = nombre_carpeta_edificio(fila["Localidad"], fila["Edificio"])
-    _renombrar_carpeta_imagenes_si_cambio(base, nombre_anterior, nombre_nuevo)
+    _renombrar_carpeta_imagenes_si_cambio(conn, base, nombre_anterior, nombre_nuevo)
 
 
 def renombrar_carpeta_imagenes_unidad(conn: sqlite3.Connection, id_unidad: int, nombre_anterior: str) -> None:
@@ -484,7 +527,7 @@ def renombrar_carpeta_imagenes_unidad(conn: sqlite3.Connection, id_unidad: int, 
     if fila is None:
         return
     nombre_nuevo = nombre_carpeta_unidad(fila["Localidad"], fila["Edificio"], fila["Departamento"])
-    _renombrar_carpeta_imagenes_si_cambio(base, nombre_anterior, nombre_nuevo)
+    _renombrar_carpeta_imagenes_si_cambio(conn, base, nombre_anterior, nombre_nuevo)
 
 
 def renombrar_carpeta_imagenes_consultorio(conn: sqlite3.Connection, id_consultorio: int, nombre_anterior: str) -> None:
@@ -506,7 +549,7 @@ def renombrar_carpeta_imagenes_consultorio(conn: sqlite3.Connection, id_consulto
     nombre_nuevo = nombre_carpeta_consultorio(
         fila["Localidad"], fila["Edificio"], fila["Departamento"], fila["NumeroConsultorio"],
     )
-    _renombrar_carpeta_imagenes_si_cambio(base, nombre_anterior, nombre_nuevo)
+    _renombrar_carpeta_imagenes_si_cambio(conn, base, nombre_anterior, nombre_nuevo)
 
 
 # (alcance, columna_de_id, dato_descriptivo). `dato_descriptivo` recibe la
@@ -565,7 +608,7 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
     además migra, de la misma forma, desde su formato descriptivo
     anterior con guiones (ver `_FORMATO_CONSULTORIO_ANTERIOR`)."""
     base = carpeta_espacio(conn)
-    _migrar_carpeta_imagenes_al_nivel_viejo(base)
+    _migrar_carpeta_imagenes_al_nivel_viejo(conn, base)
     carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
     datos = _DATOS_PARA_CARPETA.get(alcance)
     if datos is not None and id_valor is not None:
@@ -575,11 +618,11 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
         carpeta = carpeta_base_imagenes / nombre
         carpeta_vieja_por_id = carpeta_base_imagenes / f"{alcance}_{id_valor}"
         if carpeta_vieja_por_id != carpeta:
-            _mover_contenido_carpeta(carpeta_vieja_por_id, carpeta)
+            _mover_contenido_carpeta(conn, carpeta_vieja_por_id, carpeta)
         if alcance == "Consultorio" and fila is not None:
             carpeta_vieja_con_guiones = carpeta_base_imagenes / _FORMATO_CONSULTORIO_ANTERIOR(fila)
             if carpeta_vieja_con_guiones != carpeta:
-                _mover_contenido_carpeta(carpeta_vieja_con_guiones, carpeta)
+                _mover_contenido_carpeta(conn, carpeta_vieja_con_guiones, carpeta)
     else:
         nombre = alcance if id_valor is None else f"{alcance}_{id_valor}"
         carpeta = carpeta_base_imagenes / nombre
@@ -587,7 +630,7 @@ def carpeta_imagenes(conn: sqlite3.Connection, alcance: str, id_valor: int | Non
     return carpeta
 
 
-def _migrar_carpeta_imagenes_al_nivel_viejo(base: Path) -> None:
+def _migrar_carpeta_imagenes_al_nivel_viejo(conn: sqlite3.Connection, base: Path) -> None:
     """Si todavía existe "Imagenes" al nivel viejo (bajo la carpeta
     base, al lado de "Archivos varios"/"Profesionales"), mueve TODO su
     contenido a "Archivos varios/Imagenes" de una sola vez — se llama al
@@ -616,7 +659,7 @@ def _migrar_carpeta_imagenes_al_nivel_viejo(base: Path) -> None:
     carpeta_nueva = base / "Archivos varios" / "Imagenes"
     carpeta_nueva.mkdir(parents=True, exist_ok=True)
     for entrada in list(carpeta_vieja.iterdir()):
-        _mover_contenido_carpeta(entrada, carpeta_nueva / entrada.name)
+        _mover_contenido_carpeta(conn, entrada, carpeta_nueva / entrada.name)
     if not any(carpeta_vieja.iterdir()):
         try:
             carpeta_vieja.rmdir()
@@ -655,7 +698,7 @@ def resincronizar_carpetas_imagenes(conn: sqlite3.Connection) -> int:
     if base_raw is None:
         return 0
     base = base_raw / nombre_carpeta_espacio(conn)
-    _migrar_carpeta_imagenes_al_nivel_viejo(base)
+    _migrar_carpeta_imagenes_al_nivel_viejo(conn, base)
     carpeta_base_imagenes = base / "Archivos varios" / "Imagenes"
     if not carpeta_base_imagenes.is_dir():
         return 0
@@ -699,7 +742,7 @@ def carpeta_liquidaciones_simuladas(conn: sqlite3.Connection) -> Path:
     carpeta_vieja = base / SUBCARPETA_LIQUIDACIONES_SIMULADAS
     if carpeta_vieja.is_dir():
         carpeta.parent.mkdir(parents=True, exist_ok=True)  # _mover_contenido_carpeta necesita el padre ya creado
-        _mover_contenido_carpeta(carpeta_vieja, carpeta)
+        _mover_contenido_carpeta(conn, carpeta_vieja, carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta
 

@@ -1291,3 +1291,66 @@ limpio en `app/negocio/archivos_generados.py`. Suite de `test_
 archivos_generados.py`/`test_gui_configuracion.py`/`test_migraciones.
 py`: 179 passed.
 
+## Hotfix: `Imagen.RutaArchivo` quedaba apuntando a la ubicación vieja al mover carpetas
+
+Pregunta explícita de la clienta, ANTES de probar el hotfix de arriba
+(adjuntó su base real para confirmar, buen criterio): "Tendria que
+volver a cargar las imágenes que ya tengo cargadas por la nueva ruta o
+hace el cambio con eso también..? Confirmame eso antes de probar, por
+ahi necesita ser contemplado antes."
+
+Investigado contra su base real (24 imágenes cargadas, todas bajo
+"Archivos varios/Imagenes/..."): NO, hasta este hotfix. `Imagen.
+RutaArchivo` guarda la ruta ABSOLUTA COMPLETA del archivo en disco —
+a diferencia de `LiquidacionEmitida.NombreArchivo`, que guarda solo el
+nombre y deriva la carpeta en el momento (`carpeta_profesional`),
+`RutaArchivo` es la única columna del sistema con este diseño (`RutaLogo`/
+los cuatro `Sonido*` de Configuración también guardan una ruta elegida
+tal cual, pero esos archivos NUNCA se copian a una carpeta gestionada —
+quedan donde la clienta los eligió, así que ninguna migración de
+carpetas los toca). Ninguna de las funciones que mueven carpetas
+(`migrar_estructura_espacio`, `renombrar_carpeta_espacio`, los cuatro
+`renombrar_carpeta_imagenes_*`) actualizaba esta columna — el archivo
+se movía bien en disco, pero la fila de `Imagen` seguía apuntando a la
+ubicación de antes, así que SÍ hubiera hecho falta volver a cargar cada
+imagen a mano (exactamente lo que la clienta sospechaba y preguntó
+antes de probar).
+
+**Fix:** `_actualizar_rutas_imagenes_bajo_prefijo(conn, prefijo_
+anterior, prefijo_nuevo)` nueva, llamada desde el mecanismo COMPARTIDO
+`_mover_contenido_carpeta` (que ahora recibe `conn` como primer
+parámetro, threadeado por los ocho call sites del módulo) — por cada
+fila de `Imagen` cuyo `RutaArchivo` caiga bajo `prefijo_anterior`
+(`Path.relative_to`, que de paso deja afuera sin chequeo aparte
+cualquier fila "Enlace", que guarda una URL en vez de una ruta real),
+reescribe la ruta para que seguir apuntando al archivo real ya movido.
+Se actualiza POR ENTRADA de `origen.iterdir()`, no de una sola vez
+sobre toda la carpeta — si alguna entrada puntual no llega a moverse
+(ver el hotfix de arriba, el mismo tipo de bloqueo de Windows), su
+imagen tiene que seguir apuntando a `origen` (donde el archivo real
+sigue estando), no a un `destino` donde nunca llegó.
+
+Con este fix, las imágenes ya cargadas de la clienta migran solas junto
+con sus carpetas, en cualquiera de las migraciones de este módulo —
+tanto la nueva de "{Espacio}" como las ya existentes (`renombrar_
+carpeta_imagenes_localidad/edificio/unidad/consultorio`, que tenían
+este mismo gap desde antes de esta ronda, sin que nadie lo hubiera
+reportado todavía). No hace falta volver a cargar nada a mano.
+
+Tests nuevos: `tests/test_archivos_generados.py`
+(`test_migrar_estructura_espacio_actualiza_ruta_archivo_de_imagenes_ya_
+cargadas` — el caso real de la clienta; `test_migrar_estructura_
+espacio_no_toca_una_imagen_tipo_enlace`; `test_renombrar_carpeta_
+espacio_actualiza_ruta_archivo_de_imagenes_ya_cargadas`; `test_
+renombrar_carpeta_imagenes_consultorio_actualiza_ruta_archivo_de_la_
+imagen`; `test_mover_contenido_carpeta_si_un_archivo_no_se_mueve_su_
+imagen_sigue_apuntando_al_origen` — combina este fix con el de
+`PermissionError` de arriba, confirma que una entrada bloqueada no deja
+la imagen correspondiente apuntando a la nada). pyflakes limpio en
+`app/negocio/archivos_generados.py`. Suite de `test_archivos_
+generados.py`/`test_catalogos.py`/`test_profesionales.py`/`test_gui_
+imagenes.py`/`test_gui_configuracion.py`/`test_migraciones.py`/`test_
+control_pagos.py`/`test_gui_control_pagos.py`: 482 passed, 1 failed —
+el 1 es el ya documentado de calibración de fuentes del sandbox, ajeno
+a esta ronda.
+

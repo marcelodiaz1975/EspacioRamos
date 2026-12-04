@@ -1,3 +1,4 @@
+import shutil
 from datetime import date
 from pathlib import Path
 
@@ -643,6 +644,33 @@ def test_renombrar_carpeta_imagenes_consultorio_conserva_archivos(conn, tmp_path
     assert not carpeta_vieja.exists()
 
 
+def test_renombrar_carpeta_imagenes_consultorio_actualiza_ruta_archivo_de_la_imagen(conn, tmp_path):
+    """Bug real reportado por la clienta (consultando antes de probar,
+    por las dudas, al ver que la ronda de "{Espacio}" movía carpetas):
+    `Imagen.RutaArchivo` guarda la ruta ABSOLUTA completa del archivo —
+    mover/renombrar la carpeta que lo contiene sin actualizar esta
+    columna deja la imagen "rota" (el archivo se movió bien, pero la
+    app sigue buscándolo en la ubicación anterior)."""
+    _configurar_carpeta_base(conn, tmp_path)
+    id_consultorio = _crear_consultorio(conn, numero=3)
+    carpeta_vieja = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    carpeta_vieja.mkdir(parents=True)
+    (carpeta_vieja / "foto.jpg").write_text("x")
+    ruta_vieja = str(carpeta_vieja / "foto.jpg")
+    id_imagen = conn.execute(
+        "INSERT INTO Imagen (IdConsultorio, RutaArchivo, Activo) VALUES (?, ?, 1)", (id_consultorio, ruta_vieja),
+    ).lastrowid
+    conn.commit()
+
+    conn.execute("UPDATE Consultorio SET NumeroConsultorio = 4 WHERE IdConsultorio = ?", (id_consultorio,))
+    conn.commit()
+    renombrar_carpeta_imagenes_consultorio(conn, id_consultorio, "Consultorio_Ramos Mejia_Imperio_7mo L_C3")
+
+    carpeta_nueva = tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C4"
+    ruta_guardada = conn.execute("SELECT RutaArchivo FROM Imagen WHERE IdImagen = ?", (id_imagen,)).fetchone()["RutaArchivo"]
+    assert ruta_guardada == str(carpeta_nueva / "foto.jpg")
+
+
 def test_renombrar_carpeta_imagenes_consultorio_sin_cambios_no_hace_nada(conn, tmp_path):
     _configurar_carpeta_base(conn, tmp_path)
     id_consultorio = _crear_consultorio(conn, numero=3)
@@ -746,6 +774,50 @@ def test_migrar_estructura_espacio_mueve_profesionales_y_archivos_varios(conn, t
     assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Propuesta" / "propuesta.pdf").exists()
     assert not (tmp_path / "Profesionales").exists()
     assert not (tmp_path / "Archivos varios").exists()
+
+
+def test_migrar_estructura_espacio_actualiza_ruta_archivo_de_imagenes_ya_cargadas(conn, tmp_path):
+    """El caso real de la clienta: 24 imágenes ya cargadas bajo
+    "Archivos varios/Imagenes/..." (fotos de consultorios, planos de
+    unidades, el logo) con `RutaArchivo` apuntando a esa ubicación —
+    migrar "Archivos varios" entero a "{Espacio}" tiene que dejar esas
+    rutas actualizadas, no solo mover los archivos."""
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta_imagen = tmp_path / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+    carpeta_imagen.mkdir(parents=True)
+    (carpeta_imagen / "Consultorio - Foto general - 1.jpg").write_text("x")
+    ruta_vieja = str(carpeta_imagen / "Consultorio - Foto general - 1.jpg")
+    id_imagen = conn.execute(
+        "INSERT INTO Imagen (RutaArchivo, Activo) VALUES (?, 1)", (ruta_vieja,),
+    ).lastrowid
+    conn.commit()
+
+    migrar_estructura_espacio(conn)
+
+    ruta_nueva = str(
+        tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Imagenes" / "Consultorio_Ramos Mejia_Imperio_7mo L_C3"
+        / "Consultorio - Foto general - 1.jpg"
+    )
+    assert Path(ruta_nueva).exists()
+    ruta_guardada = conn.execute("SELECT RutaArchivo FROM Imagen WHERE IdImagen = ?", (id_imagen,)).fetchone()["RutaArchivo"]
+    assert ruta_guardada == ruta_nueva
+
+
+def test_migrar_estructura_espacio_no_toca_una_imagen_tipo_enlace(conn, tmp_path):
+    """Una imagen "Enlace" guarda una URL en `RutaArchivo`, no una ruta
+    de archivo — nunca cae bajo ningún prefijo de carpeta real, así que
+    tiene que quedar intacta."""
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Archivos varios" / "Imagenes" / "Espacio").mkdir(parents=True)
+    id_imagen = conn.execute(
+        "INSERT INTO Imagen (RutaArchivo, Activo) VALUES (?, 1)", ("https://ejemplo.com/foto.jpg",),
+    ).lastrowid
+    conn.commit()
+
+    migrar_estructura_espacio(conn)
+
+    ruta_guardada = conn.execute("SELECT RutaArchivo FROM Imagen WHERE IdImagen = ?", (id_imagen,)).fetchone()["RutaArchivo"]
+    assert ruta_guardada == "https://ejemplo.com/foto.jpg"
 
 
 def test_migrar_estructura_espacio_no_rompe_si_el_rename_de_carpeta_da_permission_error(
@@ -870,6 +942,67 @@ def test_renombrar_carpeta_espacio_conserva_archivos(conn, tmp_path):
 
     assert (tmp_path / "Espacio Ramos" / "Profesionales" / "R1.pdf").exists()
     assert not carpeta_anterior.exists()
+
+
+def test_renombrar_carpeta_espacio_actualiza_ruta_archivo_de_imagenes_ya_cargadas(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    carpeta_anterior = tmp_path / _ESPACIO_DEFAULT
+    (carpeta_anterior / "Archivos varios" / "Imagenes" / "Espacio").mkdir(parents=True)
+    (carpeta_anterior / "Archivos varios" / "Imagenes" / "Espacio" / "logo.png").write_text("x")
+    ruta_vieja = str(carpeta_anterior / "Archivos varios" / "Imagenes" / "Espacio" / "logo.png")
+    id_imagen = conn.execute("INSERT INTO Imagen (RutaArchivo, Activo) VALUES (?, 1)", (ruta_vieja,)).lastrowid
+    conn.commit()
+
+    renombrar_carpeta_espacio(conn, None, "Espacio Ramos")
+
+    ruta_nueva = str(tmp_path / "Espacio Ramos" / "Archivos varios" / "Imagenes" / "Espacio" / "logo.png")
+    assert Path(ruta_nueva).exists()
+    ruta_guardada = conn.execute("SELECT RutaArchivo FROM Imagen WHERE IdImagen = ?", (id_imagen,)).fetchone()["RutaArchivo"]
+    assert ruta_guardada == ruta_nueva
+
+
+def test_mover_contenido_carpeta_si_un_archivo_no_se_mueve_su_imagen_sigue_apuntando_al_origen(
+    conn, tmp_path, monkeypatch,
+):
+    """Si `migrar_estructura_espacio` cae al camino de "mover archivo por
+    archivo" (ver el test de `PermissionError` más abajo) y alguna
+    entrada puntual no llega a moverse, la imagen que vivía ahí tiene
+    que seguir apuntando a `origen` — reescribirla a `destino` sin que
+    el archivo real haya llegado ahí dejaría la ruta guardada apuntando
+    a algo que no existe en ningún lado."""
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Profesionales" / "R1").mkdir(parents=True)
+    (tmp_path / "Profesionales" / "R1" / "liquidacion.pdf").write_text("x")
+    (tmp_path / "Profesionales" / "R2").mkdir(parents=True)
+    (tmp_path / "Profesionales" / "R2" / "foto.jpg").write_text("x")
+    ruta_vieja_r2 = str(tmp_path / "Profesionales" / "R2" / "foto.jpg")
+    id_imagen = conn.execute("INSERT INTO Imagen (RutaArchivo, Activo) VALUES (?, 1)", (ruta_vieja_r2,)).lastrowid
+    conn.commit()
+
+    rename_original = Path.rename
+    move_original = shutil.move
+
+    def _rename_que_falla(self, destino):
+        if self.name == "Profesionales":
+            raise PermissionError("[WinError 5] Acceso denegado")
+        return rename_original(self, destino)
+
+    def _move_que_falla_para_r2(origen, destino):
+        if Path(origen).name == "R2":
+            raise PermissionError("[WinError 5] Acceso denegado")
+        return move_original(origen, destino)
+
+    monkeypatch.setattr(Path, "rename", _rename_que_falla)
+    monkeypatch.setattr(shutil, "move", _move_que_falla_para_r2)
+
+    migrar_estructura_espacio(conn)
+
+    # R1 migró bien; R2 quedó sin poder moverse (bloqueado) y su imagen
+    # sigue apuntando a la ruta vieja, no a una que nunca se creó.
+    assert (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1" / "liquidacion.pdf").exists()
+    assert (tmp_path / "Profesionales" / "R2" / "foto.jpg").exists()
+    ruta_guardada = conn.execute("SELECT RutaArchivo FROM Imagen WHERE IdImagen = ?", (id_imagen,)).fetchone()["RutaArchivo"]
+    assert ruta_guardada == ruta_vieja_r2
 
 
 def test_renombrar_carpeta_espacio_sin_cambio_real_no_hace_nada(conn, tmp_path):
