@@ -748,6 +748,43 @@ def test_migrar_estructura_espacio_mueve_profesionales_y_archivos_varios(conn, t
     assert not (tmp_path / "Archivos varios").exists()
 
 
+def test_migrar_estructura_espacio_no_rompe_si_el_rename_de_carpeta_da_permission_error(
+    conn, tmp_path, monkeypatch,
+):
+    """Bug real reportado por la clienta (Windows, con traceback): al
+    abrir el sistema por primera vez después de esta ronda, `rename` de
+    "Profesionales" completa tiró `PermissionError: [WinError 5] Acceso
+    denegado` (Windows/Explorador/antivirus con la carpeta abierta en
+    ese instante) — como `migrar_estructura_espacio` corre en CADA
+    arranque (`init_database`), eso tiraba abajo el arranque entero de
+    la aplicación con una excepción sin atrapar. El contenido tiene que
+    poder migrarse igual (archivo por archivo, ver `_mover_contenido_
+    carpeta`) y una carpeta que sigue sin poder migrarse (ej. "Archivos
+    varios" acá) no tiene que impedir que las demás sí lo hagan."""
+    _configurar_carpeta_base(conn, tmp_path)
+    (tmp_path / "Profesionales" / "R1").mkdir(parents=True)
+    (tmp_path / "Profesionales" / "R1" / "liquidacion.pdf").write_text("x")
+    (tmp_path / "Archivos varios" / "Propuesta").mkdir(parents=True)
+    (tmp_path / "Archivos varios" / "Propuesta" / "propuesta.pdf").write_text("x")
+
+    rename_original = Path.rename
+
+    def _rename_que_falla(self, destino):
+        if self.name == "Profesionales":
+            raise PermissionError("[WinError 5] Acceso denegado")
+        return rename_original(self, destino)
+
+    monkeypatch.setattr(Path, "rename", _rename_que_falla)
+
+    migrar_estructura_espacio(conn)  # no debe lanzar ninguna excepción
+
+    # "Profesionales" (el rename bloqueado) igual migra su contenido,
+    # archivo por archivo, en vez de quedar sin migrar.
+    assert (tmp_path / _ESPACIO_DEFAULT / "Profesionales" / "R1" / "liquidacion.pdf").exists()
+    # "Archivos varios" (sin ningún bloqueo) migra por el camino normal.
+    assert (tmp_path / _ESPACIO_DEFAULT / "Archivos varios" / "Propuesta" / "propuesta.pdf").exists()
+
+
 def test_migrar_estructura_espacio_usa_el_nombre_ya_configurado(conn, tmp_path):
     obtener_repositorio(conn, "Configuracion").actualizar(1, NombreEspacio="Consultorio Ramos")
     _configurar_carpeta_base(conn, tmp_path)

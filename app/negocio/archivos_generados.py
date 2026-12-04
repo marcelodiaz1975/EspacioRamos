@@ -199,7 +199,14 @@ def migrar_estructura_espacio(conn: sqlite3.Connection) -> None:
     después de esta ronda. "Pedido explícito: que esto no haga explotar
     el sistema la primera vez que se abre" — por eso corre ANTES que
     cualquier otra función de este módulo que construya una ruta bajo
-    `carpeta_espacio`, nunca a pedido de una pantalla puntual."""
+    `carpeta_espacio`, nunca a pedido de una pantalla puntual.
+
+    Bug real reportado por la clienta (Windows): además de la
+    resiliencia ya sumada dentro de `_mover_contenido_carpeta` (ver su
+    docstring), cada carpeta del loop se intenta por separado — si una
+    sigue fallando igual (ej. "Profesionales" bloqueada por completo en
+    ese instante), no tiene que impedir que las demás ("Archivos
+    varios", etc.) se migren igual, ni tirar abajo el arranque."""
     base = carpeta_base(conn)
     if base is None:
         return
@@ -207,8 +214,11 @@ def migrar_estructura_espacio(conn: sqlite3.Connection) -> None:
     for nombre in ("Profesionales", "Archivos varios", "Imagenes", SUBCARPETA_LIQUIDACIONES_SIMULADAS):
         origen = base / nombre
         if origen.is_dir() and origen != destino:
-            destino.mkdir(parents=True, exist_ok=True)
-            _mover_contenido_carpeta(origen, destino / nombre)
+            try:
+                destino.mkdir(parents=True, exist_ok=True)
+                _mover_contenido_carpeta(origen, destino / nombre)
+            except OSError:
+                continue
 
 
 def renombrar_carpeta_espacio(
@@ -367,15 +377,42 @@ def _mover_contenido_carpeta(origen: Path, destino: Path) -> None:
     falta) y borra `origen` — a diferencia de un simple `rename`, sirve
     tanto si `destino` todavía no existe como si ya existe (ej. ya se
     había migrado antes a mano, o dos consultorios distintos terminan
-    apuntando al mismo nombre por datos repetidos)."""
+    apuntando al mismo nombre por datos repetidos).
+
+    Bug real reportado por la clienta (Windows, `migrar_estructura_
+    espacio` en el primer arranque después de esta ronda): un `rename`
+    de la carpeta COMPLETA puede tirar `PermissionError` ("Acceso
+    denegado") si Windows —el Explorador, un antivirus, OneDrive, etc.—
+    tiene esa carpeta abierta/bloqueada justo en ese instante, y como
+    esto corre en CADA arranque (`init_database`), eso tiraba abajo el
+    arranque entero de la aplicación con una excepción sin atrapar —
+    mismo tipo de bloqueo ya documentado para `rmdir()` en
+    `_migrar_carpeta_imagenes_al_nivel_viejo`, pero acá en el rename en
+    sí, antes de que el contenido llegara a moverse. Si el rename
+    directo falla, en vez de propagar el error se cae al mismo camino
+    que "destino ya existe" (mover archivo por archivo) — un lock sobre
+    la carpeta entera no necesariamente bloquea cada archivo individual
+    uno por uno. Si ALGÚN archivo puntual sigue bloqueado incluso así,
+    se lo deja en `origen` (se reintenta solo en el próximo arranque,
+    mismo criterio que el resto de las migraciones de este módulo) en
+    vez de interrumpir el resto del proceso."""
     if not origen.exists():
         return
     if not destino.exists():
-        origen.rename(destino)
-        return
+        try:
+            origen.rename(destino)
+            return
+        except OSError:
+            destino.mkdir(parents=True, exist_ok=True)
     for archivo in origen.iterdir():
-        shutil.move(str(archivo), str(destino / archivo.name))
-    origen.rmdir()
+        try:
+            shutil.move(str(archivo), str(destino / archivo.name))
+        except OSError:
+            continue
+    try:
+        origen.rmdir()
+    except OSError:
+        pass
 
 
 def _renombrar_carpeta_imagenes_si_cambio(base: Path, nombre_anterior: str, nombre_nuevo: str) -> None:

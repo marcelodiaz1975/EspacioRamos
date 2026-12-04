@@ -1224,3 +1224,70 @@ Con esto queda completo #205 salvo la importación de extractos
 bancarios (en stand by, a pedido explícito de la clienta) y el tercer
 formulario mencionado arriba, todavía sin especificar.
 
+## Hotfix: `migrar_estructura_espacio` tiraba abajo el arranque en Windows
+
+Bug real reportado por la clienta, con captura de pantalla y traceback,
+al abrir el sistema por primera vez después de la ronda de "Rutas de
+los archivos":
+
+```
+PermissionError: [WinError 5] Acceso denegado:
+'D:\Programas\SistemaDF - Archivos\Profesionales' ->
+'D:\Programas\SistemaDF - Archivos\Espacio Ramos Consultorios\Profesionales'
+  File "app\negocio\archivos_generados.py", line 211, in migrar_estructura_espacio
+  File "app\negocio\archivos_generados.py", line 374, in _mover_contenido_carpeta
+  File "pathlib\__init__.py", line 1277, in rename
+```
+
+Investigado: `_mover_contenido_carpeta` (compartida por `migrar_
+estructura_espacio`, `renombrar_carpeta_espacio` y el resto de los
+`renombrar_carpeta_imagenes_*`/`renombrar_carpeta_profesional`) hacía
+`origen.rename(destino)` sin atrapar nada cuando `destino` todavía no
+existía — el camino rápido, el que toma CUALQUIER instalación existente
+en su primer arranque después de esa ronda. En Windows, renombrar una
+carpeta ENTERA puede tirar `PermissionError` si el Explorador, un
+antivirus, OneDrive, etc. la tiene abierta/bloqueada en ese instante —
+mismo tipo de bloqueo que ya se había documentado (y resuelto) para el
+`rmdir()` de `_migrar_carpeta_imagenes_al_nivel_viejo`, pero acá nadie
+lo atrapaba, y como esto corre en CADA arranque (`init_database`), la
+excepción sin atrapar tiraba abajo el arranque entero de la
+aplicación — justo lo que el propio docstring de la función ya decía
+que tenía que evitar ("Pedido explícito: que esto no haga explotar el
+sistema la primera vez que se abre"), sin que el código lo cumpliera
+de verdad todavía.
+
+**Fix**, en dos capas:
+1. `_mover_contenido_carpeta`: si `origen.rename(destino)` tira
+   `OSError`, en vez de propagarlo cae al mismo camino que "destino ya
+   existe" (mover archivo por archivo con `shutil.move`) — un lock
+   sobre la carpeta ENTERA no necesariamente bloquea cada archivo
+   individual uno por uno. Si algún archivo puntual sigue bloqueado
+   incluso así, se lo deja en `origen` (se reintenta solo en el
+   próximo arranque, mismo criterio que el resto de las migraciones de
+   este módulo) en vez de interrumpir el resto del proceso — y el
+   `rmdir()` final también queda atrapado, por la misma razón que ya
+   tenía `_migrar_carpeta_imagenes_al_nivel_viejo`.
+2. `migrar_estructura_espacio`: cada una de las cuatro carpetas del
+   loop ("Profesionales", "Archivos varios", "Imagenes", "Liquidaciones
+   simuladas") se intenta por separado, atrapando `OSError` — que una
+   siga sin poder migrarse no tiene que impedir que las demás sí lo
+   hagan, ni tirar abajo el arranque.
+
+Arreglado en el mecanismo COMPARTIDO (`_mover_contenido_carpeta`), no
+solo en `migrar_estructura_espacio`: `renombrar_carpeta_espacio` y los
+`renombrar_carpeta_imagenes_*`/`renombrar_carpeta_profesional` quedan
+cubiertos de rebote, sin tocarlos — la misma clase de bloqueo de
+Windows podía repetirse ahí (ej. renombrar el espacio desde
+Configuración general con la carpeta de Profesionales abierta en el
+Explorador).
+
+Test nuevo: `tests/test_archivos_generados.py`
+(`test_migrar_estructura_espacio_no_rompe_si_el_rename_de_carpeta_da_
+permission_error` — reproduce el `PermissionError` exacto del
+traceback con `monkeypatch` sobre `Path.rename`, confirma que no
+rompe Y que el contenido de la carpeta bloqueada migra igual, archivo
+por archivo, sin afectar a las demás carpetas del loop). pyflakes
+limpio en `app/negocio/archivos_generados.py`. Suite de `test_
+archivos_generados.py`/`test_gui_configuracion.py`/`test_migraciones.
+py`: 179 passed.
+
