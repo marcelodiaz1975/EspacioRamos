@@ -128,6 +128,8 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("PersonaFamilia", "IncluirListadoFacturacion", "INTEGER NOT NULL DEFAULT 0"),
     ("PersonaFamilia", "PeriodoAListar", "TEXT"),
     ("PersonaFamilia", "ConceptoAFacturar", "TEXT"),
+    ("Configuracion", "SuprimirSonidoNativoWindows", "INTEGER NOT NULL DEFAULT 0"),
+    ("RegistroFacturacionMensual", "CondicionFiscal", "TEXT"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja

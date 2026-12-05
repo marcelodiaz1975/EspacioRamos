@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QLabel,
     QMessageBox,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
 )
@@ -23,8 +24,10 @@ from app.gui.pantallas.configuracion import (
     _GRUPOS_ESPACIO,
     _GRUPOS_SISTEMA,
     _CampoRuta,
+    _PanelSonidoEvento,
     ConfiguracionGeneral,
 )
+from app.negocio.secciones_activas import secciones_inactivas
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -166,41 +169,70 @@ def test_carpeta_base_archivos_tiene_boton_elegir_que_abre_selector_de_carpeta(q
     assert pantalla._entradas["CarpetaBaseArchivos"].text() == str(tmp_path)
 
 
-def test_sonido_error_tiene_boton_elegir_que_abre_selector_de_archivo(qtbot, conn, monkeypatch, tmp_path):
-    """Pedido explícito de la clienta: "si se puede el sonido de alerta
-    por proceso exitoso, por error, etc... subirlo desde el mismo
-    sistema" — mismo mecanismo de "Elegir" que RutaLogo, uno por tipo
-    de alerta (Éxito/Error/Advertencia/Confirmación)."""
+def _panel_sonido_de(pantalla: ConfiguracionGeneral, nombre: str) -> _PanelSonidoEvento:
+    return next(w for w in pantalla.findChildren(_PanelSonidoEvento) if w.columna == nombre)
+
+
+def test_agregar_sonido_lo_sube_a_la_carpeta_del_evento(qtbot, conn, monkeypatch, tmp_path):
+    """Pedido explícito de la clienta: "se pueden poner varios sonidos
+    por evento, como para que al azar el sistema seleccione uno de los
+    elegidos" — reemplaza el mecanismo viejo de un único archivo
+    elegido con "Elegir" por una lista de sonidos ya subidos a la
+    carpeta de ese evento, con botones Agregar/Eliminar."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path / "base"))
     archivo = tmp_path / "error.wav"
     archivo.write_bytes(b"")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(archivo), "")))
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
 
-    campo_ruta = _campo_ruta_de(pantalla, "SonidoError")
-    assert campo_ruta.boton.text() == "Elegir"
-    campo_ruta.boton.click()
+    panel = _panel_sonido_de(pantalla, "SonidoError")
+    assert panel.lista.count() == 0
 
-    assert pantalla._entradas["SonidoError"].text() == str(archivo)
+    panel.boton_agregar.click()
+
+    assert panel.lista.count() == 1
+    assert panel.lista.item(0).text() == "error.wav"
+    assert archivo.exists()  # se copia, no se mueve
 
 
-def test_guardar_persiste_los_cuatro_sonidos_de_alerta(qtbot, conn, tmp_path):
+def test_eliminar_sonido_seleccionado_lo_borra_de_la_carpeta(qtbot, conn, tmp_path):
+    from app.negocio.archivos_generados import subir_sonido_evento
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path / "base"))
+    origen = tmp_path / "error.wav"
+    origen.write_bytes(b"")
+    subir_sonido_evento(conn, "SonidoError", origen)
+
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    campos = {
-        "SonidoExito": tmp_path / "exito.wav", "SonidoError": tmp_path / "error.wav",
-        "SonidoAdvertencia": tmp_path / "advertencia.wav", "SonidoConfirmacion": tmp_path / "confirmacion.wav",
-    }
-    for nombre, archivo in campos.items():
-        pantalla._entradas[nombre].setText(str(archivo))
-    pantalla._guardar()
+    panel = _panel_sonido_de(pantalla, "SonidoError")
+    assert panel.lista.count() == 1
+    assert not panel.boton_eliminar.isEnabled()
 
-    fila = conn.execute(
-        "SELECT SonidoExito, SonidoError, SonidoAdvertencia, SonidoConfirmacion FROM Configuracion "
-        "WHERE IdConfiguracion = 1"
-    ).fetchone()
-    for nombre, archivo in campos.items():
-        assert fila[nombre] == str(archivo)
+    panel.lista.setCurrentRow(0)
+    assert panel.boton_eliminar.isEnabled()
+    panel.boton_eliminar.click()
+
+    assert panel.lista.count() == 0
+
+
+def test_los_cuatro_tipos_de_sonido_quedan_en_carpetas_separadas(qtbot, conn, monkeypatch, tmp_path):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path / "base"))
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+
+    for nombre, nombre_archivo in (
+        ("SonidoExito", "exito.wav"), ("SonidoError", "error.wav"),
+        ("SonidoAdvertencia", "advertencia.wav"), ("SonidoConfirmacion", "confirmacion.wav"),
+    ):
+        archivo = tmp_path / nombre_archivo
+        archivo.write_bytes(b"")
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, _r=archivo, **k: (str(_r), "")))
+        panel = _panel_sonido_de(pantalla, nombre)
+        panel.boton_agregar.click()
+        assert panel.lista.count() == 1
+        assert panel.lista.item(0).text() == nombre_archivo
 
 
 def test_guardar_persiste_el_check_de_mantener_sonido_por_defecto(qtbot, conn):
@@ -220,18 +252,20 @@ def test_guardar_persiste_el_check_de_mantener_sonido_por_defecto(qtbot, conn):
     assert fila["SonidoErrorMantenerDefault"] == 0
 
 
-def test_guardar_con_sonidos_vacios_persiste_null(qtbot, conn):
-    """Volver a dejar un campo de sonido vacío vuelve a ese tipo al
-    default (ver `app.gui.widgets.sonidos`), mismo criterio que
-    cualquier otro campo de texto opcional de esta pantalla."""
+def test_guardar_no_toca_la_columna_vieja_de_sonido_unico(qtbot, conn):
+    """Los cuatro "Sonido{Tipo}" dejaron de ser campos editables del
+    formulario (pasaron a la lista de `_PanelSonidoEvento`, ver arriba)
+    — `_guardar()` ya no los toca para nada, así que un valor viejo ya
+    configurado (antes de esta ronda, mecanismo de respaldo para quien
+    nunca usó la carpeta nueva — ver `app.gui.widgets.sonidos.
+    _override_configurado`) sobrevive intacto."""
     obtener_repositorio(conn, "Configuracion").actualizar(1, SonidoError="/algo/viejo.wav")
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
-    pantalla._entradas["SonidoError"].setText("")
     pantalla._guardar()
 
     fila = conn.execute("SELECT SonidoError FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    assert fila["SonidoError"] is None
+    assert fila["SonidoError"] == "/algo/viejo.wav"
 
 
 # --------------------------------------------------------- formato solapa
@@ -245,21 +279,23 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
     assert titulo.text() == "CONFIGURACIÓN GENERAL"
 
 
-def test_tiene_formato_solapa_con_las_cinco_pestanas(qtbot, conn):
+def test_tiene_formato_solapa_con_las_seis_pestanas(qtbot, conn):
     """Reestructuración de formularios (ver CLAUDE.md): "Configuración
     general" se recortó a lo que es de alcance general del sistema
     (`_GRUPOS_SISTEMA`) — el resto (Grilla y ocupación/Bloques rígidos/
     Valores y liquidación/Porcentajes de días especiales, más la propia
     solapa "Configuración" del espacio) se mudó a "Vista rápida y
     configuración" (Espacio Ramos Consultorios, ver `test_gui_vista_
-    rapida_espacio.py`). Ninguna de las cinco solapas que quedan acá
-    tiene una tabla dinámica propia (Bloques rígidos/Porcentajes), así
-    que no hay ninguna intercalada."""
+    rapida_espacio.py`). Ninguna de las cinco solapas de `_GRUPOS_
+    SISTEMA` tiene una tabla dinámica propia (Bloques rígidos/
+    Porcentajes), así que no hay ninguna intercalada entre ellas —
+    "Secciones activas" (pedido explícito de la clienta) se suma al
+    final, sexta y última."""
     pantalla = ConfiguracionGeneral(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
     assert solapas is not None
-    titulos_esperados = [titulo for titulo, _campos in _GRUPOS_SISTEMA]
+    titulos_esperados = [titulo for titulo, _campos in _GRUPOS_SISTEMA] + ["Secciones activas"]
     assert [solapas.tabText(i) for i in range(solapas.count())] == titulos_esperados
     assert len(pantalla.findChildren(type(pantalla._paneles[0]), "panelSolapa")) == len(_GRUPOS_SISTEMA)
 
@@ -282,6 +318,24 @@ def test_todos_los_campos_estan_agrupados_una_sola_vez_entre_las_dos_pantallas(q
     ]
     assert sorted(agrupados) == sorted(todos)
     assert len(agrupados) == len(set(agrupados))
+
+
+def test_contenido_de_cada_solapa_tambien_tiene_panelsolapa(qtbot, conn):
+    """Bug real reportado por la clienta: "el fondo de las solapas
+    seleccionadas tiene que ser claro... del mismo color de fondo tiene
+    que quedar" — el `objectName="panelSolapa"` del `_PanelCampos` de
+    más afuera no le llegaba al contenido real porque el `QScrollArea`
+    interno pinta su propio fondo (blanco/gris default de Qt) encima,
+    mismo diagnóstico que "Panel izquierdo gris" (ver CLAUDE.md). El
+    widget `contenido` que vive adentro del scroll también necesita el
+    objectName — reusado por "Configuración general" y "Vista rápida y
+    configuración", un solo fix cubre las dos pantallas."""
+    pantalla = ConfiguracionGeneral(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla._paneles[0]
+    scroll = panel.findChild(QScrollArea)
+    assert scroll is not None
+    assert scroll.widget().objectName() == "panelSolapa"
 
 
 def test_cada_solapa_carga_todos_sus_campos(qtbot, conn):
@@ -503,3 +557,107 @@ def test_mostrar_la_pantalla_dispara_reiniciar(qtbot, conn):
     qtbot.waitExposed(pantalla)
 
     assert pantalla._entradas["FrecuenciaBackupDrive"].text() != "Un cambio sin guardar"
+
+
+# --------------------------------------------------------- Secciones activas
+
+
+def _secciones_de_prueba():
+    from app.gui.main_window import Seccion
+
+    return [
+        Seccion("Configuración general", lambda c: None, categoria="Parámetros del sistema"),
+        Seccion("Backup y avance de mes", lambda c: None, categoria="Parámetros del sistema"),
+        Seccion("Vista rápida y configuración", lambda c: None, categoria="SISTEMA DF"),
+        Seccion("Vista rápida y configuración", lambda c: None, categoria="Módulo personal y familiar"),
+    ]
+
+
+def test_arranca_con_un_check_por_seccion_todos_tildados(qtbot, conn):
+    """Pedido explícito de la clienta: "en la misma [solapa] que estén
+    enumeradas las secciones del sistema con un check en cada una por
+    defecto activado"."""
+    pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    assert len(panel.orden) == 4
+    assert all(check.isChecked() for check in panel.orden)
+
+
+def test_desactivar_un_check_lo_persiste_sin_pasar_por_guardar(qtbot, conn):
+    """Pedido explícito de la clienta: "si lo desactivo en alguna sección
+    esa sección no se muestra mas en el sistema" — actúa directo, sin
+    "Guardar" de por medio (mismo criterio que Contraseña maestra/
+    Sonidos de alerta)."""
+    pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    check_backup = next(c for c in panel.orden if "Backup y avance de mes" in c.text())
+
+    check_backup.setChecked(False)
+
+    assert secciones_inactivas(conn) == {("Backup y avance de mes", "Parámetros del sistema")}
+
+
+def test_nombres_repetidos_en_distinta_categoria_tienen_un_check_cada_uno(qtbot, conn):
+    """"Vista rápida y configuración" existe una vez por categoría — cada
+    una tiene su propio check, independiente del otro."""
+    pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    checks_vista_rapida = [c for c in panel.orden if "Vista rápida y configuración" in c.text()]
+    assert len(checks_vista_rapida) == 2
+    assert checks_vista_rapida[0].text() != checks_vista_rapida[1].text()  # la categoría los distingue
+
+    checks_vista_rapida[0].setChecked(False)
+
+    assert len(secciones_inactivas(conn)) == 1
+    assert checks_vista_rapida[1].isChecked() is True
+
+
+def test_configuracion_general_no_se_puede_desactivar(qtbot, conn):
+    """Decisión propia (no pedida explícitamente): sin esto, desactivar
+    "Configuración general" por error dejaría sin forma de volver a
+    activar ninguna Seccion — ver `NOMBRE_SECCION_PROTEGIDA`."""
+    pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    check_propio = next(c for c in panel.orden if "Configuración general" in c.text())
+
+    assert check_propio.isChecked() is True
+    assert check_propio.isEnabled() is False
+
+
+def test_mantiene_el_check_de_una_seccion_ya_desactivada_antes(qtbot, conn):
+    pantalla_1 = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla_1)
+    panel_1 = pantalla_1.panel_secciones_activas
+    next(c for c in panel_1.orden if "Backup y avance de mes" in c.text()).setChecked(False)
+
+    pantalla_2 = ConfiguracionGeneral(conn, _secciones_de_prueba())
+    qtbot.addWidget(pantalla_2)
+    panel_2 = pantalla_2.panel_secciones_activas
+    check_backup_2 = next(c for c in panel_2.orden if "Backup y avance de mes" in c.text())
+
+    assert check_backup_2.isChecked() is False
+
+
+def test_construir_secciones_filtra_las_inactivas(conn):
+    """Integración completa con `gui_main.construir_secciones`: una
+    Seccion desactivada acá no tiene que aparecer en el menú real."""
+    from gui_main import construir_secciones
+
+    secciones_antes = construir_secciones(conn=conn)
+    nombre_a_apagar, categoria_a_apagar = next(
+        (s.nombre, s.categoria) for s in secciones_antes if s.nombre == "Backup y avance de mes"
+    )
+
+    pantalla = ConfiguracionGeneral(conn, secciones_antes)
+    panel = pantalla.panel_secciones_activas
+    next(
+        c for c in panel.orden
+        if c.text() == f"{categoria_a_apagar} — {nombre_a_apagar}"
+    ).setChecked(False)
+
+    secciones_despues = construir_secciones(conn=conn)
+    assert "Backup y avance de mes" not in [s.nombre for s in secciones_despues]

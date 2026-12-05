@@ -43,6 +43,38 @@ el propio pisaba al default por completo) — ver `_efectos_a_reproducir`.
 Con el check apagado (default) o sin sonido propio cargado, el
 comportamiento es exactamente el de antes de esta ronda.
 
+Cuarta ronda (pregunta explícita de la clienta, retomando el "plium" de
+la ronda anterior): "no hay forma de desactivar con el sistema los
+sonidos por defecto de Windows..?" — investigado: el beep nativo que
+Windows asocia a cada ícono de alerta (Asterisco/Exclamación/Alto
+crítico/Pregunta) lo dispara Qt mismo al MOSTRAR un `QMessageBox` cuyo
+`icon` (el enum, seteado por `setIcon()` — las cuatro funciones
+estáticas de Qt lo hacen internamente según cuál se llame) no es
+`NoIcon`, replicando a propósito el look&feel nativo de Windows. El
+truco ya documentado en la comunidad de Qt para evitarlo sin perder el
+ícono visual: en vez de `setIcon(icono_real)`, usar `setIcon(NoIcon)` +
+`setIconPixmap(...)` con el pixmap de ese ícono (que si se puede leer
+armando un `QMessageBox` descartable que nunca se muestra — el beep se
+dispara al MOSTRAR el diálogo, no al construirlo/al llamar `setIcon`
+sobre uno que nunca se exhibe).
+
+`_mostrar_sin_beep` reimplementa a mano la firma de las cuatro
+funciones estáticas de Qt (parent, title, text, buttons, defaultButton)
+armando el `QMessageBox` así, en vez de delegar en el método real de
+Qt. Como esto no se puede probar en este entorno (Linux, sin Windows
+real para confirmar que el beep efectivamente deja de sonar) y cambia
+la forma en que se arma CUALQUIER cartel de los ~350 call sites del
+sistema, queda detrás de un flag nuevo, apagado por default
+(`Configuracion.SuprimirSonidoNativoWindows`, solapa "Sonidos de
+alerta") — con el flag apagado (default), `_con_sonido` sigue
+delegando en el método real de Qt exactamente como antes de esta ronda
+(cero cambio de comportamiento, y los tests que monkeypatchean
+`QMessageBox.{método}` para no abrir un diálogo real durante la suite
+siguen funcionando igual). Con el flag prendido, cualquier pantalla
+nueva que llame a estos cuatro métodos queda cubierta de entrada, sin
+tener que tocar nada pantalla por pantalla — mismo criterio que el
+resto de este mecanismo.
+
 La conexión a la base no existe todavía cuando se instala este parche
 (`instalar_sonidos_alerta()` corre antes del login, antes de `init_
 database` — ver `gui_main.main`) y conviene no acoplar el parche a una
@@ -67,6 +99,7 @@ from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QMessageBox
 
 from app.gui.recursos import RUTA_SONIDO_PROCESO_COMPLETADO
+from app.negocio.archivos_generados import elegir_sonido_al_azar
 
 # (columna de Configuracion, método estático de QMessageBox que dispara
 # ese tipo de cartel, default embebido si no hay override configurado).
@@ -79,6 +112,23 @@ _TIPOS: dict[str, tuple[str, Path | None]] = {
     "SonidoError": ("critical", None),
     "SonidoAdvertencia": ("warning", None),
     "SonidoConfirmacion": ("question", None),
+}
+
+# Ícono y botones por default de cada uno de los cuatro métodos
+# estáticos de Qt — usados por `_mostrar_sin_beep` para reconstruir el
+# cartel a mano sin pasar por el camino que dispara el beep nativo de
+# Windows (ver el docstring del módulo, cuarta ronda).
+_ICONOS: dict[str, QMessageBox.Icon] = {
+    "information": QMessageBox.Icon.Information,
+    "critical": QMessageBox.Icon.Critical,
+    "warning": QMessageBox.Icon.Warning,
+    "question": QMessageBox.Icon.Question,
+}
+_BOTONES_DEFAULT: dict[str, QMessageBox.StandardButton] = {
+    "information": QMessageBox.StandardButton.Ok,
+    "critical": QMessageBox.StandardButton.Ok,
+    "warning": QMessageBox.StandardButton.Ok,
+    "question": QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
 }
 
 _conn: sqlite3.Connection | None = None
@@ -118,6 +168,25 @@ def _efecto_para_ruta(clave_cache: str, ruta: str) -> QSoundEffect:
     return _efectos[clave_cache]
 
 
+def _override_configurado(columna: str) -> str | None:
+    """Pedido explícito de la clienta (quinta ronda): "se pueden poner
+    varios sonidos por evento, como para que al azar el sistema
+    seleccione uno de los elegidos" — con al menos un sonido subido a
+    la carpeta de este evento (`app.negocio.archivos_generados.
+    listar_sonidos_evento`/`carpeta_sonidos_evento`), se elige uno al
+    azar en cada llamada (el cache por ruta de `_efecto_para_ruta` ya
+    recrea el `QSoundEffect` solo si la ruta elegida cambió respecto de
+    la vez anterior). Sin ningún sonido subido a esa carpeta todavía,
+    cae al mecanismo viejo de un único archivo (`Configuracion.
+    {columna}`, ver rondas anteriores) — mismo criterio de "cero
+    cambio de comportamiento" para quien no usa la carpeta nueva."""
+    if _conn is not None:
+        elegido = elegir_sonido_al_azar(_conn, columna)
+        if elegido is not None:
+            return str(elegido)
+    return _valor_configurado(columna)
+
+
 def _efectos_a_reproducir(columna: str) -> list[QSoundEffect]:
     """Qué `QSoundEffect`(s) disparar para este tipo, en orden — ver el
     docstring del módulo (tercera ronda). Con un sonido propio cargado Y
@@ -127,7 +196,7 @@ def _efectos_a_reproducir(columna: str) -> list[QSoundEffect]:
     cargado, solo el default si lo hay (Éxito) o ninguno (los otros
     tres) — el check no tiene nada para agregar en ese caso."""
     _, default = _TIPOS[columna]
-    override = _valor_configurado(columna)
+    override = _override_configurado(columna)
     efectos = []
     if override:
         if default is not None and _mantener_default(columna):
@@ -138,20 +207,72 @@ def _efectos_a_reproducir(columna: str) -> list[QSoundEffect]:
     return efectos
 
 
+def _pixmap_para(icono: QMessageBox.Icon):
+    """Arma el pixmap de un ícono estándar de `QMessageBox` sin llegar a
+    mostrar ningún diálogo — el beep nativo de Windows lo dispara Qt al
+    MOSTRAR un `QMessageBox` con ese ícono seteado, no al construirlo,
+    así que un `QMessageBox` descartable (nunca `exec()`/`show()`) con
+    `setIcon(icono)` deja leer el mismo pixmap que usaría el diálogo
+    real sin disparar nada."""
+    temporal = QMessageBox()
+    temporal.setIcon(icono)
+    return temporal.iconPixmap()
+
+
+def _armar_caja_sin_beep(metodo: str, *args: Any, **kwargs: Any) -> QMessageBox:
+    """Reconstruye a mano lo que arma `QMessageBox.{metodo}(parent, title,
+    text, buttons=..., defaultButton=...)` — mismos nombres/orden
+    posicionales que la firma real de Qt — pero con `setIcon(NoIcon)` +
+    `setIconPixmap(...)` en vez de `setIcon(icono real)`, para evitar
+    que Qt dispare el beep nativo de Windows asociado a ese ícono (ver
+    docstring del módulo, cuarta ronda). Separado de `_mostrar_sin_beep`
+    (que además llama `.exec()`) para poder inspeccionar la caja ya
+    armada en un test sin tener que mostrar ningún diálogo real."""
+    parent = args[0] if len(args) > 0 else kwargs.get("parent")
+    title = args[1] if len(args) > 1 else kwargs.get("title", "")
+    text = args[2] if len(args) > 2 else kwargs.get("text", "")
+    buttons = args[3] if len(args) > 3 else kwargs.get("buttons", _BOTONES_DEFAULT[metodo])
+    default_button = args[4] if len(args) > 4 else kwargs.get("defaultButton", QMessageBox.StandardButton.NoButton)
+
+    caja = QMessageBox(parent)
+    caja.setWindowTitle(title)
+    caja.setText(text)
+    caja.setStandardButtons(buttons)
+    caja.setDefaultButton(default_button)
+    caja.setIcon(QMessageBox.Icon.NoIcon)
+    caja.setIconPixmap(_pixmap_para(_ICONOS[metodo]))
+    return caja
+
+
+def _mostrar_sin_beep(metodo: str, *args: Any, **kwargs: Any) -> Any:
+    """Arma la caja con `_armar_caja_sin_beep` y la muestra — devuelve lo
+    mismo que devuelve `QMessageBox.exec()` (el botón estándar
+    clickeado), igual que las cuatro funciones de Qt que reemplaza."""
+    return _armar_caja_sin_beep(metodo, *args, **kwargs).exec()
+
+
 def instalar_sonidos_alerta() -> None:
     """Llamar una sola vez al arrancar la app (`gui_main.main`, después de
     crear la `QApplication`). Envuelve los cuatro métodos de `QMessageBox`
     que estén instalados en ese momento (en producción, siempre los
     reales de Qt) — cualquier llamado posterior, sin importar desde qué
     pantalla, reproduce primero el audio configurado (si hay alguno) y
-    recién después muestra el cartel de siempre con los mismos argumentos
-    y el mismo valor de retorno."""
+    recién después muestra el cartel: con `Configuracion.Suprimir
+    SonidoNativoWindows` apagado (default), el de siempre, con los
+    mismos argumentos y el mismo valor de retorno; prendido, el
+    reconstruido a mano por `_mostrar_sin_beep` (ver docstring del
+    módulo, cuarta ronda) — mismo aspecto visual, sin el ícono real que
+    dispara el beep."""
     for columna, (metodo, _default) in _TIPOS.items():
         original = getattr(QMessageBox, metodo)
 
-        def _con_sonido(*args: Any, _columna: str = columna, _original: Any = original, **kwargs: Any) -> Any:
+        def _con_sonido(
+            *args: Any, _columna: str = columna, _metodo: str = metodo, _original: Any = original, **kwargs: Any,
+        ) -> Any:
             for efecto in _efectos_a_reproducir(_columna):
                 efecto.play()
+            if _valor_configurado("SuprimirSonidoNativoWindows"):
+                return _mostrar_sin_beep(_metodo, *args, **kwargs)
             return _original(*args, **kwargs)
 
         setattr(QMessageBox, metodo, staticmethod(_con_sonido))

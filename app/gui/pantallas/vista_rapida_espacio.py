@@ -134,16 +134,33 @@ def _agregar_contenido_escrolable(layout: QVBoxLayout, contenido: QWidget) -> No
     layout.addWidget(scroll, stretch=1)
 
 
-def _tarjeta(titulo: str) -> tuple[QFrame, QVBoxLayout]:
+def _tarjeta_base() -> QFrame:
     tarjeta = QFrame()
     tarjeta.setObjectName("cuadritoInfo")
     tarjeta.setStyleSheet("QFrame#cuadritoInfo { border: 1px solid black; }")
     tarjeta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     tarjeta.setMinimumHeight(_ALTO_MINIMO_TARJETA)
+    return tarjeta
+
+
+def _tarjeta(titulo: str) -> tuple[QFrame, QVBoxLayout]:
+    tarjeta = _tarjeta_base()
     layout = QVBoxLayout(tarjeta)
     encabezado = QLabel(f"{titulo}:")
     encabezado.setStyleSheet("font-style: italic; font-weight: bold;")
     layout.addWidget(encabezado)
+    return tarjeta, layout
+
+
+def _tarjeta_sin_titulo() -> tuple[QFrame, QVBoxLayout]:
+    """Mismo cuadrito que `_tarjeta`, sin el encabezado — pedido
+    explícito de la clienta sobre "Estadísticas principales mes en
+    curso": "dejá todo el cuadro asi como está, pero sacále ese
+    título, que quede todo igual pero mas arriba sin ese título para
+    que no haya que escrolear" (el contenido ya era largo, el título
+    de más empujaba la última línea fuera del alto visible)."""
+    tarjeta = _tarjeta_base()
+    layout = QVBoxLayout(tarjeta)
     return tarjeta, layout
 
 
@@ -152,11 +169,7 @@ def _tarjeta_vacia() -> QFrame:
     la clienta: "quedando un cuadradito libre abajo para alguna cosa
     que se quiera agregar después". Mismo tamaño/borde que el resto,
     sin título ni contenido."""
-    tarjeta = QFrame()
-    tarjeta.setObjectName("cuadritoInfo")
-    tarjeta.setStyleSheet("QFrame#cuadritoInfo { border: 1px solid black; }")
-    tarjeta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    tarjeta.setMinimumHeight(_ALTO_MINIMO_TARJETA)
+    tarjeta = _tarjeta_base()
     QVBoxLayout(tarjeta)
     return tarjeta
 
@@ -242,7 +255,7 @@ class _PanelVistaRapida(QWidget):
         return tarjeta
 
     def _armar_tarjeta_estadisticas_principales(self) -> QFrame:
-        tarjeta, layout = _tarjeta("Estadísticas principales mes en curso")
+        tarjeta, layout = _tarjeta_sin_titulo()
         contenido = QWidget()
         layout_contenido = QVBoxLayout(contenido)
         layout_contenido.setContentsMargins(0, 0, 0, 0)

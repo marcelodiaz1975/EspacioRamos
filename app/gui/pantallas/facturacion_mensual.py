@@ -65,6 +65,7 @@ from app.negocio.archivos_generados import carpeta_facturacion_mensual
 from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
+    clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
     facturar,
@@ -99,6 +100,16 @@ def _campo_fecha_transferencia(conn: sqlite3.Connection) -> QDateEdit:
     hoy = fecha_actual(conn)
     campo.setDate(QDate(hoy.year, hoy.month, hoy.day))
     return campo
+
+
+def _fmt_fecha_corta(fecha_iso: str | None) -> str:
+    """"27-08-2026" ("dd-mm-yyyy", formato por defecto de fecha del
+    sistema, CLAUDE.md) a partir del "yyyy-mm-dd" interno — pedido
+    explícito de la clienta para la columna Fecha de las dos tablas de
+    esta pantalla."""
+    if not fecha_iso:
+        return ""
+    return QDate.fromString(fecha_iso, "yyyy-MM-dd").toString("dd-MM-yyyy")
 
 
 class _DialogoAgregarPersonaRapido(QDialog):
@@ -171,14 +182,19 @@ def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
 
 
 class _PanelIngresoDatos(QWidget):
-    _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_RELACION = 0, 1, 2, 3
-    _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 4, 5, 6
+    _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_CONDICION_FISCAL, _COL_RELACION = 0, 1, 2, 3, 4
+    _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 5, 6, 7
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
         self.conn = conn
         self.setObjectName("panelSolapa")
         self._id_seleccionado: int | None = None
+        # Pedido explícito de la clienta ("Condición fiscal"): origen
+        # (tipo, id) elegido en la búsqueda, para escribir de vuelta
+        # ahí el dato nuevo/modificado al crear — ver
+        # `_sincronizar_condicion_fiscal_con_origen`.
+        self._origen_precargado: tuple[str, int] | None = None
         self._armar_ui()
         self.actualizar()
 
@@ -231,6 +247,20 @@ class _PanelIngresoDatos(QWidget):
         self.campo_cuit.setFixedWidth(_ANCHO_CAMPO)
         layout.addWidget(self.campo_cuit)
 
+        # Pedido explícito de la clienta: "Abajo del Cuit agregar un
+        # cuadro de 'Condición fiscal'" — se precarga desde el origen
+        # elegido en la búsqueda, igual que CUIT/Relación; el dato
+        # nuevo o modificado acá también se escribe de vuelta al
+        # origen al crear el registro (`_sincronizar_condicion_fiscal_
+        # con_origen`).
+        layout.addWidget(_titulo_campo("Condición fiscal"))
+        self.combo_condicion_fiscal = QComboBox()
+        self.combo_condicion_fiscal.setEditable(True)
+        self.combo_condicion_fiscal.setFixedWidth(_ANCHO_CAMPO)
+        for valor, etiqueta in opciones_lista("CondicionFiscal")(self.conn):
+            self.combo_condicion_fiscal.addItem(etiqueta, valor)
+        layout.addWidget(self.combo_condicion_fiscal)
+
         layout.addWidget(_titulo_campo("Relación"))
         self.combo_relacion = QComboBox()
         self.combo_relacion.setEditable(True)
@@ -271,9 +301,12 @@ class _PanelIngresoDatos(QWidget):
         layout.addStretch(1)
         layout_externo.addWidget(panel_izquierda)
 
-        self.tabla = QTableWidget(0, 7)
+        self.tabla = QTableWidget(0, 8)
         self.tabla.setHorizontalHeaderLabels(
-            ["Fecha", "Nombre completo", "CUIT", "Relación", "Titular cuenta receptora", "Importe", "Estado"],
+            [
+                "Fecha", "Nombre completo", "CUIT", "Condición fiscal", "Relación",
+                "Titular cuenta receptora", "Importe", "Estado",
+            ],
         )
         self.tabla.itemSelectionChanged.connect(self._seleccionar_fila)
         # Pedido explícito de la clienta: aprovechar el ancho disponible
@@ -283,15 +316,18 @@ class _PanelIngresoDatos(QWidget):
         header = self.tabla.horizontalHeader()
         for columna in (self._COL_NOMBRE, self._COL_TITULAR):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.Stretch)
-        for columna in (self._COL_FECHA, self._COL_CUIT, self._COL_RELACION, self._COL_IMPORTE, self._COL_ESTADO):
+        for columna in (
+            self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
+            self._COL_IMPORTE, self._COL_ESTADO,
+        ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
         layout_externo.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
             [
                 self.combo_busqueda, self.boton_agregar_a_base, self.campo_fecha, self.campo_nombre,
-                self.campo_cuit, self.combo_relacion, self.combo_titular, self.spin_importe,
-                self.boton_crear, self.boton_guardar_edicion, self.boton_eliminar,
+                self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion, self.combo_titular,
+                self.spin_importe, self.boton_crear, self.boton_guardar_edicion, self.boton_eliminar,
             ],
             parent=self,
         )
@@ -300,11 +336,13 @@ class _PanelIngresoDatos(QWidget):
     def _precargar_desde_busqueda(self, _indice: int) -> None:
         dato = self.combo_busqueda.currentData()
         if not dato:
+            self._origen_precargado = None
             return
         tipo, id_origen = dato
         tabla = "Profesional" if tipo == "Profesional" else "PersonaFamilia"
         origen = obtener_repositorio(self.conn, tabla).obtener(id_origen)
         if origen is None:
+            self._origen_precargado = None
             return
         if tipo == "Profesional":
             nombre = nombre_profesional_facturacion(origen)
@@ -314,6 +352,8 @@ class _PanelIngresoDatos(QWidget):
             self.combo_relacion.setCurrentText(origen["Relacion"] or "")
         self.campo_nombre.setText(nombre or "")
         self.campo_cuit.setText(origen["CUIT"] or "")
+        self.combo_condicion_fiscal.setCurrentText(origen["CondicionFiscal"] or "")
+        self._origen_precargado = (tipo, id_origen)
 
     def _agregar_a_base(self) -> None:
         dialogo = _DialogoAgregarPersonaRapido(self.conn, parent=self)
@@ -329,9 +369,15 @@ class _PanelIngresoDatos(QWidget):
         self.combo_busqueda.blockSignals(False)
 
     def _limpiar_formulario(self) -> None:
+        # Pedido explícito de la clienta: la Fecha NO se limpia acá —
+        # "quiero que esa fecha quede por defecto seleccionada en ese
+        # campo para la carga del próximo ítem" — queda con el último
+        # valor elegido para el próximo registro.
         self._id_seleccionado = None
+        self._origen_precargado = None
         self.campo_nombre.clear()
         self.campo_cuit.clear()
+        self.combo_condicion_fiscal.setCurrentText("")
         self.combo_relacion.setCurrentText("")
         self.combo_titular.setCurrentText("")
         self.spin_importe.setValue(0)
@@ -356,16 +402,33 @@ class _PanelIngresoDatos(QWidget):
             "Fecha": self.campo_fecha.date().toString("yyyy-MM-dd"),
             "NombreCompleto": nombre,
             "CUIT": normalizar_cuit(self.campo_cuit.text().strip()) or None,
+            "CondicionFiscal": self.combo_condicion_fiscal.currentText().strip() or None,
             "Relacion": self.combo_relacion.currentText().strip() or None,
             "TitularCuentaReceptora": self.combo_titular.currentText().strip() or None,
             "Importe": importe,
         }
+
+    def _sincronizar_condicion_fiscal_con_origen(self, condicion_fiscal: str | None) -> None:
+        """Pedido explícito de la clienta: "en el caso de que [la
+        Condición fiscal] no [esté cargada] o que quiera modificar algo
+        ahí, cuando pongo Crear el registro que el dato nuevo o el dato
+        modificado ingrese a la base de datos correspondiente" — además
+        de precargar desde el origen elegido en la búsqueda, el valor
+        cargado/modificado en el formulario se escribe de vuelta a ese
+        mismo origen al crear. No se toca el origen si el campo quedó
+        vacío (no es un pedido de "borrar" el dato ya cargado ahí)."""
+        if self._origen_precargado is None or not condicion_fiscal:
+            return
+        tipo, id_origen = self._origen_precargado
+        tabla = "Profesional" if tipo == "Profesional" else "PersonaFamilia"
+        obtener_repositorio(self.conn, tabla).actualizar(id_origen, CondicionFiscal=condicion_fiscal)
 
     def _crear(self) -> None:
         valores = self._valores_formulario()
         if valores is None:
             return
         obtener_repositorio(self.conn, "RegistroFacturacionMensual").crear(Estado="Pendiente", **valores)
+        self._sincronizar_condicion_fiscal_con_origen(valores["CondicionFiscal"])
         self._limpiar_formulario()
         self.actualizar()
         QMessageBox.information(self, "Ingreso de datos", "Registro creado con éxito.")
@@ -401,9 +464,11 @@ class _PanelIngresoDatos(QWidget):
             return
         registro = self._registros[filas_sel[0].row()]
         self._id_seleccionado = registro["IdRegistroFacturacion"]
+        self._origen_precargado = None
         self.campo_fecha.setDate(QDate.fromString(registro["Fecha"], "yyyy-MM-dd"))
         self.campo_nombre.setText(registro["NombreCompleto"])
         self.campo_cuit.setText(registro["CUIT"] or "")
+        self.combo_condicion_fiscal.setCurrentText(registro["CondicionFiscal"] or "")
         self.combo_relacion.setCurrentText(registro["Relacion"] or "")
         self.combo_titular.setCurrentText(registro["TitularCuentaReceptora"] or "")
         self.spin_importe.setValue(registro["Importe"] or 0)
@@ -411,16 +476,23 @@ class _PanelIngresoDatos(QWidget):
 
     def actualizar(self) -> None:
         self._repoblar_busqueda()
+        # Pedido explícito de la clienta: "Las tablas ordenadas por
+        # fecha, lo más reciente arriba, y luego por Titular de cuenta
+        # receptora, y luego por CUIT" (`clave_orden_facturacion`,
+        # compartida con "Listado por período").
         self._registros = sorted(
-            obtener_repositorio(self.conn, "RegistroFacturacionMensual").listar(), key=lambda r: r["Fecha"],
-            reverse=True,
+            obtener_repositorio(self.conn, "RegistroFacturacionMensual").listar(),
+            key=lambda r: clave_orden_facturacion(r["Fecha"], r["TitularCuentaReceptora"], r["CUIT"]),
         )
         self.tabla.setRowCount(0)
         self.tabla.setRowCount(len(self._registros))
         for fila_idx, registro in enumerate(self._registros):
-            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(registro["Fecha"]))
+            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(_fmt_fecha_corta(registro["Fecha"])))
             self.tabla.setItem(fila_idx, self._COL_NOMBRE, QTableWidgetItem(registro["NombreCompleto"]))
             self.tabla.setItem(fila_idx, self._COL_CUIT, QTableWidgetItem(registro["CUIT"] or ""))
+            self.tabla.setItem(
+                fila_idx, self._COL_CONDICION_FISCAL, QTableWidgetItem(registro["CondicionFiscal"] or ""),
+            )
             self.tabla.setItem(fila_idx, self._COL_RELACION, QTableWidgetItem(registro["Relacion"] or ""))
             self.tabla.setItem(
                 fila_idx, self._COL_TITULAR, QTableWidgetItem(registro["TitularCuentaReceptora"] or ""),
@@ -430,9 +502,9 @@ class _PanelIngresoDatos(QWidget):
 
 
 class _PanelListadoPorPeriodo(QWidget):
-    _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_RELACION = 0, 1, 2, 3
-    _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 4, 5, 6
-    _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 7, 8, 9, 10, 11
+    _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_CONDICION_FISCAL, _COL_RELACION = 0, 1, 2, 3, 4
+    _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 5, 6, 7
+    _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 8, 9, 10, 11, 12
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -488,11 +560,11 @@ class _PanelListadoPorPeriodo(QWidget):
         fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
-        self.tabla = QTableWidget(0, 12)
+        self.tabla = QTableWidget(0, 13)
         self.tabla.setHorizontalHeaderLabels(
             [
-                "Fecha", "Nombre completo", "CUIT", "Relación", "Titular cuenta receptora", "Importe", "Estado",
-                "", "", "", "", "",
+                "Fecha", "Nombre completo", "CUIT", "Condición fiscal", "Relación",
+                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "",
             ],
         )
         # Pedido explícito de la clienta: aprovechar todo el ancho
@@ -504,7 +576,8 @@ class _PanelListadoPorPeriodo(QWidget):
         for columna in (self._COL_NOMBRE, self._COL_TITULAR):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.Stretch)
         for columna in (
-            self._COL_FECHA, self._COL_CUIT, self._COL_RELACION, self._COL_IMPORTE, self._COL_ESTADO,
+            self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
+            self._COL_IMPORTE, self._COL_ESTADO,
             self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER, self._COL_CUIT_BOTON, self._COL_CONCEPTO,
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
@@ -537,9 +610,12 @@ class _PanelListadoPorPeriodo(QWidget):
         self.tabla.setRowCount(0)
         self.tabla.setRowCount(len(self._filas))
         for fila_idx, fila in enumerate(self._filas):
-            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(fila.fecha or ""))
+            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(_fmt_fecha_corta(fila.fecha)))
             self.tabla.setItem(fila_idx, self._COL_NOMBRE, QTableWidgetItem(fila.nombre_completo))
             self.tabla.setItem(fila_idx, self._COL_CUIT, QTableWidgetItem(fila.cuit or ""))
+            self.tabla.setItem(
+                fila_idx, self._COL_CONDICION_FISCAL, QTableWidgetItem(fila.condicion_fiscal or ""),
+            )
             self.tabla.setItem(fila_idx, self._COL_RELACION, QTableWidgetItem(fila.relacion or ""))
             self.tabla.setItem(
                 fila_idx, self._COL_TITULAR, QTableWidgetItem(fila.titular_cuenta_receptora or ""),

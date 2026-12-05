@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 
 from PySide6.QtCore import QDate, QLocale, QTimer
 from PySide6.QtGui import QValidator
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -57,15 +59,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.gui.main_window import Seccion
 from app.gui.pantallas.bloques_rigidos import _PanelBloquesRigidos
 from app.gui.pantallas.porcentajes_fecha_especial import _PanelPorcentajesTipoFechaEspecial
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.procesando import Procesando
-from app.negocio.archivos_generados import renombrar_carpeta_espacio
+from app.negocio.archivos_generados import (
+    eliminar_sonido_evento,
+    listar_sonidos_evento,
+    renombrar_carpeta_espacio,
+    subir_sonido_evento,
+)
 from app.negocio.dias import periodo_actual
 from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.liquidaciones import regenerar_si_corresponde
+from app.negocio.secciones_activas import (
+    NOMBRE_SECCION_PROTEGIDA,
+    asegurar_secciones_activas,
+    establecer_seccion_activa,
+    secciones_inactivas,
+)
 from app.negocio.seguridad import cambiar_contrasena_maestra, hay_contrasena_maestra
 from app.repositorio.registro import obtener_repositorio
 
@@ -98,10 +112,6 @@ _CAMPOS_TEXTO = [
     ("RutaLogo", "Ruta del archivo de logo (PNG/JPG)"),
     ("CarpetaBaseArchivos", "Carpeta base de archivos generados"),
     ("CarpetaBackup", "Carpeta de backup (sincronizada con Google Drive)"),
-    ("SonidoExito", "Sonido de proceso exitoso"),
-    ("SonidoError", "Sonido de error"),
-    ("SonidoAdvertencia", "Sonido de advertencia"),
-    ("SonidoConfirmacion", "Sonido de confirmación/pregunta"),
 ]
 _CAMPOS_NUMERICOS = [
     ("HoraInicioGrilla", "Hora inicio de grilla"),
@@ -140,16 +150,37 @@ _CAMPOS_BOOLEANOS = [
     ("SonidoErrorMantenerDefault", "Mantener también el sonido por defecto del sistema"),
     ("SonidoAdvertenciaMantenerDefault", "Mantener también el sonido por defecto del sistema"),
     ("SonidoConfirmacionMantenerDefault", "Mantener también el sonido por defecto del sistema"),
+    # Pedido explícito de la clienta: "no hay forma de desactivar con el
+    # sistema los sonidos por defecto de Windows..?" — ver app.gui.
+    # widgets.sonidos._mostrar_sin_beep para el detalle del mecanismo y
+    # por qué queda experimental/apagado por default.
+    ("SuprimirSonidoNativoWindows", "Suprimir sonido nativo de Windows en los carteles (experimental)"),
 ]
 _CAMPOS_FECHA = [
     ("FechaFicticia", "Fecha ficticia"),
 ]
-# "Campo" especial (Seguridad): no es un valor de Configuracion que se
-# edite y guarde con el resto — es un botón que abre su propio diálogo y
-# escribe directo a la base (ver _CampoContrasenaMaestra). Solo aparece
-# en _GRUPOS/_ETIQUETAS, nunca en actualizar()/_guardar().
+# "Campos" especiales: no son un valor de Configuracion que se edite y
+# guarde con el resto del formulario — actúan directo sobre la base/el
+# disco apenas se tocan, sin pasar por "Guardar". Solo aparecen en
+# _GRUPOS/_ETIQUETAS, nunca en actualizar()/_guardar() (`entradas`).
+# "Contraseña maestra": un botón que abre su propio diálogo y escribe
+# directo a la base (ver _CampoContrasenaMaestra). Los cuatro "Sonido
+# {Tipo}" dejaron de ser una ruta única editable acá (pedido explícito
+# de la clienta: "se pueden poner varios sonidos por evento... al azar
+# el sistema seleccione uno") — pasan a ser una lista de archivos ya
+# subidos a la carpeta de ese evento (ver `_PanelSonidoEvento`, actúa
+# directo sobre `app.negocio.archivos_generados.subir_sonido_evento`/
+# `eliminar_sonido_evento`, sin pasar por "Guardar"). La columna de
+# `Configuracion` del mismo nombre (`_valor_configurado`, `app.gui.
+# widgets.sonidos`) sigue existiendo sin tocar, como mecanismo de
+# respaldo para quien configuró un sonido único ANTES de esta ronda y
+# nunca llegó a usar la carpeta nueva (ver `_override_configurado`).
 _CAMPOS_ESPECIALES = [
     ("ContrasenaMaestra", "Contraseña maestra"),
+    ("SonidoExito", "Sonido de proceso exitoso"),
+    ("SonidoError", "Sonido de error"),
+    ("SonidoAdvertencia", "Sonido de advertencia"),
+    ("SonidoConfirmacion", "Sonido de confirmación/pregunta"),
 ]
 
 _ETIQUETAS: dict[str, str] = dict(
@@ -165,12 +196,9 @@ _NOMBRES_FECHA = {nombre for nombre, _ in _CAMPOS_FECHA}
 _FILTRO_SONIDO = "Audio (*.wav)"
 _CAMPOS_RUTA_ARCHIVO: dict[str, str] = {
     "RutaLogo": "Imágenes (*.png *.jpg *.jpeg)",
-    "SonidoExito": _FILTRO_SONIDO,
-    "SonidoError": _FILTRO_SONIDO,
-    "SonidoAdvertencia": _FILTRO_SONIDO,
-    "SonidoConfirmacion": _FILTRO_SONIDO,
 }
 _CAMPOS_RUTA_CARPETA = {"CarpetaBaseArchivos", "CarpetaBackup"}
+_NOMBRES_SONIDO_EVENTO = {"SonidoExito", "SonidoError", "SonidoAdvertencia", "SonidoConfirmacion"}
 
 # (mínimo, máximo) por campo numérico — generosos a propósito: nunca deben
 # recortar un valor ya guardado en la base (setValue() clampea en
@@ -230,6 +258,7 @@ _GRUPOS_SISTEMA: list[tuple[str, list[str]]] = [
             "SonidoError", "SonidoErrorMantenerDefault",
             "SonidoAdvertencia", "SonidoAdvertenciaMantenerDefault",
             "SonidoConfirmacion", "SonidoConfirmacionMantenerDefault",
+            "SuprimirSonidoNativoWindows",
         ],
     ),
 ]
@@ -447,6 +476,70 @@ class _CampoContrasenaMaestra(QWidget):
             QMessageBox.information(self, "Contraseña maestra", "Contraseña maestra actualizada.")
 
 
+class _PanelSonidoEvento(QWidget):
+    """Lista de sonidos ya subidos para un tipo de alerta + botones
+    Agregar/Eliminar — pedido explícito de la clienta: "se pueden poner
+    varios sonidos por evento, como para que al azar el sistema
+    seleccione uno de los elegidos". Actúa directo sobre la carpeta de
+    ese evento (`app.negocio.archivos_generados.subir_sonido_evento`/
+    `eliminar_sonido_evento`), sin pasar por "Guardar" — mismo criterio
+    que `_CampoContrasenaMaestra`: es un campo "especial", no una
+    columna de `Configuracion` a leer/escribir con el resto del
+    formulario (ver `_CAMPOS_ESPECIALES`)."""
+
+    def __init__(self, conn: sqlite3.Connection, columna: str, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.columna = columna
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.lista = QListWidget()
+        self.lista.setFixedHeight(90)
+        self.lista.itemSelectionChanged.connect(self._actualizar_boton_eliminar)
+        layout.addWidget(self.lista)
+
+        fila_botones = QHBoxLayout()
+        self.boton_agregar = QPushButton("Agregar sonido")
+        self.boton_agregar.setObjectName("botonPrimario")
+        self.boton_agregar.clicked.connect(self._agregar)
+        self.boton_eliminar = QPushButton("Eliminar sonido")
+        self.boton_eliminar.setObjectName("botonSecundario")
+        self.boton_eliminar.clicked.connect(self._eliminar)
+        self.boton_eliminar.setEnabled(False)
+        fila_botones.addWidget(self.boton_agregar)
+        fila_botones.addWidget(self.boton_eliminar)
+        layout.addLayout(fila_botones)
+
+        self.actualizar()
+
+    def actualizar(self) -> None:
+        self.lista.clear()
+        for archivo in listar_sonidos_evento(self.conn, self.columna):
+            self.lista.addItem(archivo.name)
+        self._actualizar_boton_eliminar()
+
+    def _actualizar_boton_eliminar(self) -> None:
+        self.boton_eliminar.setEnabled(bool(self.lista.selectedItems()))
+
+    def _agregar(self) -> None:
+        ruta, _filtro = QFileDialog.getOpenFileName(self, "Elegir sonido", "", _FILTRO_SONIDO)
+        if not ruta:
+            return
+        try:
+            subir_sonido_evento(self.conn, self.columna, Path(ruta))
+        except ValueError as error:
+            QMessageBox.warning(self, "Agregar sonido", str(error))
+            return
+        self.actualizar()
+
+    def _eliminar(self) -> None:
+        items = self.lista.selectedItems()
+        if not items:
+            return
+        eliminar_sonido_evento(self.conn, self.columna, items[0].text())
+        self.actualizar()
+
+
 def _crear_campo_fecha() -> QDateEdit:
     entrada = QDateEdit()
     entrada.setCalendarPopup(True)
@@ -470,6 +563,10 @@ def _construir_campo(
     if nombre == "ContrasenaMaestra":
         campo = _CampoContrasenaMaestra(conn)
         return campo, [campo.boton]
+
+    if nombre in _NOMBRES_SONIDO_EVENTO:
+        campo = _PanelSonidoEvento(conn, nombre)
+        return campo, [campo.boton_agregar, campo.boton_eliminar]
 
     if nombre in _NOMBRES_BOOLEANOS:
         entrada = QCheckBox()
@@ -505,7 +602,21 @@ class _PanelCampos(QWidget):
     """Una solapa: formulario (`QFormLayout`) con los campos de un grupo,
     envuelto en un `QScrollArea` interno (mismo patrón que `_PanelReservasRegulares`
     en Reservas — el propio `panelSolapa` es el widget que se pasa a
-    `addTab`, con su `showEvent` propio, y el scroll queda adentro)."""
+    `addTab`, con su `showEvent` propio, y el scroll queda adentro).
+
+    Bug real reportado por la clienta ("el fondo de las solapas
+    seleccionadas tiene que ser claro... del mismo color de fondo tiene
+    que quedar"): el `objectName="panelSolapa"` de más afuera (`self`)
+    no le llega al contenido real porque un `QScrollArea` pinta su
+    propio fondo (paleta `Base`, blanco/gris default de Qt) por encima
+    — mismo diagnóstico ya documentado en CLAUDE.md ("Panel izquierdo
+    gris"/Nivel 2: "CUALQUIER contenedor intermedio... tiene que quedar
+    del mismo tono claro... la regla QSS no cascada a los hijos"). Se
+    suma el mismo objectName al widget `contenido` de adentro del
+    scroll (mismo patrón ya usado en Novedades/Oferta/Imágenes/Llaves)
+    — como esta clase la reusan TANTO "Configuración general" como
+    "Vista rápida y configuración" (ver `construir_grupos_campos`), un
+    solo fix acá cubre las dos pantallas que lo reportaron."""
 
     def __init__(self, nombres: list[str], entradas: dict[str, QWidget], conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -519,6 +630,7 @@ class _PanelCampos(QWidget):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
         formulario = QFormLayout(contenido)
         for nombre in nombres:
             fila_widget, controles = _construir_campo(nombre, entradas, conn)
@@ -688,12 +800,79 @@ def _regenerar_liquidaciones_si_corresponde(
         )
 
 
+class _PanelSeccionesActivas(QWidget):
+    """Lista de checks, uno por Seccion real del menú — pedido explícito
+    de la clienta:
+
+    > "Agregar una solapa mas que diga 'Secciones activas', en la misma
+    > que estén enumeradas las secciones del sistema con un check en
+    > cada una por defecto activado. Si lo desactivo en alguna sección
+    > ese sección no se muestra mas en el sistema."
+
+    `secciones` es la misma lista que `gui_main.construir_secciones`
+    les reenvía a "Archivos y listas"/"Base de datos" para su ayuda
+    contextual — ya completa para cuando el usuario llega a ver esta
+    pantalla (la fábrica de cada `Seccion` es perezosa). Actúa directo
+    sobre la base apenas se toca un check (`app.negocio.secciones_
+    activas.establecer_seccion_activa`), sin pasar por "Guardar" —
+    mismo criterio que Contraseña maestra/Sonidos de alerta. El check
+    de "Configuración general" (la Seccion que aloja esta misma solapa)
+    queda siempre tildado y deshabilitado — ver `NOMBRE_SECCION_
+    PROTEGIDA`, decisión propia para que nadie se quede sin forma de
+    volver a activar una Seccion desactivada por error."""
+
+    def __init__(self, conn: sqlite3.Connection, secciones: list[Seccion], parent=None):
+        super().__init__(parent)
+        self.setObjectName("panelSolapa")
+        self.conn = conn
+        self.orden: list[QWidget] = []
+
+        layout_externo = QVBoxLayout(self)
+        layout_externo.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
+        layout = QVBoxLayout(contenido)
+
+        asegurar_secciones_activas(conn, [(s.nombre, s.categoria) for s in secciones])
+        inactivas = secciones_inactivas(conn)
+        for seccion in secciones:
+            check = QCheckBox(f"{seccion.categoria} — {seccion.nombre}")
+            if seccion.nombre == NOMBRE_SECCION_PROTEGIDA:
+                check.setChecked(True)
+                check.setEnabled(False)
+                check.setToolTip("No se puede desactivar: es la pantalla que controla este mismo check.")
+            else:
+                check.setChecked((seccion.nombre, seccion.categoria) not in inactivas)
+                check.toggled.connect(self._armar_handler(seccion.nombre, seccion.categoria))
+            layout.addWidget(check)
+            self.orden.append(check)
+        layout.addStretch()
+
+        scroll.setWidget(contenido)
+        layout_externo.addWidget(scroll)
+
+        self._foco = instalar_enter_avanza_foco(self.orden, parent=self)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self.orden:
+            self.orden[0].setFocus()
+
+    def _armar_handler(self, nombre: str, categoria: str):
+        return lambda activa: establecer_seccion_activa(self.conn, nombre, categoria, activa)
+
+
 class ConfiguracionGeneral(QWidget):
-    def __init__(self, conn: sqlite3.Connection, parent=None):
+    def __init__(self, conn: sqlite3.Connection, secciones: list[Seccion] | None = None, parent=None):
         super().__init__(parent)
         self.conn = conn
         self.repositorio = obtener_repositorio(conn, "Configuracion")
         self._entradas: dict[str, QWidget] = {}
+        self._secciones = secciones or []
         self._armar_ui()
         self.actualizar()
 
@@ -706,6 +885,11 @@ class ConfiguracionGeneral(QWidget):
         self.pestanas = QTabWidget()
         self._paneles: list[_PanelCampos | None] = []
         construir_grupos_campos(self.pestanas, self._paneles, self._entradas, _GRUPOS_SISTEMA, self.conn)
+
+        self.panel_secciones_activas = _PanelSeccionesActivas(self.conn, self._secciones)
+        self.pestanas.addTab(self.panel_secciones_activas, "Secciones activas")
+        self._paneles.append(None)  # arma su propia cadena de foco, sin "Guardar"
+
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

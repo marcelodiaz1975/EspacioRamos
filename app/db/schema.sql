@@ -863,6 +863,16 @@ CREATE TABLE IF NOT EXISTS Configuracion (
     SonidoErrorMantenerDefault INTEGER NOT NULL DEFAULT 0,
     SonidoAdvertenciaMantenerDefault INTEGER NOT NULL DEFAULT 0,
     SonidoConfirmacionMantenerDefault INTEGER NOT NULL DEFAULT 0,
+    -- Pedido explícito de la clienta ("no hay forma de desactivar con
+    -- el sistema los sonidos por defecto de Windows..?"): experimental,
+    -- default apagado — con esto tildado, los cuatro carteles de alerta
+    -- arman su ícono con `setIconPixmap` en vez de `setIcon` (ver
+    -- `app.gui.widgets.sonidos._mostrar_sin_beep`), que es el truco ya
+    -- documentado para evitar que Qt dispare el beep nativo de Windows
+    -- asociado al ícono — mismo aspecto visual, sin confirmación
+    -- posible desde este entorno (Linux) de que el beep realmente deja
+    -- de sonar en Windows real.
+    SuprimirSonidoNativoWindows INTEGER NOT NULL DEFAULT 0,
     -- Detección de base local desactualizada (sección "Backup y
     -- sincronización" de CLAUDE.md): timestamp (ISO) del backup que
     -- esta base dice ser — se actualiza al generar un backup propio o
@@ -954,6 +964,24 @@ CREATE TABLE IF NOT EXISTS PermisoPantalla (
     IdNivelAcceso INTEGER NOT NULL REFERENCES NivelAcceso(IdNivelAcceso)
 );
 
+-- 3.34.1 SeccionActiva (pedido explícito de la clienta, solapa
+-- "Secciones activas" de Configuración general: check por Seccion del
+-- menú, activado por defecto — desactivarlo oculta esa Seccion del
+-- sistema). A diferencia de `PermisoPantalla` (clave única por
+-- NombrePantalla, sin distinguir categoría), esta SÍ necesita la
+-- categoría en la clave: desde la reestructuración de formularios hay
+-- nombres repetidos entre categorías (ej. "Vista rápida y
+-- configuración", una por categoría) que tienen que poder activarse/
+-- desactivarse de forma independiente. Se asegura una fila (Activa=1)
+-- por Seccion real al arrancar la GUI, ver `app.negocio.secciones_
+-- activas.asegurar_secciones_activas`.
+CREATE TABLE IF NOT EXISTS SeccionActiva (
+    NombreSeccion TEXT NOT NULL,
+    Categoria TEXT NOT NULL,
+    Activa INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (NombreSeccion, Categoria)
+);
+
 -- 3.35 InmueblePersonal / Rodado / PersonaFamilia (módulo extendido ME1 -
 -- "Control de pagos": catálogos livianos para que "Afectación" (ver
 -- ConceptoControlPago) pueda apuntar a algo que NO es del espacio -
@@ -1032,6 +1060,11 @@ CREATE TABLE IF NOT EXISTS RegistroFacturacionMensual (
     Fecha TEXT NOT NULL,
     NombreCompleto TEXT NOT NULL,
     CUIT TEXT,
+    -- Pedido explícito de la clienta ("siete ajustes sobre Ingreso de
+    -- datos"): mismo criterio que CUIT/Relacion — se precarga desde el
+    -- Profesional/PersonaFamilia elegido en la búsqueda, pero el
+    -- registro queda independiente de ahí en más.
+    CondicionFiscal TEXT,
     Relacion TEXT,
     TitularCuentaReceptora TEXT,
     Importe REAL NOT NULL,

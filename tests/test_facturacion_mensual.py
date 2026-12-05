@@ -4,7 +4,9 @@ from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.dias import periodo_actual, periodo_anterior
 from app.negocio.facturacion_mensual import (
+    acumula_relacion_facturacion,
     archivar,
+    clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
     facturar,
@@ -299,3 +301,165 @@ def test_facturar_archivar_deshacer_instancia_automatica(conn):
     instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").obtener(id_instancia)
     assert instancia["Estado"] == "Pendiente"
     assert instancia["MotivoArchivado"] is None
+
+
+# ------------------------------------------------------------------- Condición fiscal (siete ajustes)
+
+def test_listar_facturacion_incluye_condicion_fiscal_del_registro_manual(conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-15", NombreCompleto="Juan Pérez", CondicionFiscal="Monotributo", Importe=1000,
+    )
+    filas = listar_facturacion(conn, periodo)
+    assert filas[0].condicion_fiscal == "Monotributo"
+
+
+def test_listar_facturacion_instancia_auto_resuelve_condicion_fiscal_en_vivo_desde_origen(conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CondicionFiscal="Responsable Inscripto",
+        IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    filas = listar_facturacion(conn, periodo)
+    assert filas[0].condicion_fiscal == "Responsable Inscripto"
+
+
+# ------------------------------------------------------------------------ clave_orden_facturacion
+
+def test_clave_orden_facturacion_ordena_por_fecha_mas_reciente_primero():
+    claves = sorted(
+        [clave_orden_facturacion("2026-09-01", "Z", "1"), clave_orden_facturacion("2026-09-15", "A", "2")],
+    )
+    assert claves[0][0] < claves[1][0]  # la del 15 (más reciente) ordena primero
+
+
+def test_clave_orden_facturacion_empate_de_fecha_ordena_por_titular_y_cuit():
+    clave_a = clave_orden_facturacion("2026-09-10", "Celeste - CA Banco Macro", "2")
+    clave_b = clave_orden_facturacion("2026-09-10", "Marcelo - CA Banco Hipotecario", "1")
+    assert clave_a < clave_b
+
+
+def test_clave_orden_facturacion_sin_fecha_queda_al_final():
+    con_fecha = clave_orden_facturacion("2026-09-10", "A", "1")
+    sin_fecha = clave_orden_facturacion(None, "A", "1")
+    assert con_fecha < sin_fecha
+
+
+def test_listar_facturacion_devuelve_ordenado_por_fecha_titular_cuit(conn):
+    """Pedido explícito de la clienta: "Las tablas ordenadas por fecha,
+    lo más reciente arriba, y luego por Titular de cuenta receptora, y
+    luego por CUIT"."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Viejo", CUIT="3", Importe=100)
+    repo.crear(Fecha=f"{periodo}-20", NombreCompleto="Reciente B", CUIT="2", Importe=100)
+    repo.crear(Fecha=f"{periodo}-20", NombreCompleto="Reciente A", CUIT="1", Importe=100)
+
+    filas = listar_facturacion(conn, periodo)
+
+    assert [f.nombre_completo for f in filas] == ["Reciente A", "Reciente B", "Viejo"]
+
+
+# -------------------------------------------------------------- acumula_relacion_facturacion / acumulado
+
+def test_acumula_relacion_facturacion_sin_relacion_acumula():
+    assert acumula_relacion_facturacion(None, None) is True  # conn no se usa en este camino
+
+
+def test_acumula_relacion_facturacion_default_acumula(conn):
+    assert acumula_relacion_facturacion(conn, "Profesional del espacio") is True
+
+
+def test_acumula_relacion_facturacion_con_campo_libre_no_acumular_devuelve_false(conn):
+    fila = obtener_repositorio(conn, "ListasEditables").listar(
+        TipoLista="RelacionFacturacionMensual", Valor="Profesional del espacio",
+    )[0]
+    obtener_repositorio(conn, "ListasEditables").actualizar(fila["IdOpcion"], CampoLibre1="No acumular")
+    assert acumula_relacion_facturacion(conn, "Profesional del espacio") is False
+
+
+def test_listar_facturacion_acumula_mismo_cuit_y_relacion_acumulable(conn):
+    """Pedido explícito de la clienta: "si un mismo CUIT tiene varios
+    movimientos... tiene que mostrar un solo registro con el acumulado
+    en el mes" — caso real: dos transferencias de un paciente de
+    Celeste con el mismo CUIT."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=1000,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=1500,
+    )
+
+    filas = listar_facturacion(conn, periodo)
+
+    assert len(filas) == 1
+    assert filas[0].importe == 2500
+    assert filas[0].fecha == f"{periodo}-20"
+    assert isinstance(filas[0].id, list) and len(filas[0].id) == 2
+
+
+def test_listar_facturacion_no_acumula_relacion_marcada_no_acumular(conn):
+    fila_lista = obtener_repositorio(conn, "ListasEditables").listar(
+        TipoLista="RelacionFacturacionMensual", Valor="Profesional del espacio",
+    )[0]
+    obtener_repositorio(conn, "ListasEditables").actualizar(fila_lista["IdOpcion"], CampoLibre1="No acumular")
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Ana", CUIT="20123456789",
+        Relacion="Profesional del espacio", Importe=1000,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Ana", CUIT="20123456789",
+        Relacion="Profesional del espacio", Importe=1500,
+    )
+
+    filas = listar_facturacion(conn, periodo)
+
+    assert len(filas) == 2
+
+
+def test_listar_facturacion_no_acumula_distinto_estado(conn):
+    """El acumulado agrupa por (CUIT, Estado): un movimiento ya
+    Facturado y otro Pendiente del mismo CUIT quedan en dos filas (los
+    botones de acción de cada fila acumulada tienen que actuar sobre
+    movimientos en el mismo estado)."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_1 = repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1000,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1500,
+    )
+    facturar(conn, "manual", id_1)
+
+    filas = listar_facturacion(conn, periodo)
+
+    assert len(filas) == 2
+
+
+def test_facturar_fila_acumulada_marca_todos_los_movimientos(conn):
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_1 = repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1000,
+    )
+    id_2 = repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1500,
+    )
+    fila = listar_facturacion(conn, periodo)[0]
+
+    facturar(conn, fila.tipo, fila.id)
+
+    assert repo.obtener(id_1)["Estado"] == "Facturado"
+    assert repo.obtener(id_2)["Estado"] == "Facturado"

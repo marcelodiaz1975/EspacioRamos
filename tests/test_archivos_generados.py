@@ -17,12 +17,16 @@ from app.negocio.archivos_generados import (
     carpeta_liquidaciones_simuladas,
     carpeta_modulo_personal,
     carpeta_profesional,
+    carpeta_sonidos_evento,
     descargar_comprobantes_pago,
     destino_sin_colision,
+    elegir_sonido_al_azar,
     eliminar_comprobantes_pago,
+    eliminar_sonido_evento,
     limpiar_liquidaciones_antiguas,
     limpiar_liquidaciones_simuladas_antiguas,
     listar_comprobantes_pago,
+    listar_sonidos_evento,
     migrar_estructura_espacio,
     nombre_carpeta_consultorio,
     nombre_carpeta_edificio,
@@ -40,6 +44,7 @@ from app.negocio.archivos_generados import (
     ruta_factura_maestra,
     subir_comprobante_pago,
     subir_factura_maestra,
+    subir_sonido_evento,
     vaciar_carpeta,
 )
 from app.repositorio.registro import obtener_repositorio
@@ -1167,3 +1172,94 @@ def test_dos_conceptos_con_el_mismo_nombre_no_comparten_factura_maestra(conn, tm
     assert destino_1.exists() and destino_2.exists()
     assert ruta_factura_maestra(conn, 1, "Luz") == destino_1
     assert ruta_factura_maestra(conn, 2, "Luz") == destino_2
+
+
+# ------------------------------------------------------------------ sonidos de alerta
+
+
+def test_listar_sonidos_evento_sin_carpeta_base_devuelve_vacio(conn):
+    assert listar_sonidos_evento(conn, "SonidoExito") == []
+
+
+def test_listar_sonidos_evento_sin_nada_subido_devuelve_vacio(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert listar_sonidos_evento(conn, "SonidoExito") == []
+
+
+def test_subir_sonido_evento_copia_sin_borrar_el_origen(conn, tmp_path):
+    """A diferencia de un comprobante de pago (que se mueve), un sonido
+    se copia — puede ser un archivo de referencia que la clienta quiera
+    conservar donde ya estaba."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "campanita.wav"
+    origen.write_bytes(b"x")
+
+    destino = subir_sonido_evento(conn, "SonidoExito", origen)
+
+    assert destino.exists()
+    assert origen.exists()  # no se borra el original
+    assert destino.parent == carpeta_sonidos_evento(conn, "SonidoExito")
+    assert listar_sonidos_evento(conn, "SonidoExito") == [destino]
+
+
+def test_subir_varios_sonidos_al_mismo_evento_no_se_pisan(conn, tmp_path):
+    """Pedido explícito de la clienta: "se pueden poner varios sonidos
+    por evento"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "campanita.wav"
+    origen_1.write_bytes(b"x")
+    origen_2 = tmp_path / "campanita2" / "campanita.wav"
+    origen_2.parent.mkdir()
+    origen_2.write_bytes(b"y")
+
+    destino_1 = subir_sonido_evento(conn, "SonidoExito", origen_1)
+    destino_2 = subir_sonido_evento(conn, "SonidoExito", origen_2)
+
+    assert destino_1 != destino_2
+    assert destino_1.exists() and destino_2.exists()
+    assert len(listar_sonidos_evento(conn, "SonidoExito")) == 2
+
+
+def test_sonidos_de_distintos_eventos_quedan_en_carpetas_separadas(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "sonido.wav"
+    origen.write_bytes(b"x")
+    subir_sonido_evento(conn, "SonidoExito", origen)
+    origen.write_bytes(b"x")
+
+    assert listar_sonidos_evento(conn, "SonidoExito") != []
+    assert listar_sonidos_evento(conn, "SonidoError") == []
+    assert carpeta_sonidos_evento(conn, "SonidoExito") != carpeta_sonidos_evento(conn, "SonidoError")
+
+
+def test_eliminar_sonido_evento_borra_solo_el_elegido(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "uno.wav"
+    origen_1.write_bytes(b"x")
+    origen_2 = tmp_path / "dos.wav"
+    origen_2.write_bytes(b"y")
+    subir_sonido_evento(conn, "SonidoExito", origen_1)
+    destino_2 = subir_sonido_evento(conn, "SonidoExito", origen_2)
+
+    eliminar_sonido_evento(conn, "SonidoExito", "uno.wav")
+
+    assert listar_sonidos_evento(conn, "SonidoExito") == [destino_2]
+
+
+def test_elegir_sonido_al_azar_sin_nada_subido_devuelve_none(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert elegir_sonido_al_azar(conn, "SonidoExito") is None
+
+
+def test_elegir_sonido_al_azar_elige_entre_los_subidos(conn, tmp_path):
+    """Pedido explícito de la clienta: "si tengo 10 cargados por proceso
+    exitoso va ejecutando al azar uno de ellos cada vez"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    for nombre in ("uno.wav", "dos.wav", "tres.wav"):
+        origen = tmp_path / nombre
+        origen.write_bytes(b"x")
+        subir_sonido_evento(conn, "SonidoExito", origen)
+
+    elegidos = {elegir_sonido_al_azar(conn, "SonidoExito").name for _ in range(30)}
+
+    assert elegidos == {"uno.wav", "dos.wav", "tres.wav"}

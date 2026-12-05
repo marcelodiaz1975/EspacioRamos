@@ -48,6 +48,7 @@ from app.negocio.backup import (
     restaurar_backup,
 )
 from app.negocio.instancia_unica import BloqueoInstanciaUnica, InstanciaYaAbierta
+from app.negocio.secciones_activas import asegurar_secciones_activas, secciones_inactivas
 from app.negocio.seguridad import asegurar_permisos_pantalla
 from app.version import NOMBRE_PROGRAMA
 
@@ -113,11 +114,12 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
             "Listas editables del sistema: listas de referencia usadas por otras pantallas.",
         ),
         Seccion(
-            "Configuración general", lambda conn: ConfiguracionGeneral(conn), categoria=categoria_sistema,
+            "Configuración general", lambda conn: ConfiguracionGeneral(conn, secciones), categoria=categoria_sistema,
             ayuda="Modo oscuro y cantidad de decimales en los montos (alcance general del sistema). "
             "Solapa Archivos y backup: carpeta base de archivos generados y carpeta de backup. Solapa "
             "Modo QA: fecha ficticia para pruebas. Solapa Seguridad: minutos de inactividad para "
-            "bloqueo automático. Solapa Sonidos de alerta: sonido configurable por tipo de cartel.",
+            "bloqueo automático. Solapa Sonidos de alerta: sonido configurable por tipo de cartel. "
+            "Solapa Secciones activas: check por Seccion del menú, desactivarlo la oculta del sistema.",
         ),
         Seccion(
             "Usuarios y permisos",
@@ -264,6 +266,20 @@ def construir_secciones(usuario: sqlite3.Row | None = None, conn: sqlite3.Connec
             "Deshacer y de copiar CUIT/Concepto al portapapeles.",
         ),
     ])
+
+    # Pedido explícito de la clienta ("Secciones activas", solapa nueva
+    # de "Configuración general"): una Seccion desactivada ahí no tiene
+    # que mostrarse más en el sistema — se filtra EN EL MISMO objeto
+    # `secciones` (no una lista nueva) porque "Archivos y listas"/"Base
+    # de datos" ya capturaron esta lista por referencia más arriba (para
+    # el Manual del usuario/la ayuda contextual): filtrar in-place hace
+    # que esos dos también dejen de listar la Seccion oculta. Sin `conn`
+    # (algunos tests llaman esta función sin loguearse) no hay nada para
+    # filtrar — ninguna Seccion nace oculta.
+    if conn is not None:
+        asegurar_secciones_activas(conn, [(s.nombre, s.categoria) for s in secciones])
+        inactivas = secciones_inactivas(conn)
+        secciones[:] = [s for s in secciones if (s.nombre, s.categoria) not in inactivas]
     return secciones
 
 

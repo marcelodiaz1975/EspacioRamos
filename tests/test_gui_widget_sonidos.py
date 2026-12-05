@@ -100,6 +100,77 @@ def test_con_conexion_pero_sin_override_configurado_mismo_comportamiento_que_sin
     assert llamadas == []
 
 
+def test_con_un_sonido_subido_a_la_carpeta_de_evento_lo_reproduce(monkeypatch, conn, tmp_path):
+    """Pedido explícito de la clienta: "se pueden poner varios sonidos
+    por evento, como para que al azar el sistema seleccione uno de los
+    elegidos" — con al menos un sonido subido a la carpeta del evento
+    (`app.negocio.archivos_generados.subir_sonido_evento`), ese
+    mecanismo nuevo tiene prioridad sobre el viejo campo de un único
+    archivo (`Configuracion.SonidoError`, sin configurar acá)."""
+    from app.negocio.archivos_generados import subir_sonido_evento
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path / "base"))
+    origen = tmp_path / "mi_sonido.wav"
+    origen.write_bytes(b"")
+    destino = subir_sonido_evento(conn, "SonidoError", origen)
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(self.source()))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.critical(None, "Test", "Hola")
+
+    assert llamadas == [QUrl.fromLocalFile(str(destino))]
+
+
+def test_sin_nada_en_la_carpeta_de_evento_cae_al_campo_viejo_de_un_unico_archivo(monkeypatch, conn, tmp_path):
+    """Cero cambio de comportamiento para quien configuró el sonido con
+    el mecanismo viejo (`Configuracion.SonidoError`) y nunca tocó la
+    carpeta nueva."""
+    archivo = tmp_path / "viejo.wav"
+    archivo.write_bytes(b"")
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, SonidoError=str(archivo), CarpetaBaseArchivos=str(tmp_path / "base"),
+    )
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(self.source()))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    QMessageBox.critical(None, "Test", "Hola")
+
+    assert llamadas == [QUrl.fromLocalFile(str(archivo))]
+
+
+def test_con_varios_sonidos_subidos_va_cambiando_el_elegido(monkeypatch, conn, tmp_path):
+    """Confirma que el cache de `_efecto_para_ruta` (por ruta) recrea el
+    `QSoundEffect` cada vez que el sorteo elige un archivo distinto del
+    de la última vez — sin esto, una vez cacheado el primero elegido,
+    seguiría sonando siempre el mismo sin importar el sorteo."""
+    from app.negocio.archivos_generados import subir_sonido_evento
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path / "base"))
+    for nombre in ("uno.wav", "dos.wav", "tres.wav", "cuatro.wav", "cinco.wav"):
+        origen = tmp_path / nombre
+        origen.write_bytes(b"")
+        subir_sonido_evento(conn, "SonidoError", origen)
+
+    llamadas = []
+    monkeypatch.setattr(QSoundEffect, "play", lambda self: llamadas.append(self.source()))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    for _ in range(20):
+        QMessageBox.critical(None, "Test", "Hola")
+
+    assert len({url.toString() for url in llamadas}) > 1
+
+
 def test_con_override_configurado_reproduce_ese_archivo(monkeypatch, conn, tmp_path):
     """Pedido explícito de la clienta: elegir un sonido propio para
     Error desde la solapa "Sonidos de alerta" de Configuración."""
@@ -200,6 +271,67 @@ def test_mantener_default_tildado_sin_override_no_duplica_nada(monkeypatch, conn
     QMessageBox.information(None, "Test", "Hola")
 
     assert llamadas == [True]
+
+
+def test_suprimir_sonido_nativo_windows_apagado_sigue_delegando_en_el_original(monkeypatch, conn):
+    """Default (flag apagado): cero cambio de comportamiento — sigue
+    delegando en el método real/mockeado, mismo criterio que el resto
+    de la suite (los monkeypatch de QMessageBox en TODO el sistema
+    siguen funcionando igual sin este flag)."""
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append((a, k)) or "ok"))
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    resultado = QMessageBox.information(None, "Título", "Texto")
+
+    assert resultado == "ok"
+    assert llamadas == [((None, "Título", "Texto"), {})]
+
+
+@pytest.mark.parametrize("metodo", _METODOS)
+def test_armar_caja_sin_beep_arma_el_cartel_equivalente_sin_el_icono_real(qtbot, metodo):
+    """Pedido explícito de la clienta: "no hay forma de desactivar con
+    el sistema los sonidos por defecto de Windows..?" — en vez de
+    `setIcon(icono real)` (lo que dispara el beep nativo de Windows
+    asociado a ese ícono), arma la caja con `setIcon(NoIcon)` +
+    `setIconPixmap(...)`, mismo aspecto visual sin ese ícono "real". Se
+    arma la caja directo (sin pasar por `.exec()`, nunca mostrada) para
+    no depender del manejo de diálogos modales de pytest-qt."""
+    from app.gui.widgets.sonidos import _BOTONES_DEFAULT, _armar_caja_sin_beep
+
+    caja = _armar_caja_sin_beep(metodo, None, "Título", "Texto")
+
+    assert caja.windowTitle() == "Título"
+    assert caja.text() == "Texto"
+    assert caja.icon() == QMessageBox.Icon.NoIcon
+    assert not caja.iconPixmap().isNull()
+    assert caja.standardButtons() == _BOTONES_DEFAULT[metodo]
+
+
+@pytest.mark.parametrize("metodo", _METODOS)
+def test_suprimir_sonido_nativo_windows_prendido_no_delega_en_el_original(monkeypatch, conn, metodo):
+    """Con el flag prendido, `_con_sonido` tiene que despachar a
+    `_mostrar_sin_beep` en vez de delegar en el método real de Qt —
+    monkeypatchea `_mostrar_sin_beep` (no `.exec()`) para no depender
+    del manejo de diálogos modales de pytest-qt."""
+    obtener_repositorio(conn, "Configuracion").actualizar(1, SuprimirSonidoNativoWindows=1)
+    llamadas_originales = []
+    monkeypatch.setattr(QMessageBox, metodo, staticmethod(lambda *a, **k: llamadas_originales.append(1)))
+
+    llamadas_sin_beep = []
+    monkeypatch.setattr(
+        sonidos_modulo, "_mostrar_sin_beep",
+        lambda _metodo, *a, **k: (llamadas_sin_beep.append((_metodo, a, k)), "sin-beep")[1],
+    )
+
+    establecer_conexion(conn)
+    instalar_sonidos_alerta()
+    resultado = getattr(QMessageBox, metodo)(None, "Título", "Texto")
+
+    assert llamadas_originales == []  # nunca delegó en el método real
+    assert resultado == "sin-beep"
+    assert llamadas_sin_beep == [(metodo, (None, "Título", "Texto"), {})]
 
 
 def test_mantener_default_tildado_en_tipo_sin_default_no_reproduce_nada_de_mas(monkeypatch, conn, tmp_path):

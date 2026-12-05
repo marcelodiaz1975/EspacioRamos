@@ -3,6 +3,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.reinicio_prueba import (
+    ajustar_saldo_actual,
     ajustar_saldo_anterior,
     contar_registros_a_depurar,
     depurar_historial_hasta_periodo,
@@ -55,6 +56,19 @@ def test_ajustar_saldo_anterior_no_toca_el_actual(conn):
     actualizado = obtener_repositorio(conn, "Profesional").obtener(id_r)
     assert actualizado["SaldoCuentaAnterior"] == pytest.approx(0.0)
     assert actualizado["SaldoCuentaActual"] == pytest.approx(500)
+
+
+def test_ajustar_saldo_actual_no_toca_el_anterior(conn):
+    """Pedido explícito de la clienta: ajuste manual equivalente para
+    `SaldoCuentaActual` — antes exclusivamente automático."""
+    id_r = _crear_profesional(conn)
+    obtener_repositorio(conn, "Profesional").actualizar(id_r, SaldoCuentaAnterior=9999, SaldoCuentaActual=500)
+
+    ajustar_saldo_actual(conn, id_r, 0.0)
+
+    actualizado = obtener_repositorio(conn, "Profesional").obtener(id_r)
+    assert actualizado["SaldoCuentaActual"] == pytest.approx(0.0)
+    assert actualizado["SaldoCuentaAnterior"] == pytest.approx(9999)
 
 
 # --- contar_registros_a_depurar / depurar_historial_hasta_periodo ----------------------

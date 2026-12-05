@@ -107,6 +107,7 @@ comparten slot, caso extremo); Factura maestra lo evita sumando
 """
 from __future__ import annotations
 
+import random
 import re
 import shutil
 import sqlite3
@@ -1027,3 +1028,84 @@ def subir_factura_maestra(conn: sqlite3.Connection, id_concepto: int, nombre_con
     destino = carpeta / f"{prefijo}{ruta_origen.suffix}"
     shutil.move(str(ruta_origen), str(destino))
     return destino
+
+
+# ------------------------------------------------------------------- sonidos de alerta (Configuración general)
+
+# Literal, coincide con `gui_main.categoria_sistema` — mismo criterio que
+# `SUBCARPETA_MODULO_PERSONAL` (coincide con `gui_main.categoria_modulos_
+# extendidos`), ninguna de las dos se deriva en vivo porque esta carpeta no
+# tiene por qué renombrarse si la clienta cambia el nombre del espacio (a
+# diferencia de "{Espacio}", esta sección no es específica de un espacio).
+SUBCARPETA_PARAMETROS_SISTEMA = "Parámetros del sistema"
+_SUBCARPETA_SONIDOS_SISTEMA = "Sonidos de sistema"
+# Pedido explícito de la clienta: "no se si los sonidos conviene
+# cargarlos en una carpeta con el nombre de la sección como los otras, y
+# dentro de esa carpeta una carpeta que diga 'Sonidos de sistema' y
+# adentro de ella otras subcarpetas por cada evento" — una subcarpeta por
+# cada uno de los cuatro tipos de alerta (columna de `Configuracion` →
+# nombre de carpeta).
+_NOMBRES_CARPETA_EVENTO_SONIDO: dict[str, str] = {
+    "SonidoExito": "Éxito",
+    "SonidoError": "Error",
+    "SonidoAdvertencia": "Advertencia",
+    "SonidoConfirmacion": "Confirmación",
+}
+
+
+def carpeta_sonidos_evento(conn: sqlite3.Connection, columna: str) -> Path:
+    """""Parámetros del sistema/Sonidos de sistema/{Evento}"" bajo la
+    carpeta base (ver el docstring de arriba). La crea si hace falta."""
+    carpeta = (
+        _requerir_carpeta_base(conn) / SUBCARPETA_PARAMETROS_SISTEMA
+        / _SUBCARPETA_SONIDOS_SISTEMA / _NOMBRES_CARPETA_EVENTO_SONIDO[columna]
+    )
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def listar_sonidos_evento(conn: sqlite3.Connection, columna: str) -> list[Path]:
+    """Todos los sonidos ya subidos para este tipo de alerta — ninguno
+    persiste en la base, se resuelven siempre escaneando la carpeta
+    (mismo criterio que Comprobantes de pago/Factura maestra, ver más
+    arriba). Lista vacía si no hay ninguno (o si la carpeta base todavía
+    no está configurada) — a diferencia de `carpeta_sonidos_evento`,
+    listar nunca falla ni crea ninguna carpeta de la nada."""
+    base = carpeta_base(conn)
+    if base is None:
+        return []
+    carpeta = base / SUBCARPETA_PARAMETROS_SISTEMA / _SUBCARPETA_SONIDOS_SISTEMA / _NOMBRES_CARPETA_EVENTO_SONIDO[columna]
+    if not carpeta.is_dir():
+        return []
+    return sorted(a for a in carpeta.iterdir() if a.is_file())
+
+
+def subir_sonido_evento(conn: sqlite3.Connection, columna: str, ruta_origen: Path) -> Path:
+    """Pedido explícito de la clienta: "se pueden poner varios sonidos
+    por evento, como para que al azar el sistema seleccione uno de los
+    elegidos" — copia (no mueve: a diferencia de un comprobante de pago,
+    que es un documento de una sola vez, un sonido puede ser un archivo
+    de referencia que la clienta quiera conservar donde ya estaba)
+    `ruta_origen` a la carpeta de este evento, sin pisar un archivo que
+    ya esté ahí con el mismo nombre (`destino_sin_colision`)."""
+    destino = destino_sin_colision(carpeta_sonidos_evento(conn, columna), ruta_origen.name)
+    shutil.copy2(str(ruta_origen), str(destino))
+    return destino
+
+
+def eliminar_sonido_evento(conn: sqlite3.Connection, columna: str, nombre_archivo: str) -> None:
+    """Elimina un sonido puntual (por nombre de archivo, ver `listar_
+    sonidos_evento`) de la carpeta de este evento."""
+    archivo = carpeta_sonidos_evento(conn, columna) / nombre_archivo
+    if archivo.is_file():
+        archivo.unlink()
+
+
+def elegir_sonido_al_azar(conn: sqlite3.Connection, columna: str) -> Path | None:
+    """Pedido explícito de la clienta: "por ejemplo si tengo 10 cargados
+    por proceso exitoso va ejecutando al azar uno de ellos cada vez" —
+    `None` si todavía no se cargó ningún sonido para este tipo (el
+    llamador cae entonces al mecanismo viejo de un único archivo, ver
+    `app.gui.widgets.sonidos`)."""
+    sonidos = listar_sonidos_evento(conn, columna)
+    return random.choice(sonidos) if sonidos else None

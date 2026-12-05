@@ -1844,3 +1844,285 @@ los catálogos anidados se movió a `test_gui_base_datos_personal.py`),
 apunta a "Vista rápida y configuración"). pyflakes limpio en todos los
 archivos de `app/`, `gui_main.py` y `tests/` tocados.
 
+## Reinicio de prueba: botón "Ajustar saldo actual"
+
+Pedido explícito de la clienta: "Agregame en la solapa 'Saldos
+iniciales' un botón principal que diga 'Ajustar saldo actual' debajo
+del botón 'Ajustar saldo anterior'."
+
+`ajustar_saldo_actual(conn, id_profesional, nuevo_saldo)` nueva
+(`app/negocio/reinicio_prueba.py`) — mismo criterio que `ajustar_saldo_
+anterior`, para `Profesional.SaldoCuentaActual`; el docstring del
+módulo se actualiza para dejar constancia de que esta ronda habilita
+explícitamente tocar esa columna a pedido de la clienta (hasta acá el
+diseño documentado era "NUNCA la toca"). `_DialogoAjustarSaldo`
+(`app/gui/pantallas/reinicio_prueba.py`) suma el parámetro `etiqueta:
+str = "Saldo anterior"` (título de la ventana y de la fila del
+formulario se arman desde ahí) para reusar la misma clase para los dos
+botones en vez de duplicarla — `boton_ajustar_actual` (`botonPrimario`,
+"Ajustar saldo actual") queda debajo de `boton_ajustar` tanto en el
+layout como en la cadena de foco, con su propio método `_ajustar_
+actual_seleccionado` (mismo patrón que `_ajustar_seleccionado`, leyendo/
+escribiendo `SaldoCuentaActual` en vez de `SaldoCuentaAnterior`).
+
+Tests nuevos en `tests/test_reinicio_prueba.py`/`tests/test_gui_
+reinicio_prueba.py`. pyflakes limpio en los dos archivos tocados.
+
+## Vista rápida: sacar el título de "Estadísticas principales mes en curso"
+
+Pedido explícito de la clienta: "Dejá todo el cuadro así como está,
+pero sacále ese título, que quede todo igual pero más arriba sin ese
+título para que no haya que escrolear."
+
+`_tarjeta()` (`app/gui/pantallas/vista_rapida_espacio.py`) se separa en
+`_tarjeta_base()` (el `QFrame`/estilo/tamaño compartido) + `_tarjeta()`
+(agrega el encabezado en itálica/negrita, como hasta ahora, para el
+resto de los ocho cuadritos) + `_tarjeta_sin_titulo()` (nueva, sin esa
+etiqueta) — `_armar_tarjeta_estadisticas_principales` pasa a usar esta
+última, sin tocar el resto del contenido del cuadro.
+
+Test nuevo: `tests/test_gui_vista_rapida_espacio.py`
+(`test_tarjeta_estadisticas_principales_no_tiene_titulo`). pyflakes
+limpio.
+
+## Sonidos de alerta: beep nativo de Windows, varios sonidos por evento al azar, y carpeta de sistema
+
+Tres pedidos explícitos de la clienta en el mismo mensaje, sobre la
+solapa "Sonidos de alerta":
+
+> "¿No hay forma de desactivar con el sistema los sonidos por defecto
+> de Windows?"
+>
+> "En el caso de que se pueda hacer algo con eso, me gustaría ver si se
+> pueden poner varios sonidos por evento, como para que al azar el
+> sistema seleccione uno de los elegidos, por ejemplo si tengo 10
+> cargados por proceso exitoso va ejecutando al azar uno de ellos cada
+> vez."
+>
+> "No sé si los sonidos conviene cargarlos en una carpeta con el nombre
+> de la sección como los otras, y dentro de esa carpeta una carpeta que
+> diga 'Sonidos de sistema' y adentro de ella otras subcarpetas por
+> cada evento."
+
+**Beep nativo de Windows:** sí se puede, de forma experimental — un
+check nuevo "Suprimir sonido nativo de Windows en los carteles
+(experimental)" (`Configuracion.SuprimirSonidoNativoWindows`, booleano,
+default apagado) al final de "Sonidos de alerta". El beep está atado a
+que Qt muestre un `QMessageBox` con un ícono real (Information/Warning/
+Critical/Question) — con el check tildado, en vez de llamar al método
+original de `QMessageBox`, se arma una caja con `setIcon(NoIcon)` +
+`setIconPixmap(...)` (el pixmap se calcula de un `QMessageBox`
+descartable, nunca mostrado, con el ícono real — el cálculo del pixmap
+no depende de mostrar la caja, pero el beep sí) y se la muestra con
+`.exec()` — mismo texto/botones que el original, sin el ícono nativo
+que dispara el sonido del sistema operativo. Queda apagado por default
+para no romper el contrato ya existente de "siempre delega sin tocar
+nada" que tenía el mecanismo de sonidos — se suma como flag opt-in, no
+como reemplazo.
+
+**Varios sonidos por evento, al azar:** cada uno de los cuatro tipos
+(Éxito/Error/Advertencia/Confirmación) pasa de "una ruta de archivo" a
+"una carpeta administrada" con sus propios botones Agregar/Eliminar
+(`_PanelSonidoEvento`, `app/gui/pantallas/configuracion.py`) — se
+mueven las columnas `Sonido{Tipo}` de `_CAMPOS_TEXTO` a `_CAMPOS_
+ESPECIALES` (actúan directo, sin pasar por "Guardar", mismo criterio
+que Contraseña maestra). Al mostrar un cartel, `elegir_sonido_al_azar`
+(`app/negocio/archivos_generados.py`, `random.choice`) elige uno de los
+archivos cargados para ese tipo — el mecanismo de caché por ruta que ya
+tenía `sonidos.py` (`_efecto_para_ruta`) ya soporta esto sin cambios: si
+la ruta elegida esta vez difiere de la cacheada, recrea el
+`QSoundEffect` solo.
+
+**Carpeta de sistema:** `carpeta_sonidos_evento(conn, tipo)` nueva —
+`{base}/Parámetros del sistema/Sonidos de sistema/{Éxito|Error|
+Advertencia|Confirmación}/` (la única carpeta de este módulo que NO
+vive bajo "{Espacio}" ni "Módulo personal y familiar" — es de
+sistema, no de ningún módulo puntual). `listar_sonidos_evento`/`subir_
+sonido_evento` (copia, no mueve — a diferencia de Comprobante de pago,
+un sonido puede ser un archivo de referencia que la clienta quiere
+conservar en su ubicación original)/`eliminar_sonido_evento` siguen el
+mismo patrón de funciones ya establecido para Comprobantes de pago/
+Factura maestra.
+
+Tests nuevos: `tests/test_archivos_generados.py` (8, las funciones de
+carpeta/listar/subir/eliminar/elegir al azar); `tests/test_gui_widget_
+sonidos.py` (6, beep suprimido + selección al azar — cuidado especial
+con pytest-qt acá: un test que construye un `QMessageBox`/`QSoundEffect`
+real necesita el fixture `qtbot` aunque no lo use directamente, o
+revienta con "QEventLoop: Cannot be used without QCoreApplication"; y
+un archivo de audio falso en disco tiene que ser `b""` vacío, nunca
+bytes inválidos como `b"x"`, o el backend de QtMultimedia puede
+segfaultear en un teardown no relacionado más adelante en la suite);
+`tests/test_gui_configuracion.py` (3). pyflakes limpio en los seis
+archivos tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/
+gui/pantallas/configuracion.py`, `app/gui/widgets/sonidos.py`, `app/
+negocio/archivos_generados.py`, los tres archivos de test).
+
+## Configuración general: fondo de la solapa seleccionada, y solapa nueva "Secciones activas"
+
+Dos pedidos explícitos de la clienta, reportados sobre dos pantallas
+distintas pero con la misma causa de fondo:
+
+> "El fondo de las solapas seleccionadas tiene que ser claro como el de
+> la pestaña seleccionada, del mismo color de fondo tiene que quedar."
+> (dicho sobre "Configuración general" de "Parámetros del sistema" y,
+> por separado, sobre "Vista rápida y configuración" de "Espacio Ramos
+> Consultorios".)
+
+Investigado: el mismo bug de "Panel izquierdo gris" ya documentado como
+regla general en CLAUDE.md (ver "Jerarquía de títulos" más arriba) —
+`_PanelCampos` (`app/gui/pantallas/configuracion.py`), el widget que
+arma el contenido de cada solapa de las dos pantallas afectadas, tenía
+`objectName="panelSolapa"` en el widget de MÁS AFUERA pasado a
+`addTab(...)` pero no en su propio contenido interno, así que la regla
+QSS no cascadeaba y quedaba en el gris default de Qt. **Un solo cambio
+en el mecanismo compartido** (`_PanelCampos.__init__`, suma `contenido.
+setObjectName("panelSolapa")`) resuelve las dos pantallas a la vez —
+las comparten porque las dos arman sus solapas con esta misma clase.
+
+> "Agregar una solapa más que diga 'Secciones activas', en la misma que
+> estén enumeradas las secciones del sistema con un check en cada una
+> por defecto activado. Si lo desactivo en alguna sección esa sección
+> no se muestra más en el sistema."
+
+`SeccionActiva` (tabla nueva, `app/db/schema.sql`) — clave `(Nombre
+Seccion, Categoria)`, NO `NombreSeccion` sola (a diferencia de
+`PermisoPantalla`, que sí colisiona en esto — ver su comentario en
+schema.sql): desde la reestructuración de formularios hay nombres
+repetidos entre categorías ("Vista rápida y configuración"/"Base de
+datos", una Seccion por categoría) que tienen que poder activarse/
+desactivarse de forma independiente, y la nueva tabla no repite ese
+problema a propósito. `app/negocio/secciones_activas.py` (nuevo):
+`asegurar_secciones_activas`/`secciones_inactivas`/`establecer_seccion_
+activa`. `_PanelSeccionesActivas` (`app/gui/pantallas/configuracion.py`)
+— un check por Seccion real del menú, actúa directo sobre la base sin
+pasar por "Guardar" (mismo criterio que Contraseña maestra/Sonidos de
+alerta). `gui_main.construir_secciones` llama a `asegurar_secciones_
+activas` y filtra la lista `secciones` IN PLACE (`secciones[:] = [...]`,
+no reasignación) porque formularios ya construidos antes en la misma
+función ("Archivos y listas"/"Base de datos", para el Manual del
+usuario) ya capturaron ese mismo objeto lista por referencia en sus
+lambdas — reasignar a una lista nueva los hubiera dejado sin filtrar.
+
+Decisión propia, no pedida: "Configuración general" (la Seccion que
+aloja este mismo check) nunca se puede desactivar desde acá
+(`NOMBRE_SECCION_PROTEGIDA`) — para que nadie se quede sin forma de
+volver a activar una Seccion que desactivó por error, ya que sin
+"Configuración general" visible no habría cómo volver a esta misma
+solapa.
+
+Tests nuevos: `tests/test_secciones_activas.py` (NUEVO, 4); `tests/
+test_gui_configuracion.py` (6, incluye el caso de nombres repetidos
+entre categorías activándose por separado). pyflakes limpio en los
+cinco archivos tocados (`app/db/schema.sql`, `app/negocio/secciones_
+activas.py`, `app/gui/pantallas/configuracion.py`, `gui_main.py`, el
+archivo de test nuevo).
+
+## Facturación mensual: Condición fiscal, orden de tablas y acumulado por CUIT
+
+Pedidos explícitos de la clienta sobre "Ingreso de datos":
+
+> "Cuando cargo un movimiento con una fecha, quiero que esa fecha quede
+> por defecto seleccionada en ese campo para la carga del próximo
+> ítem." — investigado: ya era el comportamiento (`_limpiar_formulario`
+> nunca tocaba `campo_fecha`, solo se setea una vez al construir el
+> panel y al seleccionar una fila existente) — confirmado armando un
+> script que crea un registro y confirma que el campo sigue en la fecha
+> recién usada. Sin cambios de código en este punto, solo se deja
+> documentado el comentario en `_limpiar_formulario` para que quede
+> claro que es a propósito.
+>
+> "Abajo del Cuit agregar un cuadro de 'Condición fiscal' — Si los
+> datos están cargados los levanta de lo que se tiene cargado, en el
+> caso de que no o que quiera modificar algo ahí, cuando pongo Crear el
+> registro que el dato nuevo o el dato modificado ingrese a la base de
+> datos correspondiente — En la tabla agregar luego del CUIT la columna
+> 'Condición fiscal', lo mismo a la solapa de 'Listado por período' —
+> El campo fecha en la tabla de las dos solapas que sea 'dd-mm-yyyy' —
+> Las tablas ordenadas por fecha, lo más reciente arriba, y luego por
+> Titular de cuenta receptora, y luego por CUIT."
+
+`RegistroFacturacionMensual.CondicionFiscal` (columna nueva) + `Fila
+Facturacion.condicion_fiscal` — para una fila manual viene del propio
+registro; para una fila automática se resuelve en vivo contra el
+Profesional/PersonaFamilia de origen (mismo criterio que CUIT/
+Relación). `combo_condicion_fiscal` (`_PanelIngresoDatos`, editable,
+`opciones_lista("CondicionFiscal")`) va debajo de CUIT — se precarga
+desde la búsqueda y, al "Crear", el valor cargado/modificado se escribe
+de vuelta al origen elegido (`_sincronizar_condicion_fiscal_con_
+origen`, rastreando `self._origen_precargado` desde `_precargar_desde_
+busqueda`; no se borra el dato del origen si el campo queda vacío). La
+columna se suma en la tabla de las dos solapas, después de CUIT.
+`_fmt_fecha_corta` (nuevo, local a este archivo) muestra "dd-MM-yyyy" en
+la celda Fecha de las dos tablas (el valor guardado sigue siendo
+"yyyy-MM-dd" — ningún cálculo de negocio lee la celda, solo la columna
+real de la base). `clave_orden_facturacion(fecha, titular, cuit)`
+(`app/negocio/facturacion_mensual.py`, compartida por las dos tablas)
+ordena por Fecha descendente, Titular y CUIT ascendente — una fila sin
+Fecha (instancia automática) queda al final, no hay con qué comparar.
+
+Pedidos explícitos sobre "Listado por período":
+
+> "Si un mismo CUIT tiene varios movimientos, siempre y cuando sean
+> pacientes de Celeste o profesionales del espacio, en esa solapa tiene
+> que mostrar un solo registro con el acumulado en el mes."
+>
+> "Estaría bueno setear en la BD o en algún lado, por el nombre dado en
+> la lista editable, si a ese CUIT hay que mostrarlo acumulado o por
+> movimiento en la tabla del listado."
+>
+> "En general necesito que se acumule, pero tengo un par de
+> excepciones a las que prefiero que no, por eso quería ver si se puede
+> setear esa diferenciación de alguna manera."
+
+`acumula_relacion_facturacion(conn, relacion)` reusa el "Campo libre 1"
+que el catálogo genérico "Listas editables del sistema" ya expone sobre
+cada valor de "RelacionFacturacionMensual" — sin agregar ninguna
+columna ni pantalla nueva, la clienta puede marcar la excepción puntual
+escribiendo el texto "No acumular" ahí (sin importar mayúsculas/
+espacios); cualquier otro valor, vacío incluido, acumula (el default
+pedido como regla general). `_acumular_manuales` (`app/negocio/
+facturacion_mensual.py`) agrupa las filas "manual" por (CUIT, Estado) —
+también por Estado, no solo por CUIT, decisión propia no pedida: así
+los tres botones de acción de una fila acumulada actúan siempre sobre
+movimientos en el mismo estado (si uno ya está Facturado y otro sigue
+Pendiente del mismo CUIT, quedan en dos filas separadas, cada una
+accionable por su cuenta). La fila acumulada muestra el Importe sumado,
+la Fecha/Nombre/Condición fiscal/Relación del movimiento más reciente
+del grupo, y el Titular solo si es el mismo en todo el grupo (si no,
+"(varios)"). `FilaFacturacion.id` pasa a admitir `int | list[int]` —
+`facturar`/`archivar`/`deshacer` iteran sobre la lista cuando corresponde,
+para que los tres botones actúen sobre todos los movimientos agrupados a
+la vez; no se tocó ninguna fila automática (las instancias no tienen
+CUIT duplicado por diseño, un origen genera como máximo una instancia
+por período).
+
+`listar_facturacion` queda devolviendo el resultado ya acumulado y ya
+ordenado (`clave_orden_facturacion`) — tanto "Ingreso de datos" (que no
+pasa por esta función, lista TODOS los registros sin filtrar por
+período) como "Listado por período" aplican el mismo orden, pero solo
+"Listado por período" acumula (el pedido de "un solo registro con el
+acumulado" es específico de esa solapa; "Ingreso de datos" sigue
+mostrando cada movimiento cargado por separado, que es justamente de
+donde salen los que se acumulan después).
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (15: Condición fiscal
+en fila manual/automática, `clave_orden_facturacion` en sus tres casos,
+`acumula_relacion_facturacion` en sus tres casos, acumulado agrupa por
+CUIT+Relación acumulable, no acumula con "No acumular" seteado, no
+acumula estados distintos, `facturar` sobre una fila acumulada marca
+todos los movimientos); `tests/test_gui_facturacion_mensual.py` (11:
+Fecha se mantiene después de Crear, precarga/escritura de vuelta de
+Condición fiscal, columna nueva en las dos tablas, formato dd-mm-yyyy en
+las dos tablas, orden de "Ingreso de datos", fila acumulada en "Listado
+por período" con Facturado marcando los dos movimientos);
+`tests/test_pdf_facturacion_mensual.py` (fixture actualizado con el
+campo nuevo, sin cambios de comportamiento — el PDF no se tocó, la
+clienta no lo mencionó en este pedido). pyflakes limpio en los seis
+archivos tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/
+negocio/facturacion_mensual.py`, `app/gui/pantallas/facturacion_
+mensual.py`, los tres archivos de test). Capturas de pantalla (Qt
+offscreen) de las dos solapas confirmadas antes de cerrar la ronda —
+sort, columna nueva y acumulado ($ 2.500,00 sumando $ 1.000,00 +
+$ 1.500,00 del mismo CUIT) visualmente correctos.
+

@@ -8,9 +8,13 @@ noviembre), necesita poder:
   X también, porque puede venir de haber sido R/A antes y conservar un
   saldo arrastrado; B/E/C no facturan directo, E consolida en su cabeza
   de equipo R) a su valor real, sin que importe lo que haya quedado
-  acumulado probando. NUNCA toca `SaldoCuentaActual` — `avance_mes.
-  avanzar_mes` (`_traspasar_saldos`) ya lo resetea a 0 al cerrar el mes
-  de prueba, antes de que esta pantalla entre en juego.
+  acumulado probando. `avance_mes.avanzar_mes` (`_traspasar_saldos`) ya
+  resetea `SaldoCuentaActual` a 0 al cerrar el mes de prueba, antes de
+  que esta pantalla entre en juego — pero pedido explícito de la
+  clienta (ronda de "Vista rápida y configuración"): sumar también un
+  ajuste manual de `SaldoCuentaActual`, para el caso de que ese reseteo
+  automático no alcance (ej. algún movimiento real cargado ya en el mes
+  nuevo antes de terminar de ajustar los saldos anteriores).
 - Borrar los historiales de movimientos generados durante la prueba,
   hasta un período de corte elegido, SIN tocar la estructura física
   (Localidad/Edificio/Unidad/Consultorio/Profesional), las reservas
@@ -70,6 +74,12 @@ def ajustar_saldo_anterior(conn: sqlite3.Connection, id_profesional: int, nuevo_
     saldo existente), acá el valor nuevo ES el punto de partida, no un
     movimiento más a sumar encima de lo que haya quedado de la prueba."""
     obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=nuevo_saldo)
+
+
+def ajustar_saldo_actual(conn: sqlite3.Connection, id_profesional: int, nuevo_saldo: float) -> None:
+    """Mismo criterio que `ajustar_saldo_anterior`, para `SaldoCuentaActual`
+    — pedido explícito de la clienta, ver docstring del módulo."""
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaActual=nuevo_saldo)
 
 
 @dataclass

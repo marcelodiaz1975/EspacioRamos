@@ -7,7 +7,8 @@ from app.pdf.facturacion_mensual_pdf import generar_pdf_facturacion_mensual, nom
 def _fila(**kwargs) -> FilaFacturacion:
     base = dict(
         tipo="manual", id=1, fecha="2026-09-10", nombre_completo="Lic. Myrian Castro", cuit="27123456783",
-        relacion="Paciente de Celeste", titular_cuenta_receptora="Celeste - CA Banco Macro", importe=15000,
+        condicion_fiscal="Monotributo", relacion="Paciente de Celeste",
+        titular_cuenta_receptora="Celeste - CA Banco Macro", importe=15000,
         estado="Pendiente", motivo_archivado=None, concepto_a_facturar=None,
     )
     base.update(kwargs)

@@ -198,6 +198,114 @@ def test_guardar_edicion_actualiza_el_registro_seleccionado(qtbot, conn):
     assert registro["Importe"] == 2000
 
 
+def test_campo_fecha_mantiene_el_ultimo_valor_despues_de_crear(qtbot, conn):
+    """Pedido explícito de la clienta: "Cuando cargo un movimiento con
+    una fecha, quiero que esa fecha quede por defecto seleccionada en
+    ese campo para la carga del próximo ítem"."""
+    from PySide6.QtCore import QDate
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_fecha.setDate(QDate(2026, 10, 15))
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    assert panel.campo_fecha.date() == QDate(2026, 10, 15)
+
+
+def test_buscar_profesional_precarga_tambien_condicion_fiscal(qtbot, conn):
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27123456783", CondicionFiscal="Responsable Inscripto",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    indice = panel.combo_busqueda.findText("Gómez - CUIT 27123456783")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    assert panel.combo_condicion_fiscal.currentText() == "Responsable Inscripto"
+
+
+def test_crear_con_condicion_fiscal_la_escribe_de_vuelta_en_el_profesional_origen(qtbot, conn):
+    """Pedido explícito de la clienta: "en el caso de que no [esté
+    cargada la Condición fiscal] o que quiera modificar algo ahí, cuando
+    pongo Crear el registro que el dato nuevo o el dato modificado
+    ingrese a la base de datos correspondiente"."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27123456783",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Gómez - CUIT 27123456783")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+    panel.combo_condicion_fiscal.setCurrentText("Monotributo")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    assert obtener_repositorio(conn, "Profesional").obtener(id_prof)["CondicionFiscal"] == "Monotributo"
+
+
+def test_crear_sin_origen_elegido_guarda_la_condicion_fiscal_sin_romper(qtbot, conn):
+    """Sin ningún Profesional/PersonaFamilia elegido en la búsqueda, no
+    hay origen al que escribirle de vuelta — el dato se guarda igual en
+    el registro manual, sin lanzar ninguna excepción."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.combo_condicion_fiscal.setCurrentText("Monotributo")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert registros[0]["CondicionFiscal"] == "Monotributo"
+
+
+def test_tabla_de_ingreso_de_datos_tiene_columna_condicion_fiscal(qtbot, conn):
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", CondicionFiscal="Monotributo", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.tabla.horizontalHeaderItem(panel._COL_CONDICION_FISCAL).text() == "Condición fiscal"
+    assert panel.tabla.item(0, panel._COL_CONDICION_FISCAL).text() == "Monotributo"
+
+
+def test_tabla_de_ingreso_de_datos_muestra_fecha_en_formato_dd_mm_yyyy(qtbot, conn):
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.tabla.item(0, panel._COL_FECHA).text() == "10-11-2026"
+
+
+def test_tabla_de_ingreso_de_datos_queda_ordenada_por_fecha_titular_cuit(qtbot, conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-05", NombreCompleto="Viejo", CUIT="3", Importe=100)
+    repo.crear(Fecha="2026-11-20", NombreCompleto="Reciente B", CUIT="2", Importe=100)
+    repo.crear(Fecha="2026-11-20", NombreCompleto="Reciente A", CUIT="1", Importe=100)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Reciente A", "Reciente B", "Viejo"]
+
+
 def test_eliminar_borra_el_registro_seleccionado(qtbot, conn):
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
@@ -379,6 +487,59 @@ def test_exportar_pdf_sin_carpeta_base_avisa_sin_romper(qtbot, conn):
     panel = pantalla.panel_listado_periodo
 
     panel._exportar_pdf()  # no debe lanzar ninguna excepción
+
+
+def test_tabla_de_listado_tiene_columna_condicion_fiscal(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CondicionFiscal="Monotributo", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    assert panel.tabla.horizontalHeaderItem(panel._COL_CONDICION_FISCAL).text() == "Condición fiscal"
+    assert panel.tabla.item(0, panel._COL_CONDICION_FISCAL).text() == "Monotributo"
+
+
+def test_tabla_de_listado_muestra_fecha_en_formato_dd_mm_yyyy(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    anio, mes = periodo.split("-")
+    assert panel.tabla.item(0, panel._COL_FECHA).text() == f"10-{mes}-{anio}"
+
+
+def test_fila_acumulada_muestra_importe_sumado_y_facturar_marca_los_dos_movimientos(qtbot, conn):
+    """Pedido explícito de la clienta: "si un mismo CUIT tiene varios
+    movimientos... tiene que mostrar un solo registro con el acumulado
+    en el mes"."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_1 = repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1000,
+    )
+    id_2 = repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", Importe=1500,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_IMPORTE).text().endswith("2.500,00")
+
+    panel._facturar(panel._filas[0])
+
+    assert repo.obtener(id_1)["Estado"] == "Facturado"
+    assert repo.obtener(id_2)["Estado"] == "Facturado"
 
 
 def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):

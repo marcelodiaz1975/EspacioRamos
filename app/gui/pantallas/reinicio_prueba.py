@@ -18,11 +18,14 @@ de acceso a la pantalla.
 
 Dos solapas:
 - "Saldos iniciales": tabla de profesionales R/A/X (ver `app.negocio.
-  reinicio_prueba.CATEGORIAS_CON_SALDO`) con su `SaldoCuentaAnterior`
-  editable por selección + diálogo (regla general "EN GENERAL" de todo
-  el sistema), más "Poner todos en $0" para el caso común de arrancar
-  de cero. "Buscar profesional" arriba de los botones filtra la tabla,
-  mismo criterio que "Filtros que solo afectan la visualización".
+  reinicio_prueba.CATEGORIAS_CON_SALDO`) con su `SaldoCuentaAnterior` y
+  `SaldoCuentaActual` editables por selección + diálogo (regla general
+  "EN GENERAL" de todo el sistema, mismo `_DialogoAjustarSaldo` reusado
+  para los dos saldos), más "Poner todos en $0" para el caso común de
+  arrancar de cero (solo pisa `SaldoCuentaAnterior`, ver docstring de
+  `_poner_todos_en_cero`). "Buscar profesional" arriba de los botones
+  filtra la tabla, mismo criterio que "Filtros que solo afectan la
+  visualización".
 - "Depurar historial de prueba": elegís un período de corte
   (`SelectorPeriodo`, default el mes anterior al actual — el que
   recién se cerró de prueba), se muestra cuánto hay para borrar de cada
@@ -66,6 +69,7 @@ from app.gui.widgets.selector_periodo import SelectorPeriodo
 from app.gui.widgets.spin_monto import SpinMontoSimple
 from app.negocio.dias import periodo_actual, sumar_meses
 from app.negocio.reinicio_prueba import (
+    ajustar_saldo_actual,
     ajustar_saldo_anterior,
     contar_registros_a_depurar,
     depurar_historial_hasta_periodo,
@@ -97,16 +101,16 @@ _CONCEPTOS_RESUMEN = [
 
 
 class _DialogoAjustarSaldo(QDialog):
-    def __init__(self, nombre_profesional: str, saldo_actual: float, parent=None):
+    def __init__(self, nombre_profesional: str, saldo_actual: float, parent=None, *, etiqueta: str = "Saldo anterior"):
         super().__init__(parent)
-        self.setWindowTitle("Ajustar saldo anterior")
+        self.setWindowTitle(f"Ajustar {etiqueta.lower()}")
         layout = QFormLayout(self)
         layout.addRow(QLabel(nombre_profesional))
         self.spin_saldo = SpinMontoSimple()
         self.spin_saldo.setRange(-999999999, 999999999)
         self.spin_saldo.setDecimals(2)
         self.spin_saldo.setValue(saldo_actual)
-        layout.addRow("Saldo anterior", self.spin_saldo)
+        layout.addRow(etiqueta, self.spin_saldo)
         # Pedido explícito de la clienta: el importe prefijado queda
         # seleccionado al enfocar, para empezar a escribir encima y
         # borrarlo a la vez — acá cubre el foco automático que Qt le da
@@ -161,11 +165,21 @@ class _PanelSaldosIniciales(QWidget):
         self.boton_ajustar.setFixedWidth(_ANCHO_BOTON)
         self.boton_ajustar.clicked.connect(self._ajustar_seleccionado)
         self.boton_ajustar.setEnabled(False)
+        # Pedido explícito de la clienta: un ajuste manual equivalente,
+        # para `SaldoCuentaActual` — ver `app.negocio.reinicio_prueba`
+        # (docstring del módulo) para por qué este saldo, antes
+        # exclusivamente automático, ahora también se puede pisar a mano.
+        self.boton_ajustar_actual = QPushButton("Ajustar saldo actual")
+        self.boton_ajustar_actual.setObjectName("botonPrimario")
+        self.boton_ajustar_actual.setFixedWidth(_ANCHO_BOTON)
+        self.boton_ajustar_actual.clicked.connect(self._ajustar_actual_seleccionado)
+        self.boton_ajustar_actual.setEnabled(False)
         self.boton_todos_cero = QPushButton("Poner todos en $0")
         self.boton_todos_cero.setObjectName("botonSecundario")
         self.boton_todos_cero.setFixedWidth(_ANCHO_BOTON)
         self.boton_todos_cero.clicked.connect(self._poner_todos_en_cero)
         columna.addWidget(self.boton_ajustar)
+        columna.addWidget(self.boton_ajustar_actual)
         columna.addWidget(self.boton_todos_cero)
         columna.addStretch()
         layout_solapa.addWidget(columna_widget)
@@ -182,7 +196,7 @@ class _PanelSaldosIniciales(QWidget):
         layout_solapa.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
-            [self.campo_buscar, self.boton_ajustar, self.boton_todos_cero], parent=self,
+            [self.campo_buscar, self.boton_ajustar, self.boton_ajustar_actual, self.boton_todos_cero], parent=self,
         )
 
     def _aplicar_filtro_busqueda(self, *_args) -> None:
@@ -237,7 +251,9 @@ class _PanelSaldosIniciales(QWidget):
         return self.tabla.item(filas[0].row(), 0).data(_ID_REGISTRO)
 
     def _actualizar_boton(self) -> None:
-        self.boton_ajustar.setEnabled(self._fila_seleccionada() is not None)
+        hay_seleccion = self._fila_seleccionada() is not None
+        self.boton_ajustar.setEnabled(hay_seleccion)
+        self.boton_ajustar_actual.setEnabled(hay_seleccion)
 
     def _ajustar_seleccionado(self) -> None:
         id_profesional = self._fila_seleccionada()
@@ -252,6 +268,22 @@ class _PanelSaldosIniciales(QWidget):
         ajustar_saldo_anterior(self.conn, id_profesional, dialogo.saldo())
         self.actualizar()
         QMessageBox.information(self, "Ajustar saldo anterior", "Saldo anterior actualizado con éxito.")
+
+    def _ajustar_actual_seleccionado(self) -> None:
+        id_profesional = self._fila_seleccionada()
+        if id_profesional is None:
+            QMessageBox.warning(self, "Ajustar saldo actual", "Elegí un profesional de la tabla.")
+            return
+        filas = profesionales_con_saldo(self.conn)
+        fila = next(f for f in filas if f["IdProfesional"] == id_profesional)
+        dialogo = _DialogoAjustarSaldo(
+            _texto_profesional(fila), fila["SaldoCuentaActual"] or 0.0, parent=self, etiqueta="Saldo actual",
+        )
+        if dialogo.exec() != QDialog.DialogCode.Accepted:
+            return
+        ajustar_saldo_actual(self.conn, id_profesional, dialogo.saldo())
+        self.actualizar()
+        QMessageBox.information(self, "Ajustar saldo actual", "Saldo actual actualizado con éxito.")
 
     def _poner_todos_en_cero(self) -> None:
         respuesta = QMessageBox.question(

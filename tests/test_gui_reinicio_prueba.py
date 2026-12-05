@@ -77,6 +77,51 @@ def test_boton_ajustar_deshabilitado_sin_seleccion(qtbot, conn):
     panel = _PanelSaldosIniciales(conn)
     qtbot.addWidget(panel)
     assert not panel.boton_ajustar.isEnabled()
+    assert not panel.boton_ajustar_actual.isEnabled()
+
+
+def test_ajustar_saldo_actual_seleccionado_actualiza_la_tabla(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: un botón equivalente a "Ajustar
+    saldo anterior", para `SaldoCuentaActual` — antes exclusivamente
+    automático (`avance_mes.avanzar_mes` lo resetea a 0 solo)."""
+    id_r = _crear_profesional(conn, "R", "Lo Veci", "R1")
+    obtener_repositorio(conn, "Profesional").actualizar(id_r, SaldoCuentaActual=9999)
+
+    panel = _PanelSaldosIniciales(conn)
+    qtbot.addWidget(panel)
+    panel.tabla.selectRow(0)
+    assert panel.boton_ajustar_actual.isEnabled()
+
+    class _DialogoFalso:
+        def __init__(self, *a, **k):
+            pass
+
+        def exec(self):
+            return _DialogoAjustarSaldo.DialogCode.Accepted
+
+        def saldo(self):
+            return 500.0
+
+    monkeypatch.setattr("app.gui.pantallas.reinicio_prueba._DialogoAjustarSaldo", _DialogoFalso)
+    panel._ajustar_actual_seleccionado()
+
+    actualizado = obtener_repositorio(conn, "Profesional").obtener(id_r)
+    assert actualizado["SaldoCuentaActual"] == pytest.approx(500.0)
+    assert actualizado["SaldoCuentaAnterior"] == pytest.approx(0.0)  # no toca el otro saldo
+
+
+def test_boton_ajustar_actual_queda_abajo_de_ajustar_anterior(qtbot, conn):
+    _crear_profesional(conn, "R", "Lo Veci", "R1")
+    panel = _PanelSaldosIniciales(conn)
+    qtbot.addWidget(panel)
+    columna = panel.boton_ajustar.parentWidget().layout()
+    indice_anterior = next(
+        i for i in range(columna.count()) if columna.itemAt(i).widget() is panel.boton_ajustar
+    )
+    indice_actual = next(
+        i for i in range(columna.count()) if columna.itemAt(i).widget() is panel.boton_ajustar_actual
+    )
+    assert indice_actual == indice_anterior + 1
 
 
 def test_poner_todos_en_cero(qtbot, conn):
