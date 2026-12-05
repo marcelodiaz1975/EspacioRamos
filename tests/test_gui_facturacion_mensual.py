@@ -100,6 +100,30 @@ def test_buscar_profesional_precarga_nombre_cuit_y_relacion(qtbot, conn):
     assert panel.combo_relacion.currentText() == "Profesional del espacio"
 
 
+def test_buscador_muestra_cuit_sin_guiones_pero_precarga_con_guiones(qtbot, conn):
+    """Bug real reportado por la clienta: "En el cuadro de búsqueda por
+    cuit... que se busque sin poner el guion, número de corrido. Hay un
+    efecto visual raro al buscar que antes no lo hacía... luego cuando
+    se selecciona va con guión" — el CUIT guardado (con guiones desde
+    esta ronda) rompía el tipeo de dígitos corridos contra el
+    desplegable buscable; la etiqueta de búsqueda lo muestra sin
+    guiones, pero la precarga sigue levantando el valor real (con
+    guiones) directo de la base."""
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27-36070691-0",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    indice = panel.combo_busqueda.findText("Gómez - CUIT 27360706910")
+    assert indice >= 0
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    assert panel.campo_cuit.text() == "27-36070691-0"
+
+
 def test_buscar_persona_precarga_nombre_cuit_y_su_propia_relacion(qtbot, conn):
     obtener_repositorio(conn, "PersonaFamilia").crear(
         Nombre="Paciente de Celeste", CUIT="20123456789", Relacion="Paciente de Celeste",
@@ -135,7 +159,10 @@ def test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda(qtbot, 
 
     personas = obtener_repositorio(conn, "PersonaFamilia").listar()
     assert any(p["Nombre"] == "Obra Social X" and p["CUIT"] == "30-12345678-5" for p in personas)
-    assert panel.combo_busqueda.findText("Obra Social X - CUIT 30-12345678-5") >= 0
+    # Pedido explícito de la clienta: el buscador muestra el CUIT SIN
+    # guiones (se busca "número de corrido") — con guiones solo al
+    # precargar desde acá (ver `_opciones_busqueda`).
+    assert panel.combo_busqueda.findText("Obra Social X - CUIT 30123456785") >= 0
 
 
 def test_agregar_a_base_captura_tambien_la_relacion(qtbot, conn, monkeypatch):
@@ -314,26 +341,60 @@ def test_filtros_de_ingreso_de_datos_ocultan_filas_que_no_coinciden(qtbot, conn)
     assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
 
     panel.filtro_cuit.clear()
-    panel.filtro_periodo.setText("2026-11")
+    indice = panel.filtro_periodo.findData("2026-11")
+    assert indice >= 0
+    panel.filtro_periodo.setCurrentIndex(indice)
     visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
     assert visibles.count(True) == 1
     assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Ana López"
 
 
+def test_filtro_de_periodo_solo_ofrece_los_periodos_ya_cargados(qtbot, conn):
+    """Pedido explícito de la clienta: "Que el filtro por período sea
+    con selector dentro de los períodos que ya están cargados en la
+    tabla, simular al selector de 'Estadísticas varias'"."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-10-05", NombreCompleto="Juan Pérez", Importe=1000)
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Ana López", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    periodos = [panel.filtro_periodo.itemText(i) for i in range(panel.filtro_periodo.count())]
+    assert periodos == ["Todos", "2026-11", "2026-10"]  # más reciente arriba, sin huecos inventados
+
+
+def test_filtro_de_periodo_se_actualiza_al_crear_un_registro_de_un_periodo_nuevo(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    assert panel.filtro_periodo.count() == 1  # solo "Todos"
+
+    panel.campo_fecha.setDate(panel.campo_fecha.date().addMonths(-1))
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.spin_importe.setValue(1000)
+    panel._crear()
+
+    assert panel.filtro_periodo.count() == 2
+
+
 def test_f5_en_ingreso_de_datos_resetea_los_filtros(qtbot, conn):
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-10-05", NombreCompleto="Juan Pérez", Importe=1000,
+    )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ingreso_datos
     panel.filtro_nombre.setText("algo")
     panel.filtro_cuit.setText("algo")
-    panel.filtro_periodo.setText("algo")
+    panel.filtro_periodo.setCurrentIndex(1)
 
     pantalla.pestanas.setCurrentWidget(panel)
     pantalla.reiniciar()
 
     assert panel.filtro_nombre.text() == ""
     assert panel.filtro_cuit.text() == ""
-    assert panel.filtro_periodo.text() == ""
+    assert panel.filtro_periodo.currentIndex() == 0
 
 
 def test_crear_sin_nombre_no_crea_nada(qtbot, conn):

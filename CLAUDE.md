@@ -2348,3 +2348,119 @@ tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/gui/
 pantallas/catalogos.py`, `app/gui/pantallas/control_pagos.py`) + los
 tres archivos de test.
 
+## Facturación mensual: "Ingreso de datos" — filtro de período con selector, botones sin recortar, búsqueda de CUIT sin guión
+
+Pedido explícito de la clienta, cuatro puntos sobre "Ingreso de datos":
+
+> "Que el filtro por período sea con selector dentro de los periodos
+> que ya están cargados en la tabla, simular al selector de
+> 'Estadísticas varias' dentro de 'Estadísticas' por ejemplo."
+>
+> "Achicá un poco la fuente si se puedo, o sacale un poco de margen
+> interno a los botones mejor si se puede para mantener el mismo
+> tamaño, con el objetivo de que se vean y aparezcan las etiquetas de
+> los mismos sin cortar."
+>
+> "En el cuadro de búsqueda por cuit de las dos solapas que se busque
+> sin poner el guion, número de corrido. Hay un efecto visual raro al
+> buscar que antes no lo hacía. Solo en la búsqueda que no haya que
+> poner el guión, luego cuando se selecciona va con guión."
+>
+> "Al ingresar el cuit a la BD ahi si tiene que ser con el formato con
+> guión."
+
+**Filtro de período con selector:** `filtro_periodo`
+(`_PanelIngresoDatos`, `app/gui/pantallas/facturacion_mensual.py`) pasa
+de `QLineEdit` a `QComboBox` — a diferencia de `_opciones_periodo`
+(`app/gui/pantallas/estadisticas.py`, el selector de "Estadísticas
+varias" que la clienta puso de referencia), que arma un RANGO
+CONTINUO desde el período más antiguo con datos hasta el actual
+(rellenando huecos), acá alcanza con los períodos que de verdad tienen
+algún registro cargado (`_repoblar_filtro_periodo`, nuevo — distinct de
+`Fecha[:7]` sobre `self._registros`) — se ajusta al pedido literal
+("dentro de los periodos que ya están cargados en la tabla"), sin
+inventar meses sin ningún movimiento real. Se repuebla en cada
+`actualizar()` (un registro nuevo puede sumar un período que todavía no
+estaba en la lista) conservando la selección vigente si ese período
+sigue estando; si no, cae a "Todos" (`_TODOS_LOS_PERIODOS`, mismo
+sentinel que el resto de "Filtros que solo afectan la visualización").
+F5 (`reiniciar()`) lo resetea a "Todos" igual que los otros dos
+filtros.
+
+**Botones "Agregar a la base"/"Editar de la base" sin recortar:**
+confirmado con `QFontMetrics` antes de tocar nada que el padding
+horizontal default de `botonSecundario` (16px por lado, `estilos.py`)
+no dejaba margen real a la mitad del ancho normal del botón
+(`_ANCHO_CAMPO // 2`, 120px) — el texto en negrita de "Editar de la
+base" mide ~96px, exactamente el ancho disponible con ese padding,
+cero margen. Se agrega `_ESTILO_BOTON_MEDIA_COLUMNA` (constante nueva,
+`"QPushButton#botonSecundario { padding: 8px 6px; }"`) aplicado con
+`setStyleSheet()` SOLO a esos dos botones puntuales — no a
+`estilos.py`: no es un cambio de alcance general, el resto de los
+botones del sistema sigue con el padding normal (confirmado: un
+`setStyleSheet()` por instancia solo pisa la propiedad que redefine,
+el resto de las reglas de `botonSecundario` — color, fondo, borde — se
+siguen heredando de la hoja de estilos de la app). Confirmado con
+capturas de pantalla (Qt offscreen) antes/después del cambio: las dos
+etiquetas entran completas.
+
+**Búsqueda de CUIT sin guión, selección con guión:** bug real
+reportado por la clienta — desde que el CUIT se guarda con guiones
+("XX-XXXXXXXX-X", ronda anterior), tipear los dígitos de corrido en
+`habilitar_busqueda_profesional` (combo buscable compartido de todo el
+sistema) dejaba de matchear en cuanto el tipeo cruzaba la posición del
+guión real en el texto mostrado — el "efecto visual raro" descripto.
+Investigado antes de tocar nada: el mecanismo de matching de ese
+widget (`_normalizar()`/`_rango_resaltado()` en
+`app/gui/widgets/selector_profesional.py`) depende de que `_normalizar`
+preserve la longitud carácter a carácter del texto ORIGINAL (así
+resalta en negrita la parte tipeada en el desplegable) — tocar esa
+función para sacar los guiones hubiera roto esa correspondencia
+posición a posición, en un widget compartido por todo el sistema y ya
+muy ajustado. Se descarta tocar `selector_profesional.py` por
+invasivo/riesgoso para un mecanismo transversal; el fix va en el
+origen del texto, no en el buscador: `_opciones_busqueda`
+(`facturacion_mensual.py`) arma la etiqueta de cada opción con el CUIT
+SIN guiones (`cuit_sin_guiones`, helper ya existente del botón de
+copiar al portapapeles) — "Lic. Ana Gómez - CUIT 27360706910" en vez de
+"...27-36070691-0" — así que tipear los dígitos de corrido vuelve a
+matchear sin importar dónde caería un guión. La precarga
+(`_precargar_desde_busqueda`) sigue leyendo `origen["CUIT"]` directo de
+la base, sin pasar por esta etiqueta — resuelve "luego cuando se
+selecciona va con guión" sin ningún cambio adicional: el campo CUIT del
+formulario sigue mostrando el valor real (con guiones) apenas se elige
+una opción del buscador.
+
+**CUIT en la BD con guión:** sin cambios — ya es el comportamiento
+desde la ronda de "CUIT: se guarda con guiones" (`normalizar_cuit`
+arma siempre "XX-XXXXXXXX-X" al guardar); este punto solo confirma que
+la etiqueta de búsqueda sin guiones (arriba) es puramente visual/de
+matching, no afecta en nada lo que se guarda ni lo que se sincroniza al
+origen (`_sincronizar_datos_con_origen` sigue escribiendo el valor con
+guiones tal cual quedó en `campo_cuit` tras `normalizar_cuit`).
+
+Tests nuevos/actualizados: `tests/test_gui_facturacion_mensual.py` —
+`test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda`
+(etiqueta esperada ahora sin guiones),
+`test_filtros_de_ingreso_de_datos_ocultan_filas_que_no_coinciden`/
+`test_f5_en_ingreso_de_datos_resetea_los_filtros` (adaptados a la API
+de `QComboBox` en vez de `QLineEdit`),
+`test_filtro_de_periodo_solo_ofrece_los_periodos_ya_cargados` (nuevo,
+confirma que solo aparecen los períodos con registros reales, más
+recientes primero), `test_filtro_de_periodo_se_actualiza_al_crear_un_
+registro_de_un_periodo_nuevo` (nuevo),
+`test_buscador_muestra_cuit_sin_guiones_pero_precarga_con_guiones`
+(nuevo, el caso central de este punto: busca "27360706910" en el
+desplegable y confirma que `campo_cuit` queda en "27-36070691-0" tras
+precargar). pyflakes limpio en `app/gui/pantallas/facturacion_
+mensual.py` y el archivo de test. Captura de pantalla (Qt offscreen)
+de "Ingreso de datos" confirmando el combo de período nuevo y los dos
+botones sin recortar antes de cerrar la ronda. Suite de `test_gui_
+facturacion_mensual.py`/`test_facturacion_mensual.py`: 85 passed;
+`test_catalogos.py`/`test_gui_control_pagos.py`/`test_control_pagos.
+py`/`test_profesionales.py`/`test_profesionales_negocio.py`/`test_
+migraciones.py`/`test_validaciones.py`: 372 passed, 1 failed — el 1 es
+el ya documentado de calibración de fuentes del sandbox
+(`test_pantalla_profesionales_botones_quedan_a_la_mitad_del_alto_
+default`), ajeno a esta ronda.
+

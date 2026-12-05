@@ -86,11 +86,22 @@ _ANCHO_CAMPO = 260
 _ANCHO_CAMPO_FILTRO = 180
 _FORMATO_FECHA = "ddd dd-MM-yyyy"
 
+# Pedido explícito de la clienta: "Agregar a la base"/"Editar de la
+# base" (a la mitad del ancho normal, `_ANCHO_CAMPO // 2`) no entraban
+# con el padding horizontal default de `botonSecundario` — se achica
+# SOLO para estos dos botones (no en `estilos.py`, no es un cambio de
+# alcance general), manteniendo el mismo ancho/alto fijo.
+_ESTILO_BOTON_MEDIA_COLUMNA = "QPushButton#botonSecundario { padding: 8px 6px; }"
+
 # Sentinel para "Todos" en el filtro de Titular (ver "Filtros que solo
 # afectan la visualización" en CLAUDE.md) — no se usa `None`, que es un
 # valor real posible para "sin origen" en otros combos del sistema, pero
 # acá alcanza con no mandarlo en el filtro (ver `listar_facturacion`).
 _TODOS_LOS_TITULARES = object()
+
+# Mismo criterio para el filtro de Período de "Ingreso de datos" — ver
+# `_PanelIngresoDatos._repoblar_filtro_periodo`.
+_TODOS_LOS_PERIODOS = object()
 
 
 def _campo_fecha_transferencia(conn: sqlite3.Connection) -> QDateEdit:
@@ -203,13 +214,26 @@ class _DialogoPersonaRapida(QDialog):
 
 
 def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
+    """Bug real reportado por la clienta: el CUIT se muestra SIN
+    guiones acá (`cuit_sin_guiones`) a propósito — el buscador
+    (`habilitar_busqueda_profesional`) filtra por cualquier parte del
+    texto tipeado, número corrido, sin tener que poner el guión; si el
+    texto tuviera guiones, tipear los dígitos de corrido dejaba de
+    matchear en cuanto el tipeo cruzaba la posición del guión real
+    ("efecto visual raro" — el desplegable perdía la coincidencia a
+    mitad de tipeo). El CUIT con guión sigue viniendo de la base tal
+    cual al precargar (`_precargar_desde_busqueda` lee `origen["CUIT"]`
+    directo, no esta etiqueta) — "luego cuando se selecciona va con
+    guión"."""
     opciones = [(None, "(elegir de la base)")]
     for p in obtener_repositorio(conn, "Profesional").listar():
         nombre = nombre_profesional_facturacion(p)
-        etiqueta = f"{nombre} - CUIT {p['CUIT']}" if p["CUIT"] else (nombre or f"Profesional #{p['IdProfesional']}")
+        cuit = cuit_sin_guiones(p["CUIT"])
+        etiqueta = f"{nombre} - CUIT {cuit}" if cuit else (nombre or f"Profesional #{p['IdProfesional']}")
         opciones.append((("Profesional", p["IdProfesional"]), etiqueta))
     for persona in obtener_repositorio(conn, "PersonaFamilia").listar():
-        etiqueta = f"{persona['Nombre']} - CUIT {persona['CUIT']}" if persona["CUIT"] else persona["Nombre"]
+        cuit = cuit_sin_guiones(persona["CUIT"])
+        etiqueta = f"{persona['Nombre']} - CUIT {cuit}" if cuit else persona["Nombre"]
         opciones.append((("PersonaFamilia", persona["IdPersonaFamilia"]), etiqueta))
     return opciones
 
@@ -265,14 +289,22 @@ class _PanelIngresoDatos(QWidget):
         # la mitad derecha suma "Editar de la base" (edita la
         # PersonaFamilia actualmente precargada por la búsqueda).
         fila_base = QHBoxLayout()
+        # Pedido explícito de la clienta: a la mitad del ancho normal
+        # de un botón, el padding horizontal default (16px) no deja
+        # lugar para el texto completo sin cortarlo — se achica SOLO
+        # acá (no en `estilos.py`: no es un cambio de alcance general)
+        # el padding horizontal, manteniendo el mismo ancho/alto de
+        # botón.
         self.boton_agregar_a_base = QPushButton("Agregar a la base")
         self.boton_agregar_a_base.setObjectName("botonSecundario")
         self.boton_agregar_a_base.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_agregar_a_base.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_agregar_a_base.clicked.connect(self._agregar_a_base)
         fila_base.addWidget(self.boton_agregar_a_base)
         self.boton_editar_de_base = QPushButton("Editar de la base")
         self.boton_editar_de_base.setObjectName("botonSecundario")
         self.boton_editar_de_base.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_editar_de_base.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_editar_de_base.clicked.connect(self._editar_de_base)
         fila_base.addWidget(self.boton_editar_de_base)
         layout.addLayout(fila_base)
@@ -363,10 +395,19 @@ class _PanelIngresoDatos(QWidget):
         self.filtro_cuit.textChanged.connect(self._aplicar_filtros)
         layout.addWidget(self.filtro_cuit)
 
-        layout.addWidget(_titulo_campo("Filtrar por período (yyyy-mm)"))
-        self.filtro_periodo = QLineEdit()
+        # Pedido explícito de la clienta: "Que el filtro por período sea
+        # con selector dentro de los períodos que ya están cargados en
+        # la tabla, simular al selector de 'Estadísticas varias'" — a
+        # diferencia de ese selector (que arma el rango COMPLETO desde
+        # el período más antiguo con datos, `_opciones_periodo` de
+        # `estadisticas.py`), acá alcanza con los períodos que de verdad
+        # tienen algún registro cargado (`_repoblar_filtro_periodo`,
+        # llamado en cada `actualizar()` — un registro nuevo puede sumar
+        # un período que todavía no estaba en la lista).
+        layout.addWidget(_titulo_campo("Filtrar por período"))
+        self.filtro_periodo = QComboBox()
         self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO)
-        self.filtro_periodo.textChanged.connect(self._aplicar_filtros)
+        self.filtro_periodo.currentIndexChanged.connect(self._aplicar_filtros)
         layout.addWidget(self.filtro_periodo)
 
         layout.addStretch(1)
@@ -629,7 +670,24 @@ class _PanelIngresoDatos(QWidget):
             )
             self.tabla.setItem(fila_idx, self._COL_IMPORTE, item_monto(registro["Importe"]))
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(registro["Estado"]))
+        self._repoblar_filtro_periodo()
         self._aplicar_filtros()
+
+    def _repoblar_filtro_periodo(self) -> None:
+        """Repuebla el combo con los períodos que de verdad tienen
+        algún registro cargado — un registro nuevo puede sumar un
+        período que todavía no estaba en la lista. Conserva la
+        selección vigente si ese período sigue estando (si ya no
+        queda ningún registro de ese período, cae a "Todos")."""
+        periodo_elegido = self.filtro_periodo.currentData() if self.filtro_periodo.count() else _TODOS_LOS_PERIODOS
+        self.filtro_periodo.blockSignals(True)
+        self.filtro_periodo.clear()
+        self.filtro_periodo.addItem("Todos", _TODOS_LOS_PERIODOS)
+        for periodo in sorted({r["Fecha"][:7] for r in self._registros if r["Fecha"]}, reverse=True):
+            self.filtro_periodo.addItem(periodo, periodo)
+        indice = self.filtro_periodo.findData(periodo_elegido)
+        self.filtro_periodo.setCurrentIndex(indice if indice >= 0 else 0)
+        self.filtro_periodo.blockSignals(False)
 
     def _aplicar_filtros(self) -> None:
         """Pedido explícito de la clienta: tres filtros (Nombre/CUIT/
@@ -639,20 +697,20 @@ class _PanelIngresoDatos(QWidget):
         Editar/Eliminar registro."""
         nombre = _normalizar_busqueda(self.filtro_nombre.text().strip())
         cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
-        periodo = self.filtro_periodo.text().strip()
+        periodo = self.filtro_periodo.currentData()
         for fila_idx, registro in enumerate(self._registros):
             coincide_nombre = nombre in _normalizar_busqueda(registro["NombreCompleto"] or "")
             coincide_cuit = cuit in (registro["CUIT"] or "").replace("-", "")
-            coincide_periodo = (registro["Fecha"] or "").startswith(periodo)
+            coincide_periodo = periodo is _TODOS_LOS_PERIODOS or (registro["Fecha"] or "")[:7] == periodo
             self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit and coincide_periodo))
 
     def reiniciar(self) -> None:
-        """F5: vuelve los tres filtros a vacío y el foco al principio
-        de la cadena — mismo criterio que el resto del sistema
-        (CLAUDE.md, "F5... reinicia desde cero")."""
+        """F5: vuelve los tres filtros a vacío/"Todos" y el foco al
+        principio de la cadena — mismo criterio que el resto del
+        sistema (CLAUDE.md, "F5... reinicia desde cero")."""
         self.filtro_nombre.clear()
         self.filtro_cuit.clear()
-        self.filtro_periodo.clear()
+        self.filtro_periodo.setCurrentIndex(0)
         self._aplicar_filtros()
         self.combo_busqueda.setFocus()
 
