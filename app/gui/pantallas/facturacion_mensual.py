@@ -288,12 +288,15 @@ class _PanelIngresoDatos(QWidget):
         self.boton_crear.setFixedWidth(_ANCHO_CAMPO)
         self.boton_crear.clicked.connect(self._crear)
         layout.addWidget(self.boton_crear)
-        self.boton_guardar_edicion = QPushButton("Guardar edición")
+        # Pedido explícito de la clienta: los nombres de los botones
+        # tienen que coincidir con lo que hacen ("Editar registro"/
+        # "Eliminar registro", en vez de "Guardar edición"/"Eliminar").
+        self.boton_guardar_edicion = QPushButton("Editar registro")
         self.boton_guardar_edicion.setObjectName("botonSecundario")
         self.boton_guardar_edicion.setFixedWidth(_ANCHO_CAMPO)
         self.boton_guardar_edicion.clicked.connect(self._guardar_edicion)
         layout.addWidget(self.boton_guardar_edicion)
-        self.boton_eliminar = QPushButton("Eliminar")
+        self.boton_eliminar = QPushButton("Eliminar registro")
         self.boton_eliminar.setObjectName("botonSecundario")
         self.boton_eliminar.setFixedWidth(_ANCHO_CAMPO)
         self.boton_eliminar.clicked.connect(self._eliminar)
@@ -308,6 +311,15 @@ class _PanelIngresoDatos(QWidget):
                 "Titular cuenta receptora", "Importe", "Estado",
             ],
         )
+        # Bug real reportado por la clienta: sin esto, un click en la
+        # tabla selecciona la CELDA tocada, no la fila entera — por lo
+        # que `selectionModel().selectedRows()` (`_seleccionar_fila`)
+        # nunca encontraba nada y "Editar registro"/"Eliminar registro"
+        # quedaban siempre deshabilitados. Mismo criterio que el resto
+        # de las tablas editables del sistema (`crud_generico.py`,
+        # `control_pagos.py`).
+        self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tabla.itemSelectionChanged.connect(self._seleccionar_fila)
         # Pedido explícito de la clienta: aprovechar el ancho disponible
         # de la pantalla — "Nombre completo"/"Titular cuenta receptora"

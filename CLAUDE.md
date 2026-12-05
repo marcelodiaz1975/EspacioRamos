@@ -2126,3 +2126,47 @@ offscreen) de las dos solapas confirmadas antes de cerrar la ronda —
 sort, columna nueva y acumulado ($ 2.500,00 sumando $ 1.000,00 +
 $ 1.500,00 del mismo CUIT) visualmente correctos.
 
+## Facturación mensual: "Ingreso de datos" — nombres de botones y bug de selección de fila
+
+Pedidos/reporte explícitos de la clienta:
+
+> "Agregame dos botones, uno que diga 'Editar registro' y otro
+> 'Eliminar registro' para las funciones que [tienen] el mismo nombre
+> de las etiquetas."
+>
+> "El botón actual que dice 'Eliminar' no hace nada, pincho en un
+> registro de la tabla y no se activa, ¿cuál sería la función del
+> mismo? Pincho en la tabla y selecciona celdas, no la fila entera por
+> otro lado."
+
+Los dos botones ya existían ("Guardar edición"/"Eliminar") — el pedido
+es renombrarlos para que el texto coincida con lo que hacen:
+`boton_guardar_edicion` → "Editar registro", `boton_eliminar` →
+"Eliminar registro" (las variables Python se dejan sin tocar, solo el
+texto visible).
+
+**Bug real** detrás del segundo reporte: la tabla de "Ingreso de datos"
+(`_PanelIngresoDatos.tabla`, `app/gui/pantallas/facturacion_mensual.py`)
+nunca configuraba `setSelectionBehavior(SelectRows)` — a diferencia de
+TODAS las demás tablas editables del sistema (`crud_generico.py`,
+`control_pagos.py`, que sí lo hacen) — así que un click real en una
+celda que no fuera la de la columna 0 seleccionaba solo esa celda, no
+la fila entera. `_seleccionar_fila` lee `tabla.selectionModel().
+selectedRows()`, que con una sola celda seleccionada (no toda la fila)
+queda vacío, así que nunca cargaba `self._id_seleccionado` ni
+habilitaba "Editar registro"/"Eliminar registro" — exactamente el
+síntoma reportado. Fix: `setSelectionBehavior(QTableWidget.
+SelectionBehavior.SelectRows)` + `setSelectionMode(QTableWidget.
+SelectionMode.SingleSelection)` al armar la tabla, mismo criterio que
+el resto del sistema.
+
+Tests nuevos: `tests/test_gui_facturacion_mensual.py`
+(`test_botones_editar_y_eliminar_registro_tienen_nombres_acordes_a_su_
+funcion`; `test_tabla_selecciona_la_fila_entera_no_solo_la_celda_
+tocada` — simula un click real con `QTest.mouseClick` sobre una celda
+del medio de la fila, no la columna 0, y confirma que la fila entera
+queda seleccionada y los dos botones se habilitan). pyflakes limpio en
+los dos archivos tocados. Suite de `test_gui_facturacion_mensual.py`:
+36 passed. Captura de pantalla (Qt offscreen, click simulado)
+confirmada antes de cerrar.
+

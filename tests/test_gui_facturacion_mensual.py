@@ -1,6 +1,8 @@
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QInputDialog, QMessageBox
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QInputDialog, QMessageBox, QTableWidget
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
@@ -161,6 +163,46 @@ def test_crear_con_importe_cero_no_crea_nada(qtbot, conn):
     panel._crear()
 
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_botones_editar_y_eliminar_registro_tienen_nombres_acordes_a_su_funcion(qtbot, conn):
+    """Pedido explícito de la clienta: los botones de "Ingreso de datos"
+    pasan a llamarse "Editar registro"/"Eliminar registro" (antes
+    "Guardar edición"/"Eliminar")."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.boton_guardar_edicion.text() == "Editar registro"
+    assert panel.boton_eliminar.text() == "Eliminar registro"
+
+
+def test_tabla_selecciona_la_fila_entera_no_solo_la_celda_tocada(qtbot, conn):
+    """Bug real reportado por la clienta: "El botón actual que dice
+    'Eliminar' no hace nada, pincho en un registro de la tabla y no se
+    activa... Pincho en la tabla y selecciona celdas, no la fila
+    entera" — sin `SelectionBehavior.SelectRows`, un click de verdad en
+    una celda del medio de la tabla solo seleccionaba esa celda, así que
+    `selectedRows()` (`_seleccionar_fila`) nunca encontraba nada."""
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.tabla.selectionBehavior() == QTableWidget.SelectionBehavior.SelectRows
+    assert not panel.boton_eliminar.isEnabled()
+
+    # Click real en una celda del medio de la fila (no la columna 0) —
+    # con SelectRows, eso selecciona la fila entera.
+    posicion = panel.tabla.visualItemRect(panel.tabla.item(0, panel._COL_NOMBRE)).center()
+    QTest.mouseClick(panel.tabla.viewport(), Qt.MouseButton.LeftButton, pos=posicion)
+
+    assert len(panel.tabla.selectionModel().selectedRows()) == 1
+    assert panel.boton_eliminar.isEnabled()
+    assert panel.boton_guardar_edicion.isEnabled()
 
 
 def test_seleccionar_fila_carga_el_formulario_y_habilita_editar_eliminar(qtbot, conn):
