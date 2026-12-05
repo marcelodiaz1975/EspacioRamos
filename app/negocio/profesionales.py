@@ -94,6 +94,15 @@ def opciones_tratamiento(conn: sqlite3.Connection, id_profesion: int | None, sex
 
 
 def normalizar_cuit(texto: str) -> str:
-    """Sección 3.4: "CUIT (formato XX-XXXXXXXX-X, almacenado sin
-    guiones)" — se tipea con el formato habitual y se guarda limpio."""
-    return texto.replace("-", "").replace(" ", "")
+    """Pedido explícito de la clienta: "quiero que se ingrese el CUIT
+    con o sin guiones, que el sistema interprete que es lo mismo...
+    que luego cuando termine lo guarde con guiones" — a diferencia del
+    criterio original de sección 3.4 ("almacenado sin guiones"), ahora
+    se arma siempre en formato "XX-XXXXXXXX-X" a partir de los dígitos
+    tipeados (con o sin guiones/espacios, da lo mismo). Si no son
+    exactamente 11 dígitos, se devuelve tal cual sin armar guiones —
+    `es_cuit_valido` lo rechaza con el formato esperado."""
+    solo_digitos = texto.replace("-", "").replace(" ", "")
+    if len(solo_digitos) != 11 or not solo_digitos.isdigit():
+        return solo_digitos
+    return f"{solo_digitos[:2]}-{solo_digitos[2:10]}-{solo_digitos[10:]}"

@@ -982,3 +982,15 @@ def test_personas_editar_con_listado_facturacion_tildado_abre_habilitado_y_carga
     assert dialogo._entradas["IncluirListadoFacturacion"].isChecked() is True
     assert dialogo._entradas["PeriodoAListar"].currentData() == "Actual"
     assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == "Honorarios período {mm-yyyy}"
+
+
+def test_personas_tiene_el_campo_disponible_para_afectacion_destildado_por_defecto(qtbot, conn):
+    """Pedido explícito de la clienta (Control de pagos): "a una
+    persona que es un paciente de Celeste... no tendría que ofrecerme
+    asignarle alguna afectación"."""
+    pantalla = catalogos.pantalla_personas_familia(conn)
+    qtbot.addWidget(pantalla)
+    assert "DisponibleParaAfectacion" in {campo.nombre for campo in pantalla.campos}
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    assert dialogo._entradas["DisponibleParaAfectacion"].isChecked() is False

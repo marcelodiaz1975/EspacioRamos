@@ -1028,6 +1028,13 @@ CREATE TABLE IF NOT EXISTS PersonaFamilia (
     IncluirListadoFacturacion INTEGER NOT NULL DEFAULT 0,
     PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')),
     ConceptoAFacturar TEXT,
+    -- Control de pagos (pedido explícito de la clienta): no toda
+    -- PersonaFamilia tiene que poder recibir una Afectación de "Persona"
+    -- en un Concepto — solo Marcelo/Celeste (las dos originales de este
+    -- catálogo) tienen sentido ahí; un paciente de Celeste, una obra
+    -- social, etc. (sumados después para Facturación mensual) no. Default
+    -- apagado — se habilita a mano por fila (catálogo "Personas").
+    DisponibleParaAfectacion INTEGER NOT NULL DEFAULT 0,
     CampoLibre1 TEXT,
     CampoLibre2 TEXT,
     CampoLibre3 TEXT

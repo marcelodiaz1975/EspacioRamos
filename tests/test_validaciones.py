@@ -54,7 +54,14 @@ def test_es_cuit_valido_acepta_11_digitos():
     assert es_cuit_valido("20123456789") is True
 
 
-@pytest.mark.parametrize("texto", ["20-12345678-9", "2012345678", "201234567890", "abc12345678", ""])
+def test_es_cuit_valido_acepta_con_guiones():
+    """Pedido explícito de la clienta: el CUIT se guarda con guiones
+    ("XX-XXXXXXXX-X") — `es_cuit_valido` tiene que aceptar el resultado
+    YA normalizado con guiones, no solo el texto crudo tipeado."""
+    assert es_cuit_valido("20-12345678-9") is True
+
+
+@pytest.mark.parametrize("texto", ["2012345678", "201234567890", "abc12345678", ""])
 def test_es_cuit_valido_rechaza_formatos_invalidos(texto):
     assert es_cuit_valido(texto) is False
 

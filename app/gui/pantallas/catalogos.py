@@ -651,6 +651,13 @@ def pantalla_personas_familia(conn: sqlite3.Connection, *, anidado: bool = False
             opciones=opciones_lista("RelacionFacturacionMensual"), combo_editable=True,
         ),
         *campos_incluir_listado_facturacion(),
+        # Pedido explícito de la clienta (Control de pagos): "a una
+        # persona que es un paciente de Celeste... no tendría que
+        # ofrecerme asignarle alguna afectación" — por defecto apagado
+        # (`schema.sql`), se prende a mano por persona acá; filtra el
+        # combo de "Persona" de Afectación (`control_pagos._opciones_
+        # persona_familia`).
+        Campo("DisponibleParaAfectacion", "Disponible para afectación", tipo="booleano"),
         *campos_libres(conn),
     ]
     return PantallaCRUD(

@@ -2170,3 +2170,181 @@ los dos archivos tocados. Suite de `test_gui_facturacion_mensual.py`:
 36 passed. Captura de pantalla (Qt offscreen, click simulado)
 confirmada antes de cerrar.
 
+## CUIT: se guarda con guiones (todo el sistema)
+
+Pedido explícito de la clienta:
+
+> "En la solapa de profesionales el formato es '00-00000000-0', quiero
+> que se ingrese el CUIT con o sin guiones, que el sistema interprete
+> que es lo mismo, tiene que validar que son 11 dígitos numéricos nada
+> más. Y que luego cuando termine lo guarde con guiones. De esa manera
+> también lo tiene que mostrar en las tablas del formulario de
+> facturación, con guiones."
+
+`normalizar_cuit` (`app.negocio.profesionales`, sección 3.4) cambia de
+criterio: antes guardaba el CUIT SIN guiones; ahora arma siempre
+"XX-XXXXXXXX-X" a partir de los dígitos tipeados (con o sin guiones/
+espacios, da lo mismo) — si no son exactamente 11 dígitos, devuelve el
+texto tal cual sin armar nada, para que `es_cuit_valido` (`app.negocio.
+validaciones`) lo siga rechazando con el formato esperado. `es_cuit_
+valido` pasa a ser agnóstico a los guiones (saca `-`/espacios antes de
+contar dígitos) — necesario porque `crud_generico.Campo` corre
+`normalizar` ANTES que `validador`, así que tiene que aceptar el
+resultado YA con guiones. Como el CUIT ya se guarda con guiones en la
+base, las tablas de Facturación mensual (que muestran la columna tal
+cual) lo reflejan solas, sin ningún cambio de formato adicional.
+
+Migración nueva `_formatear_cuits_con_guiones` (`app/db/migraciones.py`)
+reformatea una sola vez cualquier CUIT ya guardado sin guiones en las
+tres tablas que lo usan (`Profesional`/`PersonaFamilia`/
+`RegistroFacturacionMensual`) — probada contra una copia de la base
+real de la clienta (adjuntada para esta ronda) antes de darla por
+buena: sus ~70 profesionales con CUIT pasan de "27360706910" a
+"27-36070691-0", etc., sin tocar los que ya estaban vacíos.
+
+Tests nuevos: `tests/test_profesionales_negocio.py` (`normalizar_cuit`
+en sus cuatro casos: con guiones ya armados, con espacios, sin nada,
+inválido); `tests/test_profesionales.py`
+(`test_cuit_se_normaliza_al_guardar`, actualizado); `tests/test_
+migraciones.py` (`test_aplicar_migraciones_formatea_cuits_ya_guardados_
+sin_guiones`, `test_aplicar_migraciones_es_idempotente_para_cuit_con_
+guiones`). pyflakes limpio en `app/negocio/profesionales.py`/
+`validaciones.py`/`app/db/migraciones.py` y los tres archivos de test.
+
+## Facturación mensual: Ingreso de datos — foco, sincronización de CUIT/Relación, filtros y "Editar de la base"
+
+Pedidos explícitos de la clienta, todos sobre "Ingreso de datos":
+
+> "Cuando creo un registro quiero que luego vuelva el foco al inicio de
+> la cadena." — `_crear()` llama `self.combo_busqueda.setFocus()` al
+> final, después del cartel de éxito.
+>
+> "Desde esa solapa a un profesional que no tenía el CUIT cargado ni la
+> condición fiscal, creo que me memorizó la condición fiscal pero no el
+> CUIT. Cuando pasa eso lo tiene que incorporar a la base de datos." —
+> bug real: `_sincronizar_condicion_fiscal_con_origen` (ronda anterior)
+> solo escribía de vuelta `CondicionFiscal`. Se generaliza a
+> `_sincronizar_datos_con_origen(valores)`, que además escribe CUIT
+> (cualquier tipo de origen) y, para una PersonaFamilia, también
+> Relación.
+>
+> "Empecé a cargar un paciente de Celeste, completé que era un paciente
+> de Celeste pero no lo memorizó." — mismo bug, confirmado contra la
+> base real de la clienta (PersonaFamilia #3 "Noelia Vanesa Bagnato":
+> CUIT y Condición fiscal ya cargados por la sincronización de la ronda
+> anterior, pero `Relacion` seguía en NULL) — se resuelve con el mismo
+> fix de arriba (Relación es un campo propio de `PersonaFamilia`, a
+> diferencia de un Profesional, que siempre es "Profesional del
+> espacio" — por eso Relación solo se sincroniza para ese tipo).
+>
+> "Agregame tres filtros abajo de los botones, Nombre, Cuit, Período
+> (en formato (yyyy-mm))." — `filtro_nombre`/`filtro_cuit`/`filtro_
+> periodo` (debajo de Crear/Editar registro/Eliminar registro),
+> `_aplicar_filtros()` oculta filas de la tabla (`setRowHidden`, mismo
+> criterio que "Filtros que solo afectan la visualización") sin tocar
+> qué registro está seleccionado para editar/eliminar. CUIT compara
+> sin guiones de los dos lados (para que no importe cómo se tipeó el
+> filtro); Período compara por prefijo contra la Fecha real ("yyyy-mm"
+> guardado, no el texto mostrado).
+>
+> "Al poner F5 devuelve a todos los filtros a su estado natural." —
+> `_PanelIngresoDatos` no tenía `reiniciar()` hasta esta ronda (nunca
+> hizo falta, sin filtros propios) — se suma, limpia los tres filtros y
+> devuelve el foco al principio de la cadena (mismo criterio F5 de
+> CLAUDE.md).
+
+> "Una de dos, o se carga la relación con la carga del registro y/o
+> también con el botón 'Agregar a la base' se crea uno teniendo en
+> cuenta el campo de la relación también." — se hacen las DOS cosas:
+> la sincronización de arriba, y además `_DialogoAgregarPersonaRapido`
+> (renombrado `_DialogoPersonaRapida`, ver abajo) suma un cuarto campo
+> Relación.
+>
+> "Que el botón renombrado 'Agregar a la base' permanezca desde el
+> margen izquierdo hasta la mitad de la columna, a la par de ese botón,
+> desde la mitad hasta el margen derecho agregá otro que diga 'Editar
+> de la base'. Ese botón edita en una persona existente alguno de esos
+> campos y lo memoriza." — `_DialogoAgregarPersonaRapido` se generaliza
+> a `_DialogoPersonaRapida(conn, persona=None, parent=None)`: sin
+> `persona` crea (modo "Agregar a la base", como antes); con una
+> `PersonaFamilia` existente, precarga sus cuatro campos y `guardar()`
+> actualiza en vez de crear (modo "Editar de la base"). Los dos botones
+> quedan en un `QHBoxLayout` a `_ANCHO_CAMPO // 2` cada uno. "Editar de
+> la base" edita la PersonaFamilia actualmente precargada por la
+> búsqueda (`self._origen_precargado`) — si no hay ninguna elegida, o
+> si lo elegido es un Profesional (se edita desde su propia ficha, no
+> desde acá), avisa en vez de actuar.
+
+Bug encontrado y arreglado al escribir el test de "Editar de la base":
+`combo_busqueda.findData(("PersonaFamilia", id))` no encontraba nunca
+la fila recién editada — `_repoblar_busqueda()` arma tuplas `(tipo, id)`
+NUEVAS cada vez (`_opciones_busqueda`), y la comparación de `QVariant`
+de PySide6 para un objeto Python genérico (una tupla) es por identidad,
+no por igualdad, así que una tupla nueva con el mismo contenido nunca
+"encuentra" la vieja. Se reemplaza por una búsqueda manual
+(`itemData(i) == dato`, comparación en Python, no en Qt) — confirmado
+con un script aislado antes de aplicar el fix.
+
+Pedidos explícitos sobre "Listado por período":
+
+> "Agregame el filtro de CUIT también antes del botón en la solapa del
+> listado." — `filtro_cuit` nuevo en la fila de filtros existente
+> (Período/Titular/CUIT/Exportar a PDF), mismo criterio visual-only
+> (`setRowHidden`) que el resto de los filtros de esta pantalla. F5
+> (`reiniciar()`) lo limpia también.
+
+Tests nuevos: `tests/test_gui_facturacion_mensual.py` (14: foco tras
+Crear, sincronización de CUIT con un Profesional, sincronización de
+Relación con una PersonaFamilia, Profesional no intenta sincronizar
+Relación —no tiene esa columna—, los tres filtros de Ingreso de datos
+en sus tres casos, F5 los resetea, filtro de CUIT de Listado + F5 lo
+resetea, split de botones Agregar/Editar de la base, Agregar a la base
+captura Relación, Editar de la base sin persona elegida avisa sin
+romper, Editar de la base actualiza y refresca el formulario).
+pyflakes limpio. Captura de pantalla (Qt offscreen, creación real de
+un registro) confirmando CUIT con guiones, foco de vuelta en el
+buscador, y los botones/filtros nuevos.
+
+## Control de pagos: "Disponible para afectación" (no cualquier Persona puede recibir una Afectación)
+
+Pedido explícito de la clienta:
+
+> "Veo que si agrego personas me las ofrece para asignarles afectación,
+> en realidad hasta ahora yo tengo a Marcelo y a Celeste como para
+> asignarle afectación de algo, a una persona que es un paciente de
+> Celeste obviamente no tendría que ofrecerme asignarle alguna
+> afectación de algo que corresponde a mi familia. Fijate como podríamos
+> salvar esto para que determinar a que personas solo se le puede dar
+> afectación, o bien a que personas no se les puede dar afectación."
+
+`PersonaFamilia.DisponibleParaAfectacion` (columna nueva, booleano,
+default apagado) — check nuevo "Disponible para afectación" en el
+catálogo "Personas" (`app/gui/pantallas/catalogos.py`, mecanismo 100%
+genérico ya existente, sin clase nueva). `_opciones_persona_familia`
+(`app/gui/pantallas/control_pagos.py`, arma el combo de "Persona" al
+elegir Afectación "Persona" en un Concepto) filtra a solo las marcadas
+— cualquier otra (un paciente de Celeste, una obra social, etc.) deja
+de ofrecerse.
+
+Migración nueva `_marcar_personas_ya_afectadas_como_disponibles`
+(`app/db/migraciones.py`) prende el check para cualquier
+`PersonaFamilia` que YA tenga un `ConceptoControlPago` con
+`TipoAfectacion='Persona'` apuntándole — sin esto, una base ya en uso
+(ej. Marcelo/Celeste con conceptos reales ya cargados) perdería esas
+Afectaciones del combo. Confirmado contra la base real de la clienta:
+Marcelo/Celeste (únicos con conceptos reales) quedan disponibles;
+"Noelia Vanesa Bagnato" (paciente de Celeste, sin ningún concepto)
+queda afuera — exactamente el comportamiento pedido, sin necesidad de
+que la clienta tenga que tildar nada a mano después de actualizar.
+
+Tests nuevos: `tests/test_catalogos.py`
+(`test_personas_tiene_el_campo_disponible_para_afectacion_destildado_
+por_defecto`); `tests/test_gui_control_pagos.py`
+(`test_opciones_persona_familia_excluye_las_no_disponibles_para_
+afectacion`); `tests/test_migraciones.py` (`test_aplicar_migraciones_
+marca_disponible_para_afectacion_a_personas_ya_usadas`, el caso real
+Marcelo/Celeste/Noelia). pyflakes limpio en los cuatro archivos
+tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/gui/
+pantallas/catalogos.py`, `app/gui/pantallas/control_pagos.py`) + los
+tres archivos de test.
+

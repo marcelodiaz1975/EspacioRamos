@@ -46,8 +46,23 @@ def test_agregar_a_base_queda_debajo_del_combo_de_busqueda(qtbot, conn):
     panel = pantalla.panel_ingreso_datos
 
     assert panel.boton_agregar_a_base.y() > panel.combo_busqueda.y()
-    # Misma columna (mismo "x"), no al costado.
-    assert panel.boton_agregar_a_base.x() == panel.combo_busqueda.x()
+
+
+def test_agregar_y_editar_de_base_quedan_a_la_misma_altura_mitad_y_mitad(qtbot, conn):
+    """Pedido explícito de la clienta: "Que el botón renombrado
+    'Agregar a la base' permanezca desde el margen izquierdo hasta la
+    mitad de la columna, a la par de ese botón, desde la mitad hasta el
+    margen derecho agregá otro que diga 'Editar de la base'"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    panel = pantalla.panel_ingreso_datos
+
+    assert panel.boton_agregar_a_base.text() == "Agregar a la base"
+    assert panel.boton_editar_de_base.text() == "Editar de la base"
+    assert panel.boton_agregar_a_base.y() == panel.boton_editar_de_base.y()
+    assert panel.boton_editar_de_base.x() > panel.boton_agregar_a_base.x()
+    assert panel.boton_agregar_a_base.width() == panel.boton_editar_de_base.width()
 
 
 def test_tabla_de_ingreso_de_datos_queda_a_la_derecha_del_formulario(qtbot, conn):
@@ -104,14 +119,14 @@ def test_buscar_persona_precarga_nombre_cuit_y_su_propia_relacion(qtbot, conn):
 
 
 def test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda(qtbot, conn, monkeypatch):
-    from app.gui.pantallas.facturacion_mensual import _DialogoAgregarPersonaRapido
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
 
     def _exec_falso(self):
         self.campo_nombre.setText("Obra Social X")
         self.campo_cuit.setText("30123456785")
         return self.DialogCode.Accepted
 
-    monkeypatch.setattr(_DialogoAgregarPersonaRapido, "exec", _exec_falso)
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ingreso_datos
@@ -119,8 +134,65 @@ def test_agregar_a_base_crea_persona_y_la_deja_disponible_en_la_busqueda(qtbot, 
     panel._agregar_a_base()
 
     personas = obtener_repositorio(conn, "PersonaFamilia").listar()
-    assert any(p["Nombre"] == "Obra Social X" and p["CUIT"] == "30123456785" for p in personas)
-    assert panel.combo_busqueda.findText("Obra Social X - CUIT 30123456785") >= 0
+    assert any(p["Nombre"] == "Obra Social X" and p["CUIT"] == "30-12345678-5" for p in personas)
+    assert panel.combo_busqueda.findText("Obra Social X - CUIT 30-12345678-5") >= 0
+
+
+def test_agregar_a_base_captura_tambien_la_relacion(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "o se carga la relación con la
+    carga del registro y/o también con el botón 'Agregar a la base' se
+    crea uno teniendo en cuenta el campo de la relación también"."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    def _exec_falso(self):
+        self.campo_nombre.setText("Obra Social Y")
+        self.combo_relacion.setCurrentText("Paciente de Celeste")
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    panel._agregar_a_base()
+
+    personas = obtener_repositorio(conn, "PersonaFamilia").listar()
+    assert any(p["Nombre"] == "Obra Social Y" and p["Relacion"] == "Paciente de Celeste" for p in personas)
+
+
+def test_editar_de_base_sin_persona_elegida_avisa(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    panel._editar_de_base()  # no debe lanzar ninguna excepción sin origen precargado
+
+
+def test_editar_de_base_actualiza_la_persona_existente(qtbot, conn, monkeypatch):
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Obra Social Z", CUIT="30123456785", Relacion="Paciente de Celeste",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Obra Social Z - CUIT 30123456785")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    def _exec_falso(self):
+        assert self._persona["IdPersonaFamilia"] == id_persona
+        self.campo_nombre.setText("Obra Social Z (renombrada)")
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+
+    panel._editar_de_base()
+
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["Nombre"] == "Obra Social Z (renombrada)"
+    assert panel.campo_nombre.text() == "Obra Social Z (renombrada)"
 
 
 def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
@@ -138,9 +210,130 @@ def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
     registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
     assert len(registros) == 1
     assert registros[0]["NombreCompleto"] == "Juan Pérez"
-    assert registros[0]["CUIT"] == "20123456789"
+    assert registros[0]["CUIT"] == "20-12345678-9"
     assert registros[0]["Estado"] == "Pendiente"
     assert panel.campo_nombre.text() == ""
+
+
+def test_crear_devuelve_el_foco_al_combo_de_busqueda(qtbot, conn):
+    """Pedido explícito de la clienta: "Cuando creo un registro quiero
+    que luego vuelva el foco al inicio de la cadena"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    pantalla.show()
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    qtbot.waitUntil(lambda: panel.combo_busqueda.hasFocus())
+
+
+def test_crear_sincroniza_cuit_con_profesional_de_origen(qtbot, conn):
+    """Bug real reportado por la clienta: "a un profesional que no
+    tenía el CUIT cargado ni la condición fiscal, creo que me memorizó
+    la condición fiscal pero no el CUIT. Cuando pasa eso lo tiene que
+    incorporar a la base de datos"."""
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Gómez")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+    panel.campo_cuit.setText("20123456789")
+    panel.combo_condicion_fiscal.setCurrentText("Monotributo")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_prof)
+    assert profesional["CUIT"] == "20-12345678-9"
+    assert profesional["CondicionFiscal"] == "Monotributo"
+
+
+def test_crear_sincroniza_relacion_con_persona_familia_de_origen(qtbot, conn):
+    """Bug real reportado por la clienta: "Empecé a cargar un paciente
+    de Celeste, completé que era un paciente de Celeste pero no lo
+    memorizó"."""
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(Nombre="Noelia Vanesa Bagnato")
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Noelia Vanesa Bagnato")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+    panel.combo_relacion.setCurrentText("Paciente de Celeste")
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["Relacion"] == "Paciente de Celeste"
+
+
+def test_crear_no_sincroniza_relacion_de_un_profesional(qtbot, conn):
+    """La Relación de un Profesional es siempre fija ("Profesional del
+    espacio"), nunca un dato propio de la ficha — `Profesional` ni
+    siquiera tiene esa columna, así que escribirla de vuelta ahí
+    rompería con un error de SQLite ("no such column")."""
+    obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Gómez")
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Gómez")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()  # no debe lanzar ninguna excepción por intentar escribir Relacion en Profesional
+
+
+def test_filtros_de_ingreso_de_datos_ocultan_filas_que_no_coinciden(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregame tres filtros abajo de
+    los botones, Nombre, Cuit, Período (en formato (yyyy-mm))"."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-10-05", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Ana López", CUIT="27-12345678-3", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    assert panel.tabla.rowCount() == 2
+
+    panel.filtro_nombre.setText("juan")  # sin distinguir mayúsculas/acentos
+
+    visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
+    assert visibles.count(True) == 1
+    assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
+
+    panel.filtro_nombre.clear()
+    panel.filtro_cuit.setText("20123456789")  # sin guiones, tiene que interpretarlo igual
+    visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
+    assert visibles.count(True) == 1
+    assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
+
+    panel.filtro_cuit.clear()
+    panel.filtro_periodo.setText("2026-11")
+    visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
+    assert visibles.count(True) == 1
+    assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Ana López"
+
+
+def test_f5_en_ingreso_de_datos_resetea_los_filtros(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.filtro_nombre.setText("algo")
+    panel.filtro_cuit.setText("algo")
+    panel.filtro_periodo.setText("algo")
+
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    assert panel.filtro_nombre.text() == ""
+    assert panel.filtro_cuit.text() == ""
+    assert panel.filtro_periodo.text() == ""
 
 
 def test_crear_sin_nombre_no_crea_nada(qtbot, conn):
@@ -591,6 +784,7 @@ def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
     panel.combo_periodo.setCurrentIndex(1)
     indice_celeste = panel.combo_titular.findText("Celeste - CA Banco Macro")
     panel.combo_titular.setCurrentIndex(indice_celeste)
+    panel.filtro_cuit.setText("20123456789")
 
     # F5 solo reinicia la solapa ACTIVA (CLAUDE.md) — se para en "Listado
     # por período" antes de disparar `reiniciar()` de la pantalla entera.
@@ -599,3 +793,27 @@ def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
 
     assert panel.combo_periodo.currentIndex() == 0
     assert panel.combo_titular.currentIndex() == 0
+    assert panel.filtro_cuit.text() == ""
+
+
+def test_filtro_cuit_de_listado_oculta_filas_que_no_coinciden(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregame el filtro de CUIT
+    también antes del botón en la solapa del listado"."""
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000,
+    )
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-11", NombreCompleto="Ana López", CUIT="27-12345678-3", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.tabla.rowCount() == 2
+
+    panel.filtro_cuit.setText("20123456789")  # sin guiones, tiene que interpretarlo igual
+
+    ocultas = [panel.tabla.isRowHidden(fila) for fila in range(panel.tabla.rowCount())]
+    assert ocultas.count(False) == 1
+    fila_visible = ocultas.index(False)
+    assert panel.tabla.item(fila_visible, panel._COL_NOMBRE).text() == "Juan Pérez"

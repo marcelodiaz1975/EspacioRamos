@@ -1345,6 +1345,88 @@ def test_aplicar_migraciones_es_idempotente_para_relacion_paciente_de_celeste(tm
     conn.close()
 
 
+# ------------------------------------------------------- CUIT con guiones
+
+def test_aplicar_migraciones_formatea_cuits_ya_guardados_sin_guiones(tmp_path):
+    """Pedido explícito de la clienta: el CUIT pasa a guardarse con
+    guiones ("XX-XXXXXXXX-X") — cualquiera ya guardado SIN guiones (el
+    criterio de antes de esta ronda) se reformatea una sola vez."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_prof = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido, CUIT) VALUES ('R', 'Gómez', '20123456789')"
+    ).lastrowid
+    id_persona = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, CUIT) VALUES ('Obra Social X', '27123456783')"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO RegistroFacturacionMensual (Fecha, NombreCompleto, CUIT, Importe, Estado) "
+        "VALUES ('2026-09-10', 'Juan Pérez', '30123456785', 1000, 'Pendiente')"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    assert conn.execute(
+        "SELECT CUIT FROM Profesional WHERE IdProfesional = ?", (id_prof,),
+    ).fetchone()["CUIT"] == "20-12345678-9"
+    assert conn.execute(
+        "SELECT CUIT FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,),
+    ).fetchone()["CUIT"] == "27-12345678-3"
+    assert conn.execute(
+        "SELECT CUIT FROM RegistroFacturacionMensual",
+    ).fetchone()["CUIT"] == "30-12345678-5"
+    conn.close()
+
+
+def test_aplicar_migraciones_es_idempotente_para_cuit_con_guiones(tmp_path):
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_prof = conn.execute(
+        "INSERT INTO Profesional (CategoriaProfesional, Apellido, CUIT) VALUES ('R', 'Gómez', '20123456789')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+    aplicar_migraciones(conn)
+
+    assert conn.execute(
+        "SELECT CUIT FROM Profesional WHERE IdProfesional = ?", (id_prof,),
+    ).fetchone()["CUIT"] == "20-12345678-9"
+    conn.close()
+
+
+# ----------------------------------------------- Control de pagos: "Disponible para afectación"
+
+def test_aplicar_migraciones_marca_disponible_para_afectacion_a_personas_ya_usadas(tmp_path):
+    """Pedido explícito de la clienta: "a una persona que es un
+    paciente de Celeste... no tendría que ofrecerme asignarle alguna
+    afectación" — una base vieja con un Concepto YA apuntando a una
+    PersonaFamilia (típicamente Marcelo/Celeste) no puede perder esa
+    Afectación ya cargada."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_marcelo = conn.execute("INSERT INTO PersonaFamilia (Nombre) VALUES ('Marcelo')").lastrowid
+    id_paciente = conn.execute("INSERT INTO PersonaFamilia (Nombre) VALUES ('Paciente de Celeste')").lastrowid
+    conn.execute(
+        "INSERT INTO ConceptoControlPago (Nombre, TipoAfectacion, IdPersonaFamilia) "
+        "VALUES ('Monotributo Marcelo', 'Persona', ?)", (id_marcelo,),
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    marcelo = conn.execute(
+        "SELECT DisponibleParaAfectacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_marcelo,),
+    ).fetchone()
+    paciente = conn.execute(
+        "SELECT DisponibleParaAfectacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_paciente,),
+    ).fetchone()
+    assert marcelo["DisponibleParaAfectacion"] == 1
+    assert paciente["DisponibleParaAfectacion"] == 0
+    conn.close()
+
+
 # --------------------------------------------------------------- reversión de "saldos cruzados"
 #
 # Pedido explícito de la clienta (ver CLAUDE.md, caso Vanesa Moreno): la

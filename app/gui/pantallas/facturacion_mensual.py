@@ -14,9 +14,11 @@ Dos solapas:
   PersonaFamilia en un solo desplegable; elegir una opción solo PRECARGA
   Nombre/CUIT (y, para un Profesional, "Profesional del espacio" en
   Relación) — el registro que se crea queda en su propia tabla, sin
-  ninguna referencia de vuelta. "Agregar nuevo a la base" da de alta una
-  PersonaFamilia rápida (Nombre/CUIT/Condición fiscal) sin salir de esta
-  pantalla, para el caso "CUIT que no está cargado todavía".
+  ninguna referencia de vuelta (salvo por "Crear", que además escribe de
+  vuelta al origen elegido — ver `_sincronizar_datos_con_origen`).
+  "Agregar a la base"/"Editar de la base" dan de alta o editan una
+  PersonaFamilia (Nombre/CUIT/Condición fiscal/Relación,
+  `_DialogoPersonaRapida`) sin salir de esta pantalla.
 
 - "Listado por período" (`_PanelListadoPorPeriodo`): todo lo de
   `listar_facturacion` para el período elegido (actual/anterior,
@@ -52,6 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.gui.crud_generico import _normalizar_busqueda
 from app.gui.estilos import COLOR_GRIS, COLOR_TEXTO_CLARO, COLOR_VERDE
 from app.gui.pantallas.novedades import _titulo_campo
 from app.gui.pantallas.pagos import _SpinMonto
@@ -112,24 +115,30 @@ def _fmt_fecha_corta(fecha_iso: str | None) -> str:
     return QDate.fromString(fecha_iso, "yyyy-MM-dd").toString("dd-MM-yyyy")
 
 
-class _DialogoAgregarPersonaRapido(QDialog):
+class _DialogoPersonaRapida(QDialog):
     """Pedido explícito de la clienta: "en el caso de que quiera
     ingresar un CUIT que NO está cargado quiero que me dé la opción de
     ingresarlo a la base de datos" — alta rápida de una PersonaFamilia
-    (Nombre/CUIT/Condición fiscal) sin salir de "Ingreso de datos"."""
+    (Nombre/CUIT/Condición fiscal/Relación) sin salir de "Ingreso de
+    datos". `persona` (opcional) pasa este mismo diálogo a modo
+    edición — precarga los cuatro campos desde una PersonaFamilia YA
+    existente y `guardar()` actualiza en vez de crear (botón "Editar
+    de la base": "edita en una persona existente alguno de esos campos
+    y lo memoriza")."""
 
-    def __init__(self, conn: sqlite3.Connection, parent=None):
+    def __init__(self, conn: sqlite3.Connection, persona: sqlite3.Row | None = None, parent=None):
         super().__init__(parent)
         self.conn = conn
-        self.setWindowTitle("Agregar a la base")
+        self._persona = persona
+        self.setWindowTitle("Editar de la base" if persona is not None else "Agregar a la base")
         layout = QVBoxLayout(self)
 
         layout.addWidget(_titulo_campo("Nombre"))
-        self.campo_nombre = QLineEdit()
+        self.campo_nombre = QLineEdit(persona["Nombre"] if persona is not None else "")
         layout.addWidget(self.campo_nombre)
 
         layout.addWidget(_titulo_campo("CUIT"))
-        self.campo_cuit = QLineEdit()
+        self.campo_cuit = QLineEdit((persona["CUIT"] or "") if persona is not None else "")
         layout.addWidget(self.campo_cuit)
 
         layout.addWidget(_titulo_campo("Condición fiscal"))
@@ -137,7 +146,23 @@ class _DialogoAgregarPersonaRapido(QDialog):
         self.combo_condicion_fiscal.setEditable(True)
         for valor, etiqueta in opciones_lista("CondicionFiscal")(conn):
             self.combo_condicion_fiscal.addItem(etiqueta, valor)
+        if persona is not None and persona["CondicionFiscal"]:
+            self.combo_condicion_fiscal.setCurrentText(persona["CondicionFiscal"])
         layout.addWidget(self.combo_condicion_fiscal)
+
+        # Pedido explícito de la clienta: "o se carga la relación con
+        # la carga del registro y/o también con el botón 'Agregar a la
+        # base' se crea uno teniendo en cuenta el campo de la relación
+        # también" — se suma acá, mismo criterio que el resto de los
+        # campos de este diálogo.
+        layout.addWidget(_titulo_campo("Relación"))
+        self.combo_relacion = QComboBox()
+        self.combo_relacion.setEditable(True)
+        for valor, etiqueta in opciones_lista("RelacionFacturacionMensual")(conn):
+            self.combo_relacion.addItem(etiqueta, valor)
+        if persona is not None and persona["Relacion"]:
+            self.combo_relacion.setCurrentText(persona["Relacion"])
+        layout.addWidget(self.combo_relacion)
 
         botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         botones.accepted.connect(self._validar_y_aceptar)
@@ -145,7 +170,7 @@ class _DialogoAgregarPersonaRapido(QDialog):
         layout.addWidget(botones)
         self._foco = instalar_enter_avanza_foco(
             [
-                self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal,
+                self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion,
                 botones.button(QDialogButtonBox.StandardButton.Ok),
             ],
             parent=self,
@@ -153,20 +178,28 @@ class _DialogoAgregarPersonaRapido(QDialog):
 
     def _validar_y_aceptar(self) -> None:
         if not self.campo_nombre.text().strip():
-            QMessageBox.warning(self, "Agregar a la base", "Ingresá un nombre.")
+            QMessageBox.warning(self, self.windowTitle(), "Ingresá un nombre.")
             return
         cuit = normalizar_cuit(self.campo_cuit.text().strip())
         if cuit and not es_cuit_valido(cuit):
-            QMessageBox.warning(self, "Agregar a la base", "El CUIT no tiene el formato esperado.")
+            QMessageBox.warning(self, self.windowTitle(), "El CUIT no tiene el formato esperado.")
             return
         self.accept()
 
-    def id_persona_creada(self) -> int:
-        return obtener_repositorio(self.conn, "PersonaFamilia").crear(
-            Nombre=self.campo_nombre.text().strip(),
-            CUIT=normalizar_cuit(self.campo_cuit.text().strip()) or None,
-            CondicionFiscal=self.combo_condicion_fiscal.currentText().strip() or None,
-        )
+    def guardar(self) -> int:
+        """Crea una PersonaFamilia nueva, o actualiza la que se pasó
+        por `persona` — devuelve el id en los dos casos."""
+        valores = {
+            "Nombre": self.campo_nombre.text().strip(),
+            "CUIT": normalizar_cuit(self.campo_cuit.text().strip()) or None,
+            "CondicionFiscal": self.combo_condicion_fiscal.currentText().strip() or None,
+            "Relacion": self.combo_relacion.currentText().strip() or None,
+        }
+        repo = obtener_repositorio(self.conn, "PersonaFamilia")
+        if self._persona is not None:
+            repo.actualizar(self._persona["IdPersonaFamilia"], **valores)
+            return self._persona["IdPersonaFamilia"]
+        return repo.crear(**valores)
 
 
 def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
@@ -226,12 +259,23 @@ class _PanelIngresoDatos(QWidget):
 
         # Pedido explícito de la clienta: "Agregar nuevo a la base" pasa
         # a ir debajo del campo de búsqueda (antes a su lado, en la
-        # misma fila) — después sigue el resto del formulario.
-        self.boton_agregar_a_base = QPushButton("Agregar nuevo a la base")
+        # misma fila) — después sigue el resto del formulario. Más
+        # adelante (otro pedido explícito) el botón se acorta a
+        # "Agregar a la base" y queda en la mitad izquierda de la fila;
+        # la mitad derecha suma "Editar de la base" (edita la
+        # PersonaFamilia actualmente precargada por la búsqueda).
+        fila_base = QHBoxLayout()
+        self.boton_agregar_a_base = QPushButton("Agregar a la base")
         self.boton_agregar_a_base.setObjectName("botonSecundario")
-        self.boton_agregar_a_base.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_agregar_a_base.setFixedWidth(_ANCHO_CAMPO // 2)
         self.boton_agregar_a_base.clicked.connect(self._agregar_a_base)
-        layout.addWidget(self.boton_agregar_a_base)
+        fila_base.addWidget(self.boton_agregar_a_base)
+        self.boton_editar_de_base = QPushButton("Editar de la base")
+        self.boton_editar_de_base.setObjectName("botonSecundario")
+        self.boton_editar_de_base.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_editar_de_base.clicked.connect(self._editar_de_base)
+        fila_base.addWidget(self.boton_editar_de_base)
+        layout.addLayout(fila_base)
 
         layout.addWidget(_titulo_campo("Fecha"))
         self.campo_fecha = _campo_fecha_transferencia(self.conn)
@@ -301,6 +345,30 @@ class _PanelIngresoDatos(QWidget):
         self.boton_eliminar.setFixedWidth(_ANCHO_CAMPO)
         self.boton_eliminar.clicked.connect(self._eliminar)
         layout.addWidget(self.boton_eliminar)
+
+        # Pedido explícito de la clienta: "Agregame tres filtros abajo
+        # de los botones, Nombre, Cuit, Período" — filtros que solo
+        # afectan la visualización (CLAUDE.md), ocultan filas de la
+        # tabla sin tocar qué registro está seleccionado para Editar/
+        # Eliminar.
+        layout.addWidget(_titulo_campo("Filtrar por nombre"))
+        self.filtro_nombre = QLineEdit()
+        self.filtro_nombre.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_nombre.textChanged.connect(self._aplicar_filtros)
+        layout.addWidget(self.filtro_nombre)
+
+        layout.addWidget(_titulo_campo("Filtrar por CUIT"))
+        self.filtro_cuit = QLineEdit()
+        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_cuit.textChanged.connect(self._aplicar_filtros)
+        layout.addWidget(self.filtro_cuit)
+
+        layout.addWidget(_titulo_campo("Filtrar por período (yyyy-mm)"))
+        self.filtro_periodo = QLineEdit()
+        self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_periodo.textChanged.connect(self._aplicar_filtros)
+        layout.addWidget(self.filtro_periodo)
+
         layout.addStretch(1)
         layout_externo.addWidget(panel_izquierda)
 
@@ -337,9 +405,10 @@ class _PanelIngresoDatos(QWidget):
 
         self._foco = instalar_enter_avanza_foco(
             [
-                self.combo_busqueda, self.boton_agregar_a_base, self.campo_fecha, self.campo_nombre,
-                self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion, self.combo_titular,
-                self.spin_importe, self.boton_crear, self.boton_guardar_edicion, self.boton_eliminar,
+                self.combo_busqueda, self.boton_agregar_a_base, self.boton_editar_de_base, self.campo_fecha,
+                self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion,
+                self.combo_titular, self.spin_importe, self.boton_crear, self.boton_guardar_edicion,
+                self.boton_eliminar, self.filtro_nombre, self.filtro_cuit, self.filtro_periodo,
             ],
             parent=self,
         )
@@ -368,10 +437,45 @@ class _PanelIngresoDatos(QWidget):
         self._origen_precargado = (tipo, id_origen)
 
     def _agregar_a_base(self) -> None:
-        dialogo = _DialogoAgregarPersonaRapido(self.conn, parent=self)
+        dialogo = _DialogoPersonaRapida(self.conn, parent=self)
         if dialogo.exec() == QDialog.DialogCode.Accepted:
-            dialogo.id_persona_creada()
+            dialogo.guardar()
             self._repoblar_busqueda()
+
+    def _editar_de_base(self) -> None:
+        """Pedido explícito de la clienta: "Ese botón edita en una
+        persona existente alguno de esos campos y lo memoriza" — edita
+        la PersonaFamilia actualmente precargada por la búsqueda (un
+        Profesional se edita desde su propia ficha, no desde acá)."""
+        if self._origen_precargado is None or self._origen_precargado[0] != "PersonaFamilia":
+            QMessageBox.warning(
+                self, "Editar de la base",
+                "Elegí una persona de la base (no un profesional del espacio) con el buscador de arriba.",
+            )
+            return
+        _, id_persona = self._origen_precargado
+        persona = obtener_repositorio(self.conn, "PersonaFamilia").obtener(id_persona)
+        if persona is None:
+            return
+        dialogo = _DialogoPersonaRapida(self.conn, persona=persona, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            dialogo.guardar()
+            self._repoblar_busqueda()
+            # `combo_busqueda.findData(...)` no sirve acá: cada
+            # `_repoblar_busqueda()` arma tuplas `(tipo, id)` NUEVAS
+            # (`_opciones_busqueda`), y la comparación de `QVariant` de
+            # PySide6 para un objeto Python genérico (una tupla) es por
+            # identidad, no por igualdad — nunca encontraría la recién
+            # creada. Se busca a mano comparando con `==` en Python.
+            indice = next(
+                (i for i in range(self.combo_busqueda.count())
+                 if self.combo_busqueda.itemData(i) == ("PersonaFamilia", id_persona)),
+                -1,
+            )
+            if indice >= 0:
+                self.combo_busqueda.setCurrentIndex(indice)
+                self._precargar_desde_busqueda(indice)
+            QMessageBox.information(self, "Editar de la base", "Persona actualizada con éxito.")
 
     def _repoblar_busqueda(self) -> None:
         self.combo_busqueda.blockSignals(True)
@@ -420,30 +524,44 @@ class _PanelIngresoDatos(QWidget):
             "Importe": importe,
         }
 
-    def _sincronizar_condicion_fiscal_con_origen(self, condicion_fiscal: str | None) -> None:
-        """Pedido explícito de la clienta: "en el caso de que [la
-        Condición fiscal] no [esté cargada] o que quiera modificar algo
-        ahí, cuando pongo Crear el registro que el dato nuevo o el dato
-        modificado ingrese a la base de datos correspondiente" — además
-        de precargar desde el origen elegido en la búsqueda, el valor
-        cargado/modificado en el formulario se escribe de vuelta a ese
-        mismo origen al crear. No se toca el origen si el campo quedó
-        vacío (no es un pedido de "borrar" el dato ya cargado ahí)."""
-        if self._origen_precargado is None or not condicion_fiscal:
+    def _sincronizar_datos_con_origen(self, valores: dict) -> None:
+        """Pedido explícito de la clienta: "en el caso de que [el dato]
+        no [esté cargado] o que quiera modificar algo ahí, cuando pongo
+        Crear el registro que el dato nuevo o el dato modificado
+        ingrese a la base de datos correspondiente" — además de
+        precargar desde el origen elegido en la búsqueda, CUIT/
+        Condición fiscal (los dos, bug real reportado: solo se
+        sincronizaba Condición fiscal) y, para una PersonaFamilia,
+        también Relación ("empecé a cargar un paciente de Celeste...
+        no lo memorizó") se escriben de vuelta a ese mismo origen al
+        crear. No se toca ningún campo que quedó vacío en el
+        formulario (no es un pedido de "borrar" el dato ya cargado)."""
+        if self._origen_precargado is None:
             return
         tipo, id_origen = self._origen_precargado
         tabla = "Profesional" if tipo == "Profesional" else "PersonaFamilia"
-        obtener_repositorio(self.conn, tabla).actualizar(id_origen, CondicionFiscal=condicion_fiscal)
+        cambios = {}
+        if valores.get("CUIT"):
+            cambios["CUIT"] = valores["CUIT"]
+        if valores.get("CondicionFiscal"):
+            cambios["CondicionFiscal"] = valores["CondicionFiscal"]
+        if tipo == "PersonaFamilia" and valores.get("Relacion"):
+            cambios["Relacion"] = valores["Relacion"]
+        if cambios:
+            obtener_repositorio(self.conn, tabla).actualizar(id_origen, **cambios)
 
     def _crear(self) -> None:
         valores = self._valores_formulario()
         if valores is None:
             return
         obtener_repositorio(self.conn, "RegistroFacturacionMensual").crear(Estado="Pendiente", **valores)
-        self._sincronizar_condicion_fiscal_con_origen(valores["CondicionFiscal"])
+        self._sincronizar_datos_con_origen(valores)
         self._limpiar_formulario()
         self.actualizar()
         QMessageBox.information(self, "Ingreso de datos", "Registro creado con éxito.")
+        # Pedido explícito de la clienta: "Cuando creo un registro
+        # quiero que luego vuelva el foco al inicio de la cadena."
+        self.combo_busqueda.setFocus()
 
     def _guardar_edicion(self) -> None:
         if self._id_seleccionado is None:
@@ -511,6 +629,32 @@ class _PanelIngresoDatos(QWidget):
             )
             self.tabla.setItem(fila_idx, self._COL_IMPORTE, item_monto(registro["Importe"]))
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(registro["Estado"]))
+        self._aplicar_filtros()
+
+    def _aplicar_filtros(self) -> None:
+        """Pedido explícito de la clienta: tres filtros (Nombre/CUIT/
+        Período) debajo de los botones — mismo criterio que "Filtros
+        que solo afectan la visualización" (CLAUDE.md): ocultan filas
+        de la tabla, nunca cambian qué registro está seleccionado para
+        Editar/Eliminar registro."""
+        nombre = _normalizar_busqueda(self.filtro_nombre.text().strip())
+        cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
+        periodo = self.filtro_periodo.text().strip()
+        for fila_idx, registro in enumerate(self._registros):
+            coincide_nombre = nombre in _normalizar_busqueda(registro["NombreCompleto"] or "")
+            coincide_cuit = cuit in (registro["CUIT"] or "").replace("-", "")
+            coincide_periodo = (registro["Fecha"] or "").startswith(periodo)
+            self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit and coincide_periodo))
+
+    def reiniciar(self) -> None:
+        """F5: vuelve los tres filtros a vacío y el foco al principio
+        de la cadena — mismo criterio que el resto del sistema
+        (CLAUDE.md, "F5... reinicia desde cero")."""
+        self.filtro_nombre.clear()
+        self.filtro_cuit.clear()
+        self.filtro_periodo.clear()
+        self._aplicar_filtros()
+        self.combo_busqueda.setFocus()
 
 
 class _PanelListadoPorPeriodo(QWidget):
@@ -561,6 +705,18 @@ class _PanelListadoPorPeriodo(QWidget):
         columna_titular.addWidget(self.combo_titular)
         fila_filtros.addLayout(columna_titular)
 
+        # Pedido explícito de la clienta: "Agregame el filtro de CUIT
+        # también antes del botón en la solapa del listado" — filtro
+        # que solo afecta la visualización (CLAUDE.md), igual criterio
+        # que el de "Ingreso de datos".
+        columna_cuit = QVBoxLayout()
+        columna_cuit.addWidget(_titulo_campo("CUIT"))
+        self.filtro_cuit = QLineEdit()
+        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO_FILTRO)
+        self.filtro_cuit.textChanged.connect(self._aplicar_filtro_cuit)
+        columna_cuit.addWidget(self.filtro_cuit)
+        fila_filtros.addLayout(columna_cuit)
+
         columna_exportar = QVBoxLayout()
         columna_exportar.addWidget(_titulo_campo(""))  # mismo alto que los dos títulos de al lado, para alinear
         self.boton_exportar_pdf = QPushButton("Exportar a PDF")
@@ -596,15 +752,16 @@ class _PanelListadoPorPeriodo(QWidget):
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
-            [self.combo_periodo, self.combo_titular, self.boton_exportar_pdf], parent=self,
+            [self.combo_periodo, self.combo_titular, self.filtro_cuit, self.boton_exportar_pdf], parent=self,
         )
 
     def reiniciar(self) -> None:
-        """F5: vuelve el filtro a período actual/Todos — mismo criterio
-        que el resto del sistema (CLAUDE.md, "F5... reinicia desde
-        cero, distinto de showEvent")."""
+        """F5: vuelve los filtros a período actual/Todos/vacío — mismo
+        criterio que el resto del sistema (CLAUDE.md, "F5... reinicia
+        desde cero, distinto de showEvent")."""
         self.combo_periodo.setCurrentIndex(0)
         self.combo_titular.setCurrentIndex(0)
+        self.filtro_cuit.clear()
         self.actualizar()
 
     def _periodo_elegido(self) -> str:
@@ -644,6 +801,17 @@ class _PanelListadoPorPeriodo(QWidget):
                 if item is not None:
                     item.setBackground(fondo)
                     item.setForeground(QColor(COLOR_TEXTO_CLARO))
+        self._aplicar_filtro_cuit()
+
+    def _aplicar_filtro_cuit(self) -> None:
+        """Pedido explícito de la clienta: filtro de CUIT — solo afecta
+        la visualización (CLAUDE.md), no cambia sobre qué filas actúan
+        los botones de cada fila (cada botón ya actúa sobre su propia
+        fila, filtrada o no)."""
+        cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
+        for fila_idx, fila in enumerate(self._filas):
+            coincide = cuit in (fila.cuit or "").replace("-", "")
+            self.tabla.setRowHidden(fila_idx, not coincide)
 
     def _armar_botones_fila(self, fila_idx: int, fila: FilaFacturacion) -> None:
         def _boton(columna: int, texto: str, callback) -> QPushButton:

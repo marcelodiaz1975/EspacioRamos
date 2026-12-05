@@ -971,11 +971,13 @@ def test_editar_desde_pantalla_invoca_al_abrir_dialogo(qtbot, conn, monkeypatch)
 
 
 def test_cuit_se_normaliza_al_guardar(qtbot, conn):
+    """Pedido explícito de la clienta: el CUIT se guarda con guiones,
+    sin importar si se tipeó con o sin ellos."""
     dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Nuevo registro")
     qtbot.addWidget(dialogo)
     dialogo._entradas["Apellido"].setText("Gómez")
-    dialogo._entradas["CUIT"].setText("20-12345678-9")
-    assert dialogo.valores()["CUIT"] == "20123456789"
+    dialogo._entradas["CUIT"].setText("20123456789")
+    assert dialogo.valores()["CUIT"] == "20-12345678-9"
 
 
 def test_nombre_completo_se_puede_cargar_y_editar_a_mano(qtbot, conn):

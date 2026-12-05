@@ -70,4 +70,10 @@ def es_dni_valido(texto: str) -> bool:
 
 
 def es_cuit_valido(texto: str) -> bool:
-    return texto.isdigit() and len(texto) == 11
+    """11 dígitos, con o sin guiones — `normalizar_cuit` ya arma el
+    formato "XX-XXXXXXXX-X" antes de validar (ver `crud_generico.
+    Campo`: `normalizar` corre ANTES que `validador`), así que esto
+    tiene que aceptar el resultado con guiones además del texto crudo
+    que tipeó el operador."""
+    solo_digitos = texto.replace("-", "").replace(" ", "")
+    return solo_digitos.isdigit() and len(solo_digitos) == 11

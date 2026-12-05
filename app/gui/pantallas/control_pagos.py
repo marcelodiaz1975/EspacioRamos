@@ -194,7 +194,12 @@ def _opciones_rodado(conn: sqlite3.Connection) -> list[tuple[int, str]]:
 
 
 def _opciones_persona_familia(conn: sqlite3.Connection) -> list[tuple[int, str]]:
-    filas = obtener_repositorio(conn, "PersonaFamilia").listar()
+    """Pedido explícito de la clienta: "a una persona que es un
+    paciente de Celeste... no tendría que ofrecerme asignarle alguna
+    afectación" — solo ofrece las `PersonaFamilia` marcadas
+    `DisponibleParaAfectacion` (catálogo "Personas"), no el catálogo
+    entero."""
+    filas = obtener_repositorio(conn, "PersonaFamilia").listar(DisponibleParaAfectacion=1)
     return [(f["IdPersonaFamilia"], f["Nombre"]) for f in filas]
 
 

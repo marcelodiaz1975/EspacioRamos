@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
-from app.gui.pantallas.control_pagos import PantallaControlPagos
+from app.gui.pantallas.control_pagos import PantallaControlPagos, _opciones_persona_familia
 from app.negocio.dias import periodo_actual
 from app.repositorio.registro import obtener_repositorio
 
@@ -1275,3 +1275,16 @@ def test_dialogo_editar_concepto_subir_factura_maestra_reemplaza_la_anterior(
 
     carpeta = carpeta_modulo_personal(conn, "Factura maestra")
     assert len(list(carpeta.iterdir())) == 1
+
+
+def test_opciones_persona_familia_excluye_las_no_disponibles_para_afectacion(conn):
+    """Pedido explícito de la clienta: "a una persona que es un
+    paciente de Celeste... no tendría que ofrecerme asignarle alguna
+    afectación" — solo ofrece las marcadas "Disponible para
+    afectación" (catálogo "Personas")."""
+    obtener_repositorio(conn, "PersonaFamilia").crear(Nombre="Marcelo", DisponibleParaAfectacion=1)
+    obtener_repositorio(conn, "PersonaFamilia").crear(Nombre="Paciente de Celeste", DisponibleParaAfectacion=0)
+
+    opciones = _opciones_persona_familia(conn)
+
+    assert [nombre for _, nombre in opciones] == ["Marcelo"]

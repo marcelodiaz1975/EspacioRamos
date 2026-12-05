@@ -112,13 +112,23 @@ def test_opciones_tratamiento_sin_profesion(conn):
 
 # ----------------------------------------------------------------- normalizar_cuit
 
-def test_normalizar_cuit_quita_guiones():
-    assert normalizar_cuit("20-12345678-9") == "20123456789"
+def test_normalizar_cuit_deja_los_guiones_que_ya_tenia():
+    assert normalizar_cuit("20-12345678-9") == "20-12345678-9"
 
 
-def test_normalizar_cuit_quita_espacios():
-    assert normalizar_cuit("20 12345678 9") == "20123456789"
+def test_normalizar_cuit_quita_espacios_y_arma_guiones():
+    assert normalizar_cuit("20 12345678 9") == "20-12345678-9"
 
 
-def test_normalizar_cuit_sin_guiones_no_cambia():
-    assert normalizar_cuit("20123456789") == "20123456789"
+def test_normalizar_cuit_sin_guiones_les_arma_los_guiones():
+    """Pedido explícito de la clienta: "que se ingrese el CUIT con o
+    sin guiones, que el sistema interprete que es lo mismo... que luego
+    cuando termine lo guarde con guiones"."""
+    assert normalizar_cuit("20123456789") == "20-12345678-9"
+
+
+def test_normalizar_cuit_invalido_no_arma_guiones():
+    """Menos de 11 dígitos: se devuelve tal cual, sin guiones armados
+    — para que `es_cuit_valido` lo siga rechazando con el formato
+    esperado."""
+    assert normalizar_cuit("12345") == "12345"

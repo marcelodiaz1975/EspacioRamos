@@ -19,6 +19,7 @@ import sqlite3
 from datetime import datetime
 
 from app.negocio.dias import periodo_actual
+from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
 # (tabla, columna, definición SQL de la columna — tipo + constraints)
@@ -130,6 +131,7 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("PersonaFamilia", "ConceptoAFacturar", "TEXT"),
     ("Configuracion", "SuprimirSonidoNativoWindows", "INTEGER NOT NULL DEFAULT 0"),
     ("RegistroFacturacionMensual", "CondicionFiscal", "TEXT"),
+    ("PersonaFamilia", "DisponibleParaAfectacion", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja
@@ -944,6 +946,64 @@ def _revertir_correccion_saldos_cruzados(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM HistorialPagos WHERE IdPago = ?", (ajuste["IdPago"],))
 
 
+def _formatear_cuits_con_guiones(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: el CUIT pasa a guardarse CON
+    guiones ("XX-XXXXXXXX-X", sección 3.4 lo guardaba sin ellos hasta
+    esta ronda — ver `app.negocio.profesionales.normalizar_cuit`).
+    Reformatea una sola vez cualquier CUIT ya cargado en las tres
+    tablas que lo usan. Naturalmente idempotente: una vez con guiones,
+    `normalizar_cuit` devuelve el mismo valor, así que el UPDATE deja
+    de encontrar nada que cambiar."""
+    for tabla, columna_id in (
+        ("Profesional", "IdProfesional"),
+        ("PersonaFamilia", "IdPersonaFamilia"),
+        ("RegistroFacturacionMensual", "IdRegistroFacturacion"),
+    ):
+        existe_tabla = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (tabla,)
+        ).fetchone()
+        if not existe_tabla:
+            continue
+        columnas_existentes = {f["name"] for f in conn.execute(f"PRAGMA table_info({tabla})").fetchall()}
+        if "CUIT" not in columnas_existentes:
+            continue  # base vieja, todavía sin esta columna — _COLUMNAS_NUEVAS ya corrió antes que esto
+        filas = conn.execute(f"SELECT {columna_id} AS Id, CUIT FROM {tabla} WHERE CUIT IS NOT NULL").fetchall()  # noqa: S608
+        for fila in filas:
+            nuevo = normalizar_cuit(fila["CUIT"])
+            if nuevo != fila["CUIT"]:
+                conn.execute(f"UPDATE {tabla} SET CUIT = ? WHERE {columna_id} = ?", (nuevo, fila["Id"]))  # noqa: S608
+
+
+def _marcar_personas_ya_afectadas_como_disponibles(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta sobre Control de pagos: "a una
+    persona que es un paciente de Celeste... no tendría que ofrecerme
+    asignarle alguna afectación" — `PersonaFamilia.DisponibleParaAfectacion`
+    nace apagada para cualquier fila nueva (`schema.sql`, default 0), pero
+    una base YA en uso puede tener conceptos reales que SÍ apuntan a una
+    PersonaFamilia (típicamente Marcelo/Celeste, las dos originales de
+    este catálogo) — sin esto, migrar dejaría esas Afectaciones ya
+    cargadas sin poder volver a elegirse en el combo. Prende el check
+    para cualquier `IdPersonaFamilia` que YA tenga al menos un
+    `ConceptoControlPago` con `TipoAfectacion = 'Persona'` apuntándole —
+    cualquier otra (ej. un paciente de Celeste cargado después, para
+    Facturación mensual) queda apagada, que es justo el comportamiento
+    pedido. Idempotente: una vez prendido, el UPDATE no vuelve a hacer
+    nada distinto."""
+    existe_persona = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'"
+    ).fetchone()
+    existe_concepto = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ConceptoControlPago'"
+    ).fetchone()
+    if not existe_persona or not existe_concepto:
+        return
+    conn.execute(
+        "UPDATE PersonaFamilia SET DisponibleParaAfectacion = 1 WHERE IdPersonaFamilia IN "
+        "(SELECT IdPersonaFamilia FROM ConceptoControlPago "
+        "WHERE TipoAfectacion = 'Persona' AND IdPersonaFamilia IS NOT NULL)"
+    )
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -984,4 +1044,6 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _renombrar_relacion_paciente_de_celeste(conn)
     _precargar_listas_control_pagos(conn)
     _revertir_correccion_saldos_cruzados(conn)
+    _formatear_cuits_con_guiones(conn)
+    _marcar_personas_ya_afectadas_como_disponibles(conn)
     conn.commit()
