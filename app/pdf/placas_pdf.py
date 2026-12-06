@@ -26,6 +26,19 @@ vertical) pero solo 0,1 cm a izquierda/derecha
 horizontal para ganar ancho de texto y poder agrandar un poco la
 fuente sin perder el corte de línea de su sistema físico.
 
+Ajuste posterior, pedido explícito de la clienta ("un mm mas de largo
+al ser impresas para corregir el borde derecho... que entre placa y
+placa haya 1mm mas de separación una arriba de la otra"): ANCHO_PLACA
+pasa de 7,6 a 7,7 cm (el borde derecho de la placa impresa calza justo
+en la placa física) y GAP_ENTRE_FILAS de 0,2 a 0,3 cm (más separación
+vertical entre una fila de placas y la siguiente, para cortarlas con
+más margen). Con el gap ampliado ya no entran 11 filas (22 placas) en
+una hoja A4 con los márgenes estándar — `doc.build` sigue paginando
+solo (`SimpleDocTemplate`, nunca hardcodeado acá), así que el PDF real
+no necesita ningún cambio de lógica; solo la vista previa de la
+pantalla (`_PLACAS_POR_PAGINA`, `app/gui/pantallas/placas.py`), que
+simula el paginado a mano, se ajusta a 10 filas (20 placas) por hoja.
+
 Fuente pedida: Calibri 20pt negrita itálica — Calibri no es una de las
 14 fuentes base de PDF y no está instalada en este entorno (no se
 puede registrar sin el archivo .ttf), así que se usa Helvetica-
@@ -154,12 +167,12 @@ def generar_pdf_placas(conn: sqlite3.Connection, directorio: str, ids_edificio: 
     return ruta
 
 
-ANCHO_PLACA = 7.6 * cm
+ANCHO_PLACA = 7.7 * cm  # 7.6cm + 1mm: pedido explícito de la clienta para que calce justo en la placa física ("corregir el borde derecho")
 ALTO_PLACA = 2.2 * cm
 MARGEN_INTERNO_PLACA = 0.3 * cm  # arriba/abajo, el del modelo físico original
 MARGEN_INTERNO_HORIZONTAL_PLACA = 0.1 * cm  # izquierda/derecha, achicado a pedido de la clienta, ver docstring
 GAP_ENTRE_COLUMNAS = 0.6 * cm
-GAP_ENTRE_FILAS = 0.2 * cm  # ajustado para que 11 filas (22 placas) entren en una hoja A4 con los márgenes estándar
+GAP_ENTRE_FILAS = 0.3 * cm  # 0.2cm + 1mm: pedido explícito de la clienta, más separación "una arriba de la otra"
 FUENTE_PLACA = FUENTE_NEGRITA_ITALICA  # reemplazo de Calibri, ver docstring del módulo
 TAMANO_FUENTE_PLACA = 18  # calibrado contra el sistema físico de la clienta, ver docstring del módulo
 _INTERLINEADO = 1.1

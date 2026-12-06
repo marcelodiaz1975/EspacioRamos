@@ -316,6 +316,7 @@ class PantallaCRUD(QWidget):
         columna_flexible: str | None = None,
         multiplicador_tamano_dialogo: float = 1.0,
         multiplicador_alto_dialogo: float | None = None,
+        filtro_fijo: dict[str, object] | None = None,
     ):
         super().__init__(parent)
         self.conn = conn
@@ -424,6 +425,19 @@ class PantallaCRUD(QWidget):
         self._multiplicador_alto_dialogo = (
             multiplicador_tamano_dialogo if multiplicador_alto_dialogo is None else multiplicador_alto_dialogo
         )
+        # filtro_fijo: una pantalla de catálogo "de verdad" sobre una
+        # tabla COMPARTIDA con otras pantallas, cada una mostrando solo
+        # una porción (ej. PersonaFamilia.Categoria: "Personas de la
+        # familia"/"Pacientes de Celeste"/"Empresas y comercios"/"Obras
+        # sociales y prepagas", cuatro catálogos sobre la misma tabla).
+        # `actualizar()` filtra `self.repositorio.listar(**filtro_fijo)`
+        # (en vez de listar TODO) y `_nuevo()` fuerza estos mismos
+        # valores en cada alta — así cada pantalla solo ve/crea "lo
+        # suyo", sin que la clienta tenga que elegir la categoría a
+        # mano en el diálogo (no es un `Campo` del formulario). `None`
+        # (default) deja el comportamiento de siempre: un catálogo, una
+        # tabla, sin ningún filtro oculto.
+        self.filtro_fijo = filtro_fijo or {}
         # compacto: layout viejo (título + fila de botones arriba de la
         # tabla, sin solapa/filtro) — para cuando una pantalla compuesta
         # (ej. Mensajes predefinidos) inserta este CRUD como un componente
@@ -671,7 +685,7 @@ class PantallaCRUD(QWidget):
             self.tabla_widget.selectRow(visibles[0])
 
     def actualizar(self) -> None:
-        registros = self.repositorio.listar()
+        registros = self.repositorio.listar(**self.filtro_fijo)
         if self._orden.columna is not None:
             registros = sorted(
                 registros, key=self._clave_orden(self._orden.columna), reverse=not self._orden.ascendente
@@ -855,6 +869,7 @@ class PantallaCRUD(QWidget):
                 valores = self.al_guardar(valores, None)
                 if valores is None:
                     return
+            valores = {**valores, **self.filtro_fijo}
             try:
                 id_nuevo = self.repositorio.crear(**valores)
             except sqlite3.IntegrityError as error:

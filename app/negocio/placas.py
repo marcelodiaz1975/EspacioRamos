@@ -352,3 +352,47 @@ def liberar_posicion(conn: sqlite3.Connection, id_placa: int) -> None:
     cuando la clienta saca la placa física sin armarle una nueva a otro
     profesional en el momento."""
     obtener_repositorio(conn, "Placa").eliminar(id_placa)
+
+
+# --------------------------------------------- cola de impresión persistida
+
+def listar_cola_impresion(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Cola de "Placas a imprimir" (solapa "Impresión de placas en
+    papel") — pedido explícito de la clienta: "que conserve los
+    nombres cargados al cerrar el sistema... en generar suelo acumular
+    algunas placas para hacer y en determinado momento las imprimo".
+    Se reconstruye tal cual quedó guardada, en el mismo orden de carga
+    (`Orden`, siempre sumando al final — ver `agregar_a_cola_
+    impresion`)."""
+    return conn.execute("SELECT * FROM ColaImpresionPlaca ORDER BY Orden").fetchall()
+
+
+def agregar_a_cola_impresion(
+    conn: sqlite3.Connection, *, id_profesional: int, linea1: str | None, linea2: str | None, etiqueta_lista: str,
+) -> int:
+    """`etiqueta_lista` se guarda tal cual (snapshot del texto ya armado
+    que se ve en la lista) — no se recalcula al recargar, mismo
+    criterio simple que el resto del estado de UI persistido de este
+    sistema (ej. CeldaPlanilla)."""
+    siguiente_orden = conn.execute(
+        "SELECT COALESCE(MAX(Orden), -1) + 1 AS Siguiente FROM ColaImpresionPlaca"
+    ).fetchone()["Siguiente"]
+    cursor = conn.execute(
+        "INSERT INTO ColaImpresionPlaca (IdProfesional, Linea1, Linea2, EtiquetaLista, Orden) VALUES (?, ?, ?, ?, ?)",
+        (id_profesional, linea1, linea2, etiqueta_lista, siguiente_orden),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def quitar_de_cola_impresion(conn: sqlite3.Connection, id_item_cola: int) -> None:
+    conn.execute("DELETE FROM ColaImpresionPlaca WHERE IdItemCola = ?", (id_item_cola,))
+    conn.commit()
+
+
+def vaciar_cola_impresion(conn: sqlite3.Connection) -> None:
+    """F5 ("empezar de cero", ver CLAUDE.md) y "Generar PDF" (ya
+    impresas, no hace falta conservarlas) vacían la cola persistida
+    entera."""
+    conn.execute("DELETE FROM ColaImpresionPlaca")
+    conn.commit()

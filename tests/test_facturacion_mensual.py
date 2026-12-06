@@ -9,6 +9,7 @@ from app.negocio.facturacion_mensual import (
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
+    editar_cuit_condicion_fiscal,
     facturar,
     generar_instancias_facturacion,
     listar_facturacion,
@@ -296,6 +297,75 @@ def test_facturar_archivar_deshacer_instancia_automatica(conn):
     instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").obtener(id_instancia)
     assert instancia["Estado"] == "Archivado"
     assert instancia["MotivoArchivado"] == "Todavía no corresponde"
+
+
+# ------------------------------------------------------- editar_cuit_condicion_fiscal
+
+def test_editar_cuit_condicion_fiscal_registro_manual(conn):
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    editar_cuit_condicion_fiscal(
+        conn, "manual", id_registro, cuit="20-12345678-9", condicion_fiscal="Monotributo",
+    )
+    registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
+    assert registro["CUIT"] == "20-12345678-9"
+    assert registro["CondicionFiscal"] == "Monotributo"
+
+
+def test_editar_cuit_condicion_fiscal_registro_manual_acumulado_actualiza_todos_los_ids(conn):
+    """Pedido explícito de la clienta: "la posibilidad... de editar
+    CUIT y Condición Fiscal" desde "Listado por período" — una fila
+    acumulada (`id` es una lista, ver `_acumular_manuales`) tiene que
+    actualizar TODOS los movimientos agrupados, no solo el primero."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_1 = repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
+    id_2 = repo.crear(Fecha="2026-11-11", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=500)
+
+    editar_cuit_condicion_fiscal(conn, "manual", [id_1, id_2], cuit="20-12345678-9", condicion_fiscal="Exento")
+
+    assert repo.obtener(id_1)["CondicionFiscal"] == "Exento"
+    assert repo.obtener(id_2)["CondicionFiscal"] == "Exento"
+
+
+def test_editar_cuit_condicion_fiscal_instancia_automatica_de_profesional_edita_el_profesional(conn):
+    """Para una fila "auto", CUIT/Condición fiscal no viven en
+    `InstanciaFacturacionMensual` — se resuelven en vivo contra el
+    origen (`_fila_desde_instancia`), así que editar acá tiene que
+    escribir en el Profesional real."""
+    periodo = periodo_actual(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    id_instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").listar(Periodo=periodo)[0][
+        "IdInstanciaFacturacion"
+    ]
+
+    editar_cuit_condicion_fiscal(
+        conn, "auto", id_instancia, cuit="27-36070691-0", condicion_fiscal="Responsable Inscripto",
+    )
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert profesional["CUIT"] == "27-36070691-0"
+    assert profesional["CondicionFiscal"] == "Responsable Inscripto"
+
+
+def test_editar_cuit_condicion_fiscal_instancia_automatica_de_persona_familia_edita_la_persona(conn):
+    periodo = periodo_actual(conn)
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Noelia Bagnato", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    id_instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").listar(Periodo=periodo)[0][
+        "IdInstanciaFacturacion"
+    ]
+
+    editar_cuit_condicion_fiscal(conn, "auto", id_instancia, cuit="27-12345678-3", condicion_fiscal="Monotributo")
+
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["CUIT"] == "27-12345678-3"
+    assert persona["CondicionFiscal"] == "Monotributo"
 
     deshacer(conn, "auto", id_instancia)
     instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").obtener(id_instancia)

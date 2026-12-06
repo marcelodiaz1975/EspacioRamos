@@ -281,7 +281,15 @@ LISTAS_EDITABLES = {
     # "Titular cuenta receptora" reusa la lista "CuentaReceptora" de
     # arriba (ya identifica la cuenta por persona, ej. "Celeste - CA
     # Banco Macro") — no hace falta una lista nueva para eso.
-    "RelacionFacturacionMensual": ["Profesional del espacio", "Paciente de Celeste"],
+    # Pedido explícito de la clienta, al agregar los catálogos "Empresas
+    # y comercios"/"Obras sociales y prepagas": "Se agregan cuatro
+    # nuevas relaciones, 'Empresa vinculada', 'Comercio vinculado',
+    # 'Obra social vinculada a Celeste', 'Prepaga vinculada a Celeste'".
+    "RelacionFacturacionMensual": [
+        "Profesional del espacio", "Paciente de Celeste",
+        "Empresa vinculada", "Comercio vinculado",
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+    ],
 }
 
 

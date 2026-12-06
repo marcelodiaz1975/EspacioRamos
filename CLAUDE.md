@@ -2464,3 +2464,261 @@ el ya documentado de calibración de fuentes del sandbox
 (`test_pantalla_profesionales_botones_quedan_a_la_mitad_del_alto_
 default`), ajeno a esta ronda.
 
+## Placas: +1mm de largo y separación, cola de impresión persistida entre reinicios
+
+Pedidos explícitos de la clienta sobre "Impresión de placas de papel":
+
+> "Las placas quiero que tengan 1mm mas de largo al ser impresas para
+> corregir el borde derecho y me calce justo en la placa, que entre
+> placa y placa haya 1mm mas de separación una arriba de la otra."
+>
+> "Cuando cargo placas quiero que conserve los nombres cargados al
+> cerrar el sistema. No que al cerrar y al volver a abrir los nombres
+> que tenía cargados para generar el PDF se borren ya que en generar
+> suelo acumular algunas placas para hacer y en determinado momento
+> las imprimo."
+
+**Medidas:** `ANCHO_PLACA` (`app/pdf/placas_pdf.py`) pasa de 7,6 a 7,7
+cm ("largo" = la dimensión horizontal de la placa, para que el borde
+derecho impreso calce justo en la placa física) y `GAP_ENTRE_FILAS` de
+0,2 a 0,3 cm (separación vertical entre una fila de placas y la
+siguiente). El PDF real sigue paginando solo (`SimpleDocTemplate`/
+`doc.build`, nunca hardcodeado) así que no necesitó ningún cambio de
+lógica — pero con el gap ampliado ya no entran 11 filas (22 placas) en
+una hoja A4 con los márgenes estándar, sino 10 (20 placas); solo la
+vista previa de la pantalla (`_PLACAS_POR_PAGINA`, `app/gui/pantallas/
+placas.py`), que simula el paginado a mano, se ajusta a ese nuevo
+número. Confirmado empíricamente (medición de altura útil de A4 contra
+10/11 filas) antes de tocar el valor.
+
+**Cola de impresión persistida:** hasta esta ronda, "Placas a
+imprimir" (`_cola_impresion`/`lista_impresion`, solapa "Impresión de
+placas en papel") vivía SOLO en memoria de la instancia de
+`_PanelPlacasOperativas` — sobrevivía a cerrar/reabrir la solapa
+F2-style dentro de la misma sesión (la ventana nunca se destruye,
+mismo motivo que Planilla auxiliar), pero se perdía siempre al cerrar
+TODO el programa, justo el caso que preguntó la clienta. Tabla nueva
+`ColaImpresionPlaca` (`app/db/schema.sql` — IdProfesional/Linea1/
+Linea2/EtiquetaLista snapshot/Orden) + funciones nuevas en
+`app.negocio.placas` (`listar_cola_impresion`/`agregar_a_cola_
+impresion`/`quitar_de_cola_impresion`/`vaciar_cola_impresion`, mismo
+patrón que `AnchoColumnaPlanilla`/`planilla_flotante.py`). El
+constructor de `_PanelPlacasOperativas` reconstruye `_cola_impresion`
+desde la base ANTES de armar la UI, así que `_armar_panel_imprimir` ya
+puebla `lista_impresion` con lo que quedó de la sesión anterior;
+`_agregar_a_impresion`/`_quitar_de_impresion` persisten cada cambio de
+inmediato. F5 (`_PanelImprimirPlacas.reiniciar()`, "empezar de cero")
+y "Generar PDF" (ya impresas) vacían también la cola persistida, no
+solo la vista en memoria — si no, F5 parecería vaciarla pero
+reaparecería entera al reabrir el sistema.
+
+Tests nuevos: `tests/test_placas.py` (5, las funciones de negocio);
+`tests/test_gui_placas.py` (4: la cola se conserva al reconstruir la
+pantalla —simula reabrir el programa—, quitar también borra el item
+persistido, F5 también vacía lo persistido, Generar PDF también vacía
+lo persistido); `tests/test_pdf_placas.py`/`tests/test_gui_placas.py`
+(medidas/paginado actualizados a 7,7cm/20 por hoja). pyflakes limpio
+en los cuatro archivos tocados (`app/db/schema.sql`, `app/negocio/
+placas.py`, `app/pdf/placas_pdf.py`, `app/gui/pantallas/placas.py`) +
+los tres archivos de test. Captura de pantalla (Qt offscreen)
+confirmando que una instancia nueva de la pantalla ya muestra la placa
+cargada en la instancia anterior. Suite de `test_placas.py`/`test_gui_
+placas.py`/`test_pdf_placas.py`: 121 passed, 2 failed — los 2 son los
+ya documentados de calibración de fuentes del sandbox, ajenos a esta
+ronda.
+
+## Facturación mensual: "Ingreso de datos" — botones y filtros más compactos
+
+Pedidos explícitos de la clienta sobre "Ingreso de datos":
+
+> "Se siguen viendo apelmazados el contenido de los botones, para
+> ganar lugar en la columna y que quede mas legible, los botones de
+> 'Editar registro' y 'Eliminar registro' ponémelos a la par ocupando
+> la mitad del ancho como los de 'Agregar a la base' y 'Editar de la
+> base'."
+>
+> "Filtrar por CUIT que ocupe media columna también, y en la misma
+> linea a la derecha reubicame al lado el filtro de Período."
+>
+> "Abajo de esos dos agregame un cuarto filtro por Cuenta receptora."
+>
+> "Con ese cambio rediseña el alto de los botones para que entren a lo
+> largo de la columna aprovechando el alto de la pantalla."
+
+`boton_guardar_edicion`("Editar registro")/`boton_eliminar`("Eliminar
+registro") pasan a una fila `QHBoxLayout` a `_ANCHO_CAMPO // 2` cada
+uno, con el mismo `_ESTILO_BOTON_MEDIA_COLUMNA` ya usado por "Agregar a
+la base"/"Editar de la base" (medido con `QFontMetrics`: "Eliminar
+registro" en negrita mide ~96px, igual que "Editar de la base" en la
+ronda anterior — mismo problema, mismo fix). `filtro_cuit`/
+`filtro_periodo` pasan de dos filas propias a una sola fila con dos
+mini-columnas (título + campo) de `_ANCHO_CAMPO // 2` cada una; debajo,
+`filtro_titular` nuevo (`QComboBox`, "Todos" + la `ListaEditable`
+"CuentaReceptora" — mismo sentinel `_TODOS_LOS_TITULARES` que ya usa
+el filtro análogo de "Listado por período") se suma a `_aplicar_
+filtros`/`reiniciar()` (F5) junto a los otros tres.
+
+`_ALTO_BOTON_INGRESO` (44px, contra 33px default de `botonPrimario`/
+`botonSecundario`) se aplica a los cinco botones de acción (Agregar a
+la base/Editar de la base/Crear/Editar registro/Eliminar registro) —
+mismo criterio que `_ALTO_BOTON_BUSCAR` de Placas: el panel izquierdo
+quedó con lugar de sobra al compactar filas, así que los botones suben
+de alto para aprovecharlo en vez de dejar un hueco vacío al pie de la
+columna.
+
+Tests nuevos: `tests/test_gui_facturacion_mensual.py`
+(`test_editar_y_eliminar_registro_quedan_a_la_misma_altura_mitad_y_
+mitad`, `test_filtro_cuit_y_periodo_quedan_en_la_misma_fila_mitad_y_
+mitad`, `test_filtro_titular_queda_debajo_de_cuit_y_periodo`, `test_
+filtro_titular_oculta_filas_que_no_coinciden`). pyflakes limpio.
+Captura de pantalla (Qt offscreen) confirmando el layout completo:
+fila CUIT/Período, filtro de cuenta receptora debajo, y los dos pares
+de botones a media columna sin recortarse. Suite de `test_gui_
+facturacion_mensual.py`: 54 passed.
+
+## Facturación mensual: catálogos nuevos "Empresas y comercios"/"Obras sociales y prepagas" y división de "Personas"
+
+Pedidos explícitos de la clienta:
+
+> "Quiero agregar un catálogo llamado 'Empresas y comercios' y otro
+> que diga 'Obras sociales y prepagas' con el mismo diseño, campos y
+> comportamientos que el de personas también."
+>
+> "Se agregan cuatro nuevas relaciones, 'Empresa vinculada', 'Comercio
+> vinculado', 'Obra social vinculada a Celeste', 'Prepaga vinculada a
+> Celeste'."
+>
+> "Me gustaría dividir el catalogo de personas en dos para que quede
+> mas claro y prolijo el tema de la afectación y los listados. A donde
+> quedan 'Marcelo' y 'Celeste' vamos a dejarlo como 'Personas de la
+> familia', y adonde están los pacientes de Celeste otro catálogo que
+> diga 'Pacientes de Celeste'. Si luego agregamos otro tipo de
+> personas te lo planteo mas adelante."
+>
+> "En las solapas del formulario de Facturación, tiene que buscar en
+> todas estas base de datos cuando arranco una búsqueda por nombre o
+> CUIT."
+
+**Decisión de diseño tomada sin preguntar** (investigando antes de
+escribir nada nuevo, mismo criterio de siempre): las cuatro pantallas
+("Personas de la familia"/"Pacientes de Celeste"/"Empresas y
+comercios"/"Obras sociales y prepagas") comparten la MISMA tabla
+`PersonaFamilia` — en vez de cuatro tablas separadas — discriminadas
+por una columna nueva, `Categoria`. Encaja con el pedido explícito de
+dejar la puerta abierta a "otro tipo de personas" más adelante (un
+quinto catálogo sería una quinta `Categoria`, sin tocar esquema) y,
+sobre todo, evita duplicar x4 TODA la lógica ya existente de
+Facturación mensual/Control de pagos que opera sobre `PersonaFamilia`
+(`IncluirListadoFacturacion`/`DisponibleParaAfectacion`/
+`_opciones_busqueda`/`_opciones_persona_familia`, etc.) — con esto,
+"buscar en todas estas base de datos" (el último pedido) queda resuelto
+GRATIS: `_opciones_busqueda` ya listaba toda la tabla `PersonaFamilia`
+sin filtrar por categoría, así que ya encontraba las cuatro sin
+ningún cambio de código.
+
+**Mecanismo genérico nuevo:** `PantallaCRUD.filtro_fijo` (`app/gui/
+crud_generico.py`) — un `dict` opcional de columna→valor fijo que
+`actualizar()` pasa a `self.repositorio.listar(**filtro_fijo)` (en vez
+de listar TODA la tabla) y que `_nuevo()` fuerza en cada alta (`valores
+= {**valores, **self.filtro_fijo}`, DESPUÉS de `al_guardar` pero antes
+de `crear()`) — así cada pantalla solo ve/crea lo suyo, sin que la
+clienta tenga que elegir la categoría a mano (no es un `Campo` del
+formulario). Mecanismo genérico, no puntual de esta ronda: cualquier
+catálogo futuro que necesite "varias pantallas, una tabla" puede
+reusarlo igual.
+
+`app/gui/pantallas/catalogos.py`: `pantalla_personas_familia` se
+reescribe como `_pantalla_persona_familia(conn, *, categoria, titulo,
+etiqueta_buscar, anidado=False)` (privada, arma los campos compartidos
++ `filtro_fijo={"Categoria": categoria}`) + cuatro funciones públicas
+finitas (`pantalla_personas_de_la_familia`/`pantalla_pacientes_de_
+celeste`/`pantalla_empresas_y_comercios`/`pantalla_obras_sociales_y_
+prepagas`). `app/gui/pantallas/base_datos_personal.py` pasa de 3 a 6
+solapas (se suman las cuatro, reemplazando la única "Personas" de
+antes).
+
+**Esquema y migración:** `PersonaFamilia.Categoria` (`TEXT NOT NULL
+DEFAULT 'Personas de la familia'`, `_COLUMNAS_NUEVAS`) — toda fila YA
+cargada antes de esta columna cae ahí por default. Migración nueva
+`_clasificar_categoria_persona_familia` (`app/db/migraciones.py`)
+reclasifica a "Pacientes de Celeste" cualquier fila con `Relacion =
+'Paciente de Celeste'` (el único criterio real disponible para
+distinguir una base YA en uso: "Marcelo"/"Celeste" no tienen ninguna
+`Relacion` propia, son la familia en sí — quedan en "Personas de la
+familia" por el default). Las cuatro `Relacion` nuevas
+("Empresa vinculada"/"Comercio vinculado"/"Obra social vinculada a
+Celeste"/"Prepaga vinculada a Celeste", `seed.py`) llegan solas a una
+base ya sembrada vía el mecanismo genérico YA existente
+(`_precargar_listas_control_pagos`, sin tocarlo) — no hizo falta
+ninguna migración nueva para esa parte.
+
+Tests nuevos: `tests/test_migraciones.py` (3: clasificación por
+Relación, idempotencia, las cuatro relaciones nuevas en una base ya
+sembrada — más el ajuste de dos tests preexistentes que asertaban el
+conjunto exacto de valores de "RelacionFacturacionMensual", ahora con
+4 más); `tests/test_catalogos.py` (renombrado `pantalla_personas_
+familia` → `pantalla_personas_de_la_familia` en los 4 tests
+existentes, mismas garantías); `tests/test_gui_base_datos_personal.py`
+(6 solapas en vez de 3; cada catálogo solo ve y crea su propia
+categoría — alta por las cuatro pantallas, confirma que no se mezclan
+entre sí); `tests/test_gui_facturacion_mensual.py` (`test_buscador_
+encuentra_personas_de_las_cuatro_categorias_de_persona_familia`, el
+caso central del último pedido). pyflakes limpio en los siete archivos
+tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/db/
+seed.py`, `app/gui/crud_generico.py`, `app/gui/pantallas/catalogos.py`,
+`app/gui/pantallas/base_datos_personal.py`, `app/gui/widgets/campos_
+facturacion_mensual.py` — comentario actualizado) + los cuatro archivos
+de test. Captura de pantalla (Qt offscreen) confirmando las 6 solapas y
+que "Personas de la familia" solo muestra a Marcelo, no a los otros
+tres registros de prueba (Pacientes de Celeste/Empresas y comercios/
+Obras sociales y prepagas). Suite completa relacionada: sin
+regresiones nuevas más allá de los fallos ya documentados del sandbox/
+contenedor.
+
+## Facturación mensual: "Listado por período" — editar CUIT/Condición fiscal desde ahí
+
+Pedido explícito de la clienta:
+
+> "Me gustaría tener la posibilidad desde esa solapa también de editar
+> CUIT y Condición Fiscal tanto de profesionales como de otras
+> personas, agregame algo para tal fin, puede ser algún botón al lado
+> de 'Exportar a PDF' o bien dentro de los mismos registros."
+
+Se eligió "dentro de los mismos registros" (un sexto botón por fila,
+"Editar CUIT/C.F.", columna `_COL_EDITAR_ORIGEN`) en vez de un botón
+único al lado de "Exportar a PDF": esta tabla no tiene ningún concepto
+de "fila seleccionada" (cada uno de los otros cinco botones ya actúa
+sobre SU propia fila directamente), así que un botón único hubiera
+necesitado inventar ese mecanismo desde cero — el patrón "un botón más
+por fila" ya establecido encaja sin necesidad de eso. Siempre
+habilitado (tiene sentido cargar un CUIT que todavía no existe, no
+solo corregir uno ya cargado).
+
+`editar_cuit_condicion_fiscal(conn, tipo, id_fila, *, cuit,
+condicion_fiscal)` nueva (`app/negocio/facturacion_mensual.py`) —
+despacha por `tipo` igual que `facturar`/`archivar`/`deshacer`: para
+"manual" actualiza el/los `RegistroFacturacionMensual` directamente
+(`id_fila` puede ser una lista si la fila está acumulada, `_acumular_
+manuales` — se aplica a TODOS los movimientos agrupados); para "auto"
+esos dos campos NO viven en `InstanciaFacturacionMensual` (se
+resuelven en vivo contra el origen, `_fila_desde_instancia`), así que
+resuelve `OrigenTipo`/`IdOrigen` de la instancia y edita ahí
+directo (Profesional o PersonaFamilia, nunca es una lista: una
+instancia es siempre una fila por sí misma). `_DialogoEditarCuitCondicionFiscal`
+nuevo (`app/gui/pantallas/facturacion_mensual.py`, mismo patrón que
+`_DialogoPersonaRapida`) precarga CUIT/Condición fiscal de la fila
+tocada; `_editar_cuit_condicion_fiscal` en `_PanelListadoPorPeriodo`
+abre el diálogo y, si se acepta, llama a la función de negocio y
+refresca la tabla.
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (4: registro manual,
+registro manual acumulado actualiza todos los ids agrupados, instancia
+automática de Profesional edita al Profesional real, instancia
+automática de PersonaFamilia edita a la PersonaFamilia real);
+`tests/test_gui_facturacion_mensual.py` (2: el botón nuevo actualiza
+una fila manual, el botón nuevo sobre una fila automática edita el
+Profesional de origen). pyflakes limpio en los tres archivos tocados.
+Captura de pantalla (Qt offscreen) confirmando el sexto botón por fila
+sin romper el layout de los otros cinco. Suite de `test_facturacion_
+mensual.py`/`test_gui_facturacion_mensual.py`: 96 passed.
+

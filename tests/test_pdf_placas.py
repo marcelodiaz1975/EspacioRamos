@@ -174,15 +174,18 @@ def test_seleccionadas_ignora_entradas_de_profesionales_inexistentes(conn, tmp_p
     assert "Lic. Virginia Lo Veci" in texto
 
 
-def test_seleccionadas_paginan_22_por_hoja(conn, tmp_path):
+def test_seleccionadas_paginan_20_por_hoja(conn, tmp_path):
+    """20 (no 22): con GAP_ENTRE_FILAS ampliado (+1mm, pedido de la
+    clienta) ya no entran 11 filas en una hoja A4 — `doc.build` sigue
+    paginando solo (SimpleDocTemplate), ver docstring del módulo."""
     entradas = [_entrada(_crear_profesional(conn, apellido=f"Apellido{i}")) for i in range(25)]
 
     ruta = generar_pdf_placas_seleccionadas(conn, str(tmp_path), entradas)
 
     documento = fitz.open(ruta)
     assert documento.page_count == 2
-    assert documento[0].get_text().count("Apellido") == 22
-    assert documento[1].get_text().count("Apellido") == 3
+    assert documento[0].get_text().count("Apellido") == 20
+    assert documento[1].get_text().count("Apellido") == 5
 
 
 def test_seleccionadas_personalizada_usa_las_lineas_cargadas(conn, tmp_path):
@@ -206,12 +209,14 @@ def test_seleccionadas_sin_personalizar_usa_el_nombre_estandar(conn, tmp_path):
 
 
 def test_medidas_de_la_placa_son_las_del_modelo_fisico():
-    """Modelo pasado por la clienta: 7,6 cm x 2,2 cm, margen interno 0,3
+    """Modelo pasado por la clienta: 7,6 cm x 2,2 cm (ANCHO_PLACA +1mm,
+    ver docstring del módulo para el ajuste posterior pedido por la
+    clienta para calzar justo en la placa física), margen interno 0,3
     cm arriba/abajo. Fuente a 18pt (Calibri pedido a 20pt, sustituida
     por Helvetica-BoldOblique — más ancha, así que el tamaño se calibró
     para que el corte de línea coincida con el sistema físico de la
     clienta — ver docstring del módulo)."""
-    assert ANCHO_PLACA == pytest.approx(7.6 * cm)
+    assert ANCHO_PLACA == pytest.approx(7.7 * cm)
     assert ALTO_PLACA == pytest.approx(2.2 * cm)
     assert MARGEN_INTERNO_PLACA == pytest.approx(0.3 * cm)
     assert TAMANO_FUENTE_PLACA == 18

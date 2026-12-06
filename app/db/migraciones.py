@@ -24,6 +24,7 @@ from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
 # (tabla, columna, definición SQL de la columna — tipo + constraints)
 _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
+    ("PersonaFamilia", "Categoria", "TEXT NOT NULL DEFAULT 'Personas de la familia'"),
     ("Ausencia", "IdReservaAislada", "INTEGER REFERENCES ReservaAislada(IdReservaAislada)"),
     ("Ausencia", "HoraInicio", "REAL"),
     ("Ausencia", "HoraFin", "REAL"),
@@ -1004,6 +1005,34 @@ def _marcar_personas_ya_afectadas_como_disponibles(conn: sqlite3.Connection) -> 
     )
 
 
+def _clasificar_categoria_persona_familia(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
+    de personas en dos... A donde quedan 'Marcelo' y 'Celeste' vamos a
+    dejarlo como 'Personas de la familia', y adonde están los pacientes
+    de Celeste otro catálogo que diga 'Pacientes de Celeste'" —
+    `PersonaFamilia.Categoria` (ver `_COLUMNAS_NUEVAS`) nace en
+    'Personas de la familia' para TODA fila ya cargada (default de la
+    columna), así que acá solo hace falta reclasificar las que son
+    realmente pacientes de Celeste: cualquier fila con `Relacion =
+    'Paciente de Celeste'` (el único criterio real disponible para
+    distinguirlas en una base ya en uso — "Marcelo"/"Celeste" no tienen
+    ninguna `Relacion` propia, son la familia en sí). Idempotente:
+    reclasificada una vez, el UPDATE no vuelve a encontrar nada que
+    cambiar (ya no está en 'Personas de la familia')."""
+    existe_tabla = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'"
+    ).fetchone()
+    if not existe_tabla:
+        return
+    columnas_existentes = {f["name"] for f in conn.execute("PRAGMA table_info(PersonaFamilia)").fetchall()}
+    if "Categoria" not in columnas_existentes:
+        return  # base vieja, todavía sin esta columna — _COLUMNAS_NUEVAS ya corrió antes que esto
+    conn.execute(
+        "UPDATE PersonaFamilia SET Categoria = 'Pacientes de Celeste' "
+        "WHERE Relacion = 'Paciente de Celeste' AND Categoria = 'Personas de la familia'"
+    )
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1046,4 +1075,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _revertir_correccion_saldos_cruzados(conn)
     _formatear_cuits_con_guiones(conn)
     _marcar_personas_ya_afectadas_como_disponibles(conn)
+    _clasificar_categoria_persona_familia(conn)
     conn.commit()

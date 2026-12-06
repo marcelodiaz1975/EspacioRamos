@@ -71,6 +71,7 @@ from app.negocio.facturacion_mensual import (
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
+    editar_cuit_condicion_fiscal,
     facturar,
     generar_instancias_facturacion,
     listar_facturacion,
@@ -92,6 +93,15 @@ _FORMATO_FECHA = "ddd dd-MM-yyyy"
 # SOLO para estos dos botones (no en `estilos.py`, no es un cambio de
 # alcance general), manteniendo el mismo ancho/alto fijo.
 _ESTILO_BOTON_MEDIA_COLUMNA = "QPushButton#botonSecundario { padding: 8px 6px; }"
+# Pedido explícito de la clienta: "Con ese cambio rediseña el alto de
+# los botones para que entren a lo largo de la columna aprovechando el
+# alto de la pantalla" — al achicar a la mitad "Editar registro"/
+# "Eliminar registro" (antes dos filas) y fusionar CUIT/Período en una
+# sola fila de filtros, el panel izquierdo de "Ingreso de datos" quedó
+# con lugar de sobra; los botones de acción suben de alto (33px default
+# de `botonPrimario`/`botonSecundario`) para aprovecharlo — mismo
+# criterio que `_ALTO_BOTON_BUSCAR` de Placas.
+_ALTO_BOTON_INGRESO = 44
 
 # Sentinel para "Todos" en el filtro de Titular (ver "Filtros que solo
 # afectan la visualización" en CLAUDE.md) — no se usa `None`, que es un
@@ -213,6 +223,59 @@ class _DialogoPersonaRapida(QDialog):
         return repo.crear(**valores)
 
 
+class _DialogoEditarCuitCondicionFiscal(QDialog):
+    """Pedido explícito de la clienta, sobre "Listado por período": "la
+    posibilidad... de editar CUIT y Condición Fiscal tanto de
+    profesionales como de otras personas, agregame algo para tal fin...
+    dentro de los mismos registros" — un botón más por fila abre este
+    diálogo chico, precargado con lo que esa fila ya muestra. Ver
+    `app.negocio.facturacion_mensual.editar_cuit_condicion_fiscal` para
+    a dónde se escribe realmente el cambio según `tipo` (manual: el/los
+    `RegistroFacturacionMensual`; auto: el origen real, Profesional o
+    PersonaFamilia)."""
+
+    def __init__(self, conn: sqlite3.Connection, fila: FilaFacturacion, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setWindowTitle(f"Editar CUIT / Condición fiscal — {fila.nombre_completo}")
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(_titulo_campo("CUIT"))
+        self.campo_cuit = QLineEdit(fila.cuit or "")
+        layout.addWidget(self.campo_cuit)
+
+        layout.addWidget(_titulo_campo("Condición fiscal"))
+        self.combo_condicion_fiscal = QComboBox()
+        self.combo_condicion_fiscal.setEditable(True)
+        for valor, etiqueta in opciones_lista("CondicionFiscal")(conn):
+            self.combo_condicion_fiscal.addItem(etiqueta, valor)
+        if fila.condicion_fiscal:
+            self.combo_condicion_fiscal.setCurrentText(fila.condicion_fiscal)
+        layout.addWidget(self.combo_condicion_fiscal)
+
+        botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        botones.accepted.connect(self._validar_y_aceptar)
+        botones.rejected.connect(self.reject)
+        layout.addWidget(botones)
+        self._foco = instalar_enter_avanza_foco(
+            [self.campo_cuit, self.combo_condicion_fiscal, botones.button(QDialogButtonBox.StandardButton.Ok)],
+            parent=self,
+        )
+
+    def _validar_y_aceptar(self) -> None:
+        cuit = normalizar_cuit(self.campo_cuit.text().strip())
+        if cuit and not es_cuit_valido(cuit):
+            QMessageBox.warning(self, self.windowTitle(), "El CUIT no tiene el formato esperado.")
+            return
+        self.accept()
+
+    def valores(self) -> dict:
+        return {
+            "cuit": normalizar_cuit(self.campo_cuit.text().strip()) or None,
+            "condicion_fiscal": self.combo_condicion_fiscal.currentText().strip() or None,
+        }
+
+
 def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
     """Bug real reportado por la clienta: el CUIT se muestra SIN
     guiones acá (`cuit_sin_guiones`) a propósito — el buscador
@@ -298,12 +361,14 @@ class _PanelIngresoDatos(QWidget):
         self.boton_agregar_a_base = QPushButton("Agregar a la base")
         self.boton_agregar_a_base.setObjectName("botonSecundario")
         self.boton_agregar_a_base.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_agregar_a_base.setFixedHeight(_ALTO_BOTON_INGRESO)
         self.boton_agregar_a_base.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_agregar_a_base.clicked.connect(self._agregar_a_base)
         fila_base.addWidget(self.boton_agregar_a_base)
         self.boton_editar_de_base = QPushButton("Editar de la base")
         self.boton_editar_de_base.setObjectName("botonSecundario")
         self.boton_editar_de_base.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_editar_de_base.setFixedHeight(_ALTO_BOTON_INGRESO)
         self.boton_editar_de_base.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_editar_de_base.clicked.connect(self._editar_de_base)
         fila_base.addWidget(self.boton_editar_de_base)
@@ -362,38 +427,57 @@ class _PanelIngresoDatos(QWidget):
         self.boton_crear = QPushButton("Crear")
         self.boton_crear.setObjectName("botonPrimario")
         self.boton_crear.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_crear.setFixedHeight(_ALTO_BOTON_INGRESO)
         self.boton_crear.clicked.connect(self._crear)
         layout.addWidget(self.boton_crear)
-        # Pedido explícito de la clienta: los nombres de los botones
-        # tienen que coincidir con lo que hacen ("Editar registro"/
+
+        # Pedido explícito de la clienta: "los botones de 'Editar
+        # registro' y 'Eliminar registro' ponémelos a la par ocupando
+        # la mitad del ancho como los de 'Agregar a la base' y 'Editar
+        # de la base'" — mismo criterio exacto que esos dos (ancho/alto/
+        # padding), para ganar lugar en la columna. Los nombres de los
+        # botones coinciden con lo que hacen ("Editar registro"/
         # "Eliminar registro", en vez de "Guardar edición"/"Eliminar").
+        fila_editar_eliminar = QHBoxLayout()
         self.boton_guardar_edicion = QPushButton("Editar registro")
         self.boton_guardar_edicion.setObjectName("botonSecundario")
-        self.boton_guardar_edicion.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_guardar_edicion.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_guardar_edicion.setFixedHeight(_ALTO_BOTON_INGRESO)
+        self.boton_guardar_edicion.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_guardar_edicion.clicked.connect(self._guardar_edicion)
-        layout.addWidget(self.boton_guardar_edicion)
+        fila_editar_eliminar.addWidget(self.boton_guardar_edicion)
         self.boton_eliminar = QPushButton("Eliminar registro")
         self.boton_eliminar.setObjectName("botonSecundario")
-        self.boton_eliminar.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_eliminar.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.boton_eliminar.setFixedHeight(_ALTO_BOTON_INGRESO)
+        self.boton_eliminar.setStyleSheet(_ESTILO_BOTON_MEDIA_COLUMNA)
         self.boton_eliminar.clicked.connect(self._eliminar)
-        layout.addWidget(self.boton_eliminar)
+        fila_editar_eliminar.addWidget(self.boton_eliminar)
+        layout.addLayout(fila_editar_eliminar)
 
         # Pedido explícito de la clienta: "Agregame tres filtros abajo
         # de los botones, Nombre, Cuit, Período" — filtros que solo
         # afectan la visualización (CLAUDE.md), ocultan filas de la
         # tabla sin tocar qué registro está seleccionado para Editar/
-        # Eliminar.
+        # Eliminar. Ajuste posterior, también pedido explícito: "Filtrar
+        # por CUIT que ocupe media columna también, y en la misma linea
+        # a la derecha reubicame al lado el filtro de Período" — CUIT y
+        # Período pasan de dos filas propias a una sola fila, mitad y
+        # mitad.
         layout.addWidget(_titulo_campo("Filtrar por nombre"))
         self.filtro_nombre = QLineEdit()
         self.filtro_nombre.setFixedWidth(_ANCHO_CAMPO)
         self.filtro_nombre.textChanged.connect(self._aplicar_filtros)
         layout.addWidget(self.filtro_nombre)
 
-        layout.addWidget(_titulo_campo("Filtrar por CUIT"))
+        fila_cuit_periodo = QHBoxLayout()
+        columna_filtro_cuit = QVBoxLayout()
+        columna_filtro_cuit.addWidget(_titulo_campo("Filtrar por CUIT"))
         self.filtro_cuit = QLineEdit()
-        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO // 2)
         self.filtro_cuit.textChanged.connect(self._aplicar_filtros)
-        layout.addWidget(self.filtro_cuit)
+        columna_filtro_cuit.addWidget(self.filtro_cuit)
+        fila_cuit_periodo.addLayout(columna_filtro_cuit)
 
         # Pedido explícito de la clienta: "Que el filtro por período sea
         # con selector dentro de los períodos que ya están cargados en
@@ -404,11 +488,27 @@ class _PanelIngresoDatos(QWidget):
         # tienen algún registro cargado (`_repoblar_filtro_periodo`,
         # llamado en cada `actualizar()` — un registro nuevo puede sumar
         # un período que todavía no estaba en la lista).
-        layout.addWidget(_titulo_campo("Filtrar por período"))
+        columna_filtro_periodo = QVBoxLayout()
+        columna_filtro_periodo.addWidget(_titulo_campo("Filtrar por período"))
         self.filtro_periodo = QComboBox()
-        self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO // 2)
         self.filtro_periodo.currentIndexChanged.connect(self._aplicar_filtros)
-        layout.addWidget(self.filtro_periodo)
+        columna_filtro_periodo.addWidget(self.filtro_periodo)
+        fila_cuit_periodo.addLayout(columna_filtro_periodo)
+        layout.addLayout(fila_cuit_periodo)
+
+        # Pedido explícito de la clienta: "Abajo de esos dos agregame un
+        # cuarto filtro por Cuenta receptora" — mismo sentinel
+        # `_TODOS_LOS_TITULARES` que ya usa el filtro análogo de
+        # "Listado por período".
+        layout.addWidget(_titulo_campo("Filtrar por cuenta receptora"))
+        self.filtro_titular = QComboBox()
+        self.filtro_titular.setFixedWidth(_ANCHO_CAMPO)
+        self.filtro_titular.addItem("Todos", _TODOS_LOS_TITULARES)
+        for valor, etiqueta in opciones_lista("CuentaReceptora")(self.conn):
+            self.filtro_titular.addItem(etiqueta, valor)
+        self.filtro_titular.currentIndexChanged.connect(self._aplicar_filtros)
+        layout.addWidget(self.filtro_titular)
 
         layout.addStretch(1)
         layout_externo.addWidget(panel_izquierda)
@@ -450,6 +550,7 @@ class _PanelIngresoDatos(QWidget):
                 self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion,
                 self.combo_titular, self.spin_importe, self.boton_crear, self.boton_guardar_edicion,
                 self.boton_eliminar, self.filtro_nombre, self.filtro_cuit, self.filtro_periodo,
+                self.filtro_titular,
             ],
             parent=self,
         )
@@ -690,27 +791,32 @@ class _PanelIngresoDatos(QWidget):
         self.filtro_periodo.blockSignals(False)
 
     def _aplicar_filtros(self) -> None:
-        """Pedido explícito de la clienta: tres filtros (Nombre/CUIT/
-        Período) debajo de los botones — mismo criterio que "Filtros
-        que solo afectan la visualización" (CLAUDE.md): ocultan filas
-        de la tabla, nunca cambian qué registro está seleccionado para
-        Editar/Eliminar registro."""
+        """Pedido explícito de la clienta: cuatro filtros (Nombre/CUIT/
+        Período/Cuenta receptora) debajo de los botones — mismo
+        criterio que "Filtros que solo afectan la visualización"
+        (CLAUDE.md): ocultan filas de la tabla, nunca cambian qué
+        registro está seleccionado para Editar/Eliminar registro."""
         nombre = _normalizar_busqueda(self.filtro_nombre.text().strip())
         cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
         periodo = self.filtro_periodo.currentData()
+        titular = self.filtro_titular.currentData()
         for fila_idx, registro in enumerate(self._registros):
             coincide_nombre = nombre in _normalizar_busqueda(registro["NombreCompleto"] or "")
             coincide_cuit = cuit in (registro["CUIT"] or "").replace("-", "")
             coincide_periodo = periodo is _TODOS_LOS_PERIODOS or (registro["Fecha"] or "")[:7] == periodo
-            self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit and coincide_periodo))
+            coincide_titular = titular is _TODOS_LOS_TITULARES or registro["TitularCuentaReceptora"] == titular
+            self.tabla.setRowHidden(
+                fila_idx, not (coincide_nombre and coincide_cuit and coincide_periodo and coincide_titular),
+            )
 
     def reiniciar(self) -> None:
-        """F5: vuelve los tres filtros a vacío/"Todos" y el foco al
+        """F5: vuelve los cuatro filtros a vacío/"Todos" y el foco al
         principio de la cadena — mismo criterio que el resto del
         sistema (CLAUDE.md, "F5... reinicia desde cero")."""
         self.filtro_nombre.clear()
         self.filtro_cuit.clear()
         self.filtro_periodo.setCurrentIndex(0)
+        self.filtro_titular.setCurrentIndex(0)
         self._aplicar_filtros()
         self.combo_busqueda.setFocus()
 
@@ -719,6 +825,7 @@ class _PanelListadoPorPeriodo(QWidget):
     _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_CONDICION_FISCAL, _COL_RELACION = 0, 1, 2, 3, 4
     _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 5, 6, 7
     _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 8, 9, 10, 11, 12
+    _COL_EDITAR_ORIGEN = 13
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -786,17 +893,17 @@ class _PanelListadoPorPeriodo(QWidget):
         fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
-        self.tabla = QTableWidget(0, 13)
+        self.tabla = QTableWidget(0, 14)
         self.tabla.setHorizontalHeaderLabels(
             [
                 "Fecha", "Nombre completo", "CUIT", "Condición fiscal", "Relación",
-                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "",
+                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "", "",
             ],
         )
         # Pedido explícito de la clienta: aprovechar todo el ancho
         # disponible — "Nombre completo"/"Titular cuenta receptora" se
         # estiran, el resto de las columnas de datos queda al ancho
-        # justo de su contenido y las cinco de botones al ancho fijo de
+        # justo de su contenido y las seis de botones al ancho fijo de
         # cada botón.
         header = self.tabla.horizontalHeader()
         for columna in (self._COL_NOMBRE, self._COL_TITULAR):
@@ -805,6 +912,7 @@ class _PanelListadoPorPeriodo(QWidget):
             self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
             self._COL_IMPORTE, self._COL_ESTADO,
             self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER, self._COL_CUIT_BOTON, self._COL_CONCEPTO,
+            self._COL_EDITAR_ORIGEN,
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.tabla, stretch=1)
@@ -895,6 +1003,14 @@ class _PanelListadoPorPeriodo(QWidget):
             self._COL_CONCEPTO, "Concepto", lambda _c=False, f=fila: self._copiar_concepto(f),
         )
         boton_concepto.setEnabled(bool(fila.concepto_a_facturar))
+        # Pedido explícito de la clienta: "la posibilidad... de editar
+        # CUIT y Condición Fiscal tanto de profesionales como de otras
+        # personas... dentro de los mismos registros" — siempre
+        # habilitado (tiene sentido cargar un CUIT que todavía no
+        # existe, no solo corregir uno ya cargado).
+        _boton(
+            self._COL_EDITAR_ORIGEN, "Editar CUIT/C.F.", lambda _c=False, f=fila: self._editar_cuit_condicion_fiscal(f),
+        )
 
     def _facturar(self, fila: FilaFacturacion) -> None:
         facturar(self.conn, fila.tipo, fila.id)
@@ -921,6 +1037,13 @@ class _PanelListadoPorPeriodo(QWidget):
 
     def _copiar_concepto(self, fila: FilaFacturacion) -> None:
         QGuiApplication.clipboard().setText(fila.concepto_a_facturar or "")
+
+    def _editar_cuit_condicion_fiscal(self, fila: FilaFacturacion) -> None:
+        dialogo = _DialogoEditarCuitCondicionFiscal(self.conn, fila, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            editar_cuit_condicion_fiscal(self.conn, fila.tipo, fila.id, **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Editar CUIT / Condición fiscal", "Datos actualizados con éxito.")
 
     def _exportar_pdf(self) -> None:
         """Pedido explícito de la clienta: genera un PDF con lo que está

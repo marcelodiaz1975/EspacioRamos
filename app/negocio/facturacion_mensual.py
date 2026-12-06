@@ -315,3 +315,31 @@ def deshacer(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int]) -> N
     repo = _repositorio(conn, tipo)
     for id_uno in _ids(id_fila):
         repo.actualizar(id_uno, Estado="Pendiente", MotivoArchivado=None)
+
+
+def editar_cuit_condicion_fiscal(
+    conn: sqlite3.Connection, tipo: str, id_fila: int | list[int], *, cuit: str | None, condicion_fiscal: str | None,
+) -> None:
+    """Pedido explícito de la clienta: "la posibilidad... de editar
+    CUIT y Condición Fiscal tanto de profesionales como de otras
+    personas" desde "Listado por período". Para una fila "manual" —
+    `RegistroFacturacionMensual` TIENE sus propios CUIT/CondicionFiscal
+    (`id_fila` puede ser una lista, fila acumulada por
+    `_acumular_manuales`: se aplica a todos los movimientos agrupados).
+    Para una fila "auto" esos dos campos NO viven en
+    `InstanciaFacturacionMensual` — se resuelven en vivo contra el
+    origen (`_fila_desde_instancia`), así que edita ahí directo
+    (Profesional/PersonaFamilia, vía `OrigenTipo`/`IdOrigen` de la
+    instancia); `id_fila` nunca es una lista en este caso (una
+    instancia es siempre una fila por sí misma, nunca se acumula)."""
+    cambios = {"CUIT": cuit, "CondicionFiscal": condicion_fiscal}
+    if tipo == "manual":
+        repo = _repositorio(conn, tipo)
+        for id_uno in _ids(id_fila):
+            repo.actualizar(id_uno, **cambios)
+        return
+    instancia = _repositorio(conn, tipo).obtener(id_fila)
+    if instancia is None:
+        return
+    tabla, _columna_id = _TABLA_POR_ORIGEN[instancia["OrigenTipo"]]
+    obtener_repositorio(conn, tabla).actualizar(instancia["IdOrigen"], **cambios)

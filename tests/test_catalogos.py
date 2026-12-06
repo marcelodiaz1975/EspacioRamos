@@ -945,14 +945,14 @@ def test_fecha_especial_sin_regeneracion_no_muestra_cartel_de_regeneracion(qtbot
 # ------------------------------- Personas (PersonaFamilia): Facturación mensual
 
 def test_personas_tiene_los_campos_de_facturacion_y_cuit(qtbot, conn):
-    pantalla = catalogos.pantalla_personas_familia(conn)
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
     qtbot.addWidget(pantalla)
     nombres = {campo.nombre for campo in pantalla.campos}
     assert {"CUIT", "CondicionFiscal", "Relacion", "IncluirListadoFacturacion", "PeriodoAListar", "ConceptoAFacturar"} <= nombres
 
 
 def test_personas_incluir_listado_facturacion_destildado_deshabilita_los_otros_dos(qtbot, conn):
-    pantalla = catalogos.pantalla_personas_familia(conn)
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
     qtbot.addWidget(pantalla)
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
     qtbot.addWidget(dialogo)
@@ -972,7 +972,7 @@ def test_personas_editar_con_listado_facturacion_tildado_abre_habilitado_y_carga
         Relacion="Paciente de Celeste", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
         ConceptoAFacturar="Honorarios período {mm-yyyy}",
     )
-    pantalla = catalogos.pantalla_personas_familia(conn)
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
     qtbot.addWidget(pantalla)
     registro = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Editar registro", registro=registro)
@@ -988,7 +988,7 @@ def test_personas_tiene_el_campo_disponible_para_afectacion_destildado_por_defec
     """Pedido explícito de la clienta (Control de pagos): "a una
     persona que es un paciente de Celeste... no tendría que ofrecerme
     asignarle alguna afectación"."""
-    pantalla = catalogos.pantalla_personas_familia(conn)
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
     qtbot.addWidget(pantalla)
     assert "DisponibleParaAfectacion" in {campo.nombre for campo in pantalla.campos}
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")

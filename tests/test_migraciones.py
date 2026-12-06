@@ -928,7 +928,14 @@ def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembr
             "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
         ).fetchall()
     }
-    assert valores == {"Profesional del espacio", "Paciente de Celeste"}
+    # Valores de la ronda original de "Facturación mensual" + los cuatro
+    # agregados después para "Empresas y comercios"/"Obras sociales y
+    # prepagas" (ver test_aplicar_migraciones_agrega_las_cuatro_
+    # relaciones_nuevas_a_base_ya_sembrada, mismo mecanismo genérico).
+    assert valores == {
+        "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+    }
     conn.close()
 
 
@@ -1316,7 +1323,10 @@ def test_aplicar_migraciones_renombra_relacion_paciente_de_celeste_en_base_vieja
             "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
         ).fetchall()
     }
-    assert valores_lista == {"Profesional del espacio", "Paciente de Celeste"}
+    assert valores_lista == {
+        "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+    }
     persona = conn.execute("SELECT Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,)).fetchone()
     assert persona["Relacion"] == "Paciente de Celeste"
     registro = conn.execute("SELECT Relacion FROM RegistroFacturacionMensual").fetchone()
@@ -1424,6 +1434,87 @@ def test_aplicar_migraciones_marca_disponible_para_afectacion_a_personas_ya_usad
     ).fetchone()
     assert marcelo["DisponibleParaAfectacion"] == 1
     assert paciente["DisponibleParaAfectacion"] == 0
+    conn.close()
+
+
+# ----------------------------------------- PersonaFamilia.Categoria (nuevos catálogos)
+
+def test_aplicar_migraciones_clasifica_pacientes_de_celeste_por_relacion(tmp_path):
+    """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
+    de personas en dos... A donde quedan 'Marcelo' y 'Celeste' vamos a
+    dejarlo como 'Personas de la familia', y adonde están los pacientes
+    de Celeste otro catálogo que diga 'Pacientes de Celeste'" — una
+    base vieja con filas ya cargadas no tiene ninguna columna
+    `Categoria` todavía (nace con el default 'Personas de la familia',
+    ver `_COLUMNAS_NUEVAS`); el único criterio real disponible para
+    reclasificar las que son pacientes de Celeste es su `Relacion` ya
+    guardada."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_marcelo = conn.execute("INSERT INTO PersonaFamilia (Nombre) VALUES ('Marcelo')").lastrowid
+    id_celeste = conn.execute("INSERT INTO PersonaFamilia (Nombre) VALUES ('Celeste')").lastrowid
+    id_paciente = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Noelia Bagnato', 'Paciente de Celeste')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    assert conn.execute(
+        "SELECT Categoria FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_marcelo,),
+    ).fetchone()["Categoria"] == "Personas de la familia"
+    assert conn.execute(
+        "SELECT Categoria FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_celeste,),
+    ).fetchone()["Categoria"] == "Personas de la familia"
+    assert conn.execute(
+        "SELECT Categoria FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_paciente,),
+    ).fetchone()["Categoria"] == "Pacientes de Celeste"
+    conn.close()
+
+
+def test_aplicar_migraciones_es_idempotente_para_categoria_persona_familia(tmp_path):
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_paciente = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Noelia Bagnato', 'Paciente de Celeste')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+    aplicar_migraciones(conn)
+
+    assert conn.execute(
+        "SELECT Categoria FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_paciente,),
+    ).fetchone()["Categoria"] == "Pacientes de Celeste"
+    conn.close()
+
+
+def test_aplicar_migraciones_agrega_las_cuatro_relaciones_nuevas_a_base_ya_sembrada(tmp_path):
+    """Pedido explícito de la clienta, al agregar "Empresas y
+    comercios"/"Obras sociales y prepagas": "Se agregan cuatro nuevas
+    relaciones, 'Empresa vinculada', 'Comercio vinculado', 'Obra social
+    vinculada a Celeste', 'Prepaga vinculada a Celeste'" — mismo
+    mecanismo genérico ya existente (`_precargar_listas_control_pagos`)
+    que sincroniza `LISTAS_EDITABLES["RelacionFacturacionMensual"]`
+    contra una base ya sembrada."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "DELETE FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual' AND Valor IN "
+        "('Empresa vinculada', 'Comercio vinculado', 'Obra social vinculada a Celeste', 'Prepaga vinculada a Celeste')"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
+        ).fetchall()
+    }
+    assert {
+        "Empresa vinculada", "Comercio vinculado", "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+    } <= valores
     conn.close()
 
 

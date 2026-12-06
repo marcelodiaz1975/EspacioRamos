@@ -5,8 +5,10 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.placas import (
+    agregar_a_cola_impresion,
     asignar_placa,
     liberar_posicion,
+    listar_cola_impresion,
     listar_placas,
     nombre_estandar,
     nombre_grabado,
@@ -15,7 +17,9 @@ from app.negocio.placas import (
     placa_faltante_para_reserva,
     placa_se_podria_liberar,
     posiciones_libres,
+    quitar_de_cola_impresion,
     texto_para_imprimir,
+    vaciar_cola_impresion,
 )
 from app.repositorio.registro import obtener_repositorio
 
@@ -540,3 +544,52 @@ def test_placa_se_podria_liberar_sin_profesional_asignado_no_es_candidata(conn):
     id_placa = obtener_repositorio(conn, "Placa").crear(IdUnidad=id_unidad, PosicionTablero=1, IdProfesional=None)
     placa = obtener_repositorio(conn, "Placa").obtener(id_placa)
     assert placa_se_podria_liberar(conn, placa, hoy=_HOY) is False
+
+
+# -------------------------------------------- cola de impresión persistida
+
+def test_listar_cola_impresion_vacia_sin_nada_guardado(conn):
+    assert listar_cola_impresion(conn) == []
+
+
+def test_agregar_y_listar_cola_impresion_respeta_el_orden_de_carga(conn):
+    id_1 = _crear_profesional(conn, apellido="Difalco")
+    id_2 = _crear_profesional(conn, apellido="Franco")
+    agregar_a_cola_impresion(conn, id_profesional=id_1, linea1=None, linea2=None, etiqueta_lista="Lic. Sol Difalco")
+    agregar_a_cola_impresion(conn, id_profesional=id_2, linea1=None, linea2=None, etiqueta_lista="Lic. Lucía Franco")
+
+    cola = listar_cola_impresion(conn)
+
+    assert [f["EtiquetaLista"] for f in cola] == ["Lic. Sol Difalco", "Lic. Lucía Franco"]
+    assert [f["IdProfesional"] for f in cola] == [id_1, id_2]
+
+
+def test_agregar_a_cola_impresion_guarda_linea1_y_linea2(conn):
+    id_profesional = _crear_profesional(conn)
+    agregar_a_cola_impresion(
+        conn, id_profesional=id_profesional, linea1="Equipo Sol", linea2="terapias", etiqueta_lista="Equipo Sol (personalizada)",
+    )
+    cola = listar_cola_impresion(conn)
+    assert cola[0]["Linea1"] == "Equipo Sol"
+    assert cola[0]["Linea2"] == "terapias"
+
+
+def test_quitar_de_cola_impresion_borra_solo_ese_item(conn):
+    id_profesional = _crear_profesional(conn)
+    id_item_1 = agregar_a_cola_impresion(conn, id_profesional=id_profesional, linea1=None, linea2=None, etiqueta_lista="Uno")
+    agregar_a_cola_impresion(conn, id_profesional=id_profesional, linea1=None, linea2=None, etiqueta_lista="Dos")
+
+    quitar_de_cola_impresion(conn, id_item_1)
+
+    cola = listar_cola_impresion(conn)
+    assert [f["EtiquetaLista"] for f in cola] == ["Dos"]
+
+
+def test_vaciar_cola_impresion_borra_todo(conn):
+    id_profesional = _crear_profesional(conn)
+    agregar_a_cola_impresion(conn, id_profesional=id_profesional, linea1=None, linea2=None, etiqueta_lista="Uno")
+    agregar_a_cola_impresion(conn, id_profesional=id_profesional, linea1=None, linea2=None, etiqueta_lista="Dos")
+
+    vaciar_cola_impresion(conn)
+
+    assert listar_cola_impresion(conn) == []

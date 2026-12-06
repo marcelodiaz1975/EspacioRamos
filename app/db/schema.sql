@@ -315,6 +315,26 @@ CREATE TABLE IF NOT EXISTS Placa (
     Activo INTEGER NOT NULL DEFAULT 1
 );
 
+-- Pedido explícito de la clienta: "Cuando cargo placas quiero que
+-- conserve los nombres cargados al cerrar el sistema... en generar
+-- suelo acumular algunas placas para hacer y en determinado momento
+-- las imprimo" — la cola de "Placas a imprimir" (solapa "Impresión de
+-- placas en papel") vivía SOLO en memoria (`_cola_impresion`,
+-- `app/gui/pantallas/placas.py`), se perdía siempre al cerrar el
+-- programa. EtiquetaLista guarda el texto ya armado tal cual se ve en
+-- la lista (snapshot, no se recalcula al recargar) — mismo criterio
+-- simple que CeldaPlanilla para este tipo de estado de UI persistido.
+-- Orden preserva el orden de carga (Agregar a impresión siempre suma
+-- al final).
+CREATE TABLE IF NOT EXISTS ColaImpresionPlaca (
+    IdItemCola INTEGER PRIMARY KEY AUTOINCREMENT,
+    IdProfesional INTEGER NOT NULL REFERENCES Profesional(IdProfesional),
+    Linea1 TEXT,
+    Linea2 TEXT,
+    EtiquetaLista TEXT NOT NULL,
+    Orden INTEGER NOT NULL
+);
+
 -- 3.9 ReservaRegular --------------------------------------------------------------
 -- FechaCarga: cuándo se cargó el registro en el sistema (no la fecha en
 -- la que la reserva arranca, VigenciaInicio) — mismo criterio exacto que
@@ -1007,9 +1027,26 @@ CREATE TABLE IF NOT EXISTS Rodado (
     CampoLibre3 TEXT
 );
 
+-- Pedido explícito de la clienta: "Me gustaría dividir el catalogo de
+-- personas en dos para que quede mas claro y prolijo el tema de la
+-- afectación y los listados" + "Quiero agregar un catálogo llamado
+-- 'Empresas y comercios' y otro que diga 'Obras sociales y prepagas'
+-- con el mismo diseño, campos y comportamientos que el de personas
+-- también" — las cuatro pantallas de catálogo ("Personas de la
+-- familia", "Pacientes de Celeste", "Empresas y comercios", "Obras
+-- sociales y prepagas") comparten esta MISMA tabla (y por lo tanto
+-- toda la lógica ya existente de Facturación mensual/Control de pagos
+-- que opera sobre PersonaFamilia, sin duplicarla x4) — `Categoria`
+-- discrimina a cuál de las cuatro pertenece cada fila
+-- (`app.gui.crud_generico.PantallaCRUD.filtro_fijo`, que cada pantalla
+-- pasa con su propio valor fijo). Default "Personas de la familia":
+-- toda fila ya cargada antes de esta columna (sin migrar a mano) cae
+-- ahí salvo que la migración `_clasificar_pacientes_de_celeste`
+-- (`app/db/migraciones.py`) la reclasifique por su `Relacion`.
 CREATE TABLE IF NOT EXISTS PersonaFamilia (
     IdPersonaFamilia INTEGER PRIMARY KEY AUTOINCREMENT,
     Nombre TEXT NOT NULL,
+    Categoria TEXT NOT NULL DEFAULT 'Personas de la familia',
     -- Facturación mensual (pedido explícito de la clienta: "esa BD
     -- paralela que habría que crear con los pacientes de Celeste, Obras
     -- Sociales, etc" — reusa este catálogo YA existente en vez de uno

@@ -994,10 +994,13 @@ def test_vista_previa_pagina_es_proporcional_a_una_hoja_a4():
     assert proporcion_previa == pytest.approx(proporcion_a4, rel=0.02)
 
 
-def test_vista_previa_arma_una_pagina_por_cada_22_placas(qtbot, conn):
+def test_vista_previa_arma_una_pagina_por_cada_20_placas(qtbot, conn):
+    """20 (no 22): con GAP_ENTRE_FILAS ampliado (+1mm, pedido de la
+    clienta) ya no entran 11 filas en una hoja A4 — ver app.pdf.
+    placas_pdf."""
     from app.gui.pantallas.placas import _PLACAS_POR_PAGINA
 
-    assert _PLACAS_POR_PAGINA == 22
+    assert _PLACAS_POR_PAGINA == 20
     id_profesional = _crear_profesional(conn)
     pantalla = _PanelPlacasOperativas(conn)
     qtbot.addWidget(pantalla)
@@ -1068,6 +1071,83 @@ def test_panel_imprimir_reiniciar_vacia_cola_y_vuelve_profesional_al_inicio(qtbo
     assert pantalla.combo_profesional_imprimir.currentIndex() == 0
     assert pantalla.lista_impresion.count() == 0
     assert pantalla._cola_impresion == []
+
+
+def test_cola_de_impresion_se_conserva_al_reabrir_el_sistema(qtbot, conn):
+    """Pedido explícito de la clienta: "Cuando cargo placas quiero que
+    conserve los nombres cargados al cerrar el sistema. No que al
+    cerrar y al volver a abrir los nombres que tenía cargados para
+    generar el PDF se borren... en generar suelo acumular algunas
+    placas para hacer y en determinado momento las imprimo." Una
+    instancia NUEVA de la pantalla (simula reabrir el programa) tiene
+    que levantar lo que había quedado cargado en la instancia anterior."""
+    id_profesional = _crear_profesional(conn)
+    primera_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(primera_instancia)
+    indice = primera_instancia.combo_profesional_imprimir.findData(id_profesional)
+    primera_instancia.combo_profesional_imprimir.setCurrentIndex(indice)
+    primera_instancia._agregar_a_impresion()
+    primera_instancia._agregar_a_impresion()
+
+    segunda_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(segunda_instancia)
+
+    assert segunda_instancia.lista_impresion.count() == 2
+    assert len(segunda_instancia._cola_impresion) == 2
+    assert segunda_instancia._cola_impresion[0]["id_profesional"] == id_profesional
+
+
+def test_quitar_de_impresion_tambien_borra_el_item_persistido(qtbot, conn):
+    id_profesional = _crear_profesional(conn)
+    primera_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(primera_instancia)
+    indice = primera_instancia.combo_profesional_imprimir.findData(id_profesional)
+    primera_instancia.combo_profesional_imprimir.setCurrentIndex(indice)
+    primera_instancia._agregar_a_impresion()
+    primera_instancia._agregar_a_impresion()
+    primera_instancia.lista_impresion.setCurrentRow(0)
+    primera_instancia._quitar_de_impresion()
+
+    segunda_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(segunda_instancia)
+
+    assert segunda_instancia.lista_impresion.count() == 1
+
+
+def test_reiniciar_tambien_vacia_la_cola_persistida(qtbot, conn):
+    """F5 es un pedido explícito de "empezar de cero" (CLAUDE.md) — tiene
+    que vaciar también lo persistido, no solo lo que se ve en pantalla,
+    o reaparecería entero al reabrir el sistema."""
+    id_profesional = _crear_profesional(conn)
+    primera_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(primera_instancia)
+    indice = primera_instancia.combo_profesional_imprimir.findData(id_profesional)
+    primera_instancia.combo_profesional_imprimir.setCurrentIndex(indice)
+    primera_instancia._agregar_a_impresion()
+
+    primera_instancia.panel_imprimir.reiniciar()
+
+    segunda_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(segunda_instancia)
+    assert segunda_instancia.lista_impresion.count() == 0
+
+
+def test_generar_pdf_impresion_tambien_vacia_la_cola_persistida(qtbot, conn, tmp_path, monkeypatch):
+    from app.gui.pantallas import placas as modulo_placas
+
+    monkeypatch.setattr(modulo_placas, "carpeta_archivos_varios", lambda conn, subcarpeta: tmp_path)
+    id_profesional = _crear_profesional(conn)
+    primera_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(primera_instancia)
+    indice = primera_instancia.combo_profesional_imprimir.findData(id_profesional)
+    primera_instancia.combo_profesional_imprimir.setCurrentIndex(indice)
+    primera_instancia._agregar_a_impresion()
+
+    primera_instancia._generar_pdf_impresion()
+
+    segunda_instancia = _PanelPlacasOperativas(conn)
+    qtbot.addWidget(segunda_instancia)
+    assert segunda_instancia.lista_impresion.count() == 0
 
 
 def test_panel_imprimir_no_tiene_controles_de_personalizar(qtbot, conn):

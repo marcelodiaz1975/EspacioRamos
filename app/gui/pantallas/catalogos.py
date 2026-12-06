@@ -631,7 +631,23 @@ def pantalla_rodados(conn: sqlite3.Connection, *, anidado: bool = False) -> Pant
     return PantallaCRUD(conn, "Rodado", "Rodados", campos, anidado=anidado, columna_prioritaria="Modelo")
 
 
-def pantalla_personas_familia(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+def _pantalla_persona_familia(
+    conn: sqlite3.Connection, *, categoria: str, titulo: str, etiqueta_buscar: str, anidado: bool = False,
+) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
+    de personas en dos para que quede mas claro y prolijo el tema de la
+    afectación y los listados" + "Quiero agregar un catálogo llamado
+    'Empresas y comercios' y otro que diga 'Obras sociales y prepagas'
+    con el mismo diseño, campos y comportamientos que el de personas
+    también" — las cuatro pantallas de catálogo (ver las funciones
+    públicas debajo) comparten esta misma base: MISMA tabla
+    (`PersonaFamilia`, ver su comentario en `schema.sql`) y mismos
+    campos, discriminadas por `Categoria` (`PantallaCRUD.filtro_fijo` —
+    cada pantalla solo ve/crea filas de su propia categoría, sin que la
+    clienta tenga que elegirla a mano: no es un `Campo` del
+    formulario). Así toda la lógica ya existente de Facturación
+    mensual/Control de pagos que opera sobre `PersonaFamilia` sigue
+    funcionando igual para las cuatro, sin duplicarla."""
     campos = [
         Campo("Nombre", "Nombre", requerido=True),
         # Facturación mensual (pedido explícito de la clienta): "esa BD
@@ -654,13 +670,52 @@ def pantalla_personas_familia(conn: sqlite3.Connection, *, anidado: bool = False
         # Pedido explícito de la clienta (Control de pagos): "a una
         # persona que es un paciente de Celeste... no tendría que
         # ofrecerme asignarle alguna afectación" — por defecto apagado
-        # (`schema.sql`), se prende a mano por persona acá; filtra el
+        # (`schema.sql`), se prende a mano por fila acá; filtra el
         # combo de "Persona" de Afectación (`control_pagos._opciones_
         # persona_familia`).
         Campo("DisponibleParaAfectacion", "Disponible para afectación", tipo="booleano"),
         *campos_libres(conn),
     ]
     return PantallaCRUD(
-        conn, "PersonaFamilia", "Personas", campos, anidado=anidado, columna_prioritaria="Nombre",
-        al_abrir_dialogo=habilitar_segun_incluir_listado,
+        conn, "PersonaFamilia", titulo, campos, anidado=anidado, columna_prioritaria="Nombre",
+        al_abrir_dialogo=habilitar_segun_incluir_listado, etiqueta_buscar=etiqueta_buscar,
+        filtro_fijo={"Categoria": categoria},
+    )
+
+
+def pantalla_personas_de_la_familia(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "A donde quedan 'Marcelo' y
+    'Celeste' vamos a dejarlo como 'Personas de la familia'"."""
+    return _pantalla_persona_familia(
+        conn, categoria="Personas de la familia", titulo="Personas de la familia",
+        etiqueta_buscar="Buscar persona", anidado=anidado,
+    )
+
+
+def pantalla_pacientes_de_celeste(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "adonde están los pacientes de
+    Celeste otro catálogo que diga 'Pacientes de Celeste'"."""
+    return _pantalla_persona_familia(
+        conn, categoria="Pacientes de Celeste", titulo="Pacientes de Celeste",
+        etiqueta_buscar="Buscar paciente", anidado=anidado,
+    )
+
+
+def pantalla_empresas_y_comercios(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "Quiero agregar un catálogo
+    llamado 'Empresas y comercios'... con el mismo diseño, campos y
+    comportamientos que el de personas también"."""
+    return _pantalla_persona_familia(
+        conn, categoria="Empresas y comercios", titulo="Empresas y comercios",
+        etiqueta_buscar="Buscar empresa o comercio", anidado=anidado,
+    )
+
+
+def pantalla_obras_sociales_y_prepagas(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "y otro que diga 'Obras sociales
+    y prepagas'... con el mismo diseño, campos y comportamientos que el
+    de personas también"."""
+    return _pantalla_persona_familia(
+        conn, categoria="Obras sociales y prepagas", titulo="Obras sociales y prepagas",
+        etiqueta_buscar="Buscar obra social o prepaga", anidado=anidado,
     )

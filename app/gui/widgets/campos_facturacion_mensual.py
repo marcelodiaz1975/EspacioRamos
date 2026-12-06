@@ -1,6 +1,8 @@
 """Los tres campos de "incluir en el listado de facturación" que comparten
 Profesional (`app.gui.pantallas.profesionales`) y PersonaFamilia
-(`app.gui.pantallas.catalogos.pantalla_personas_familia`) — pedido
+(`app.gui.pantallas.catalogos._pantalla_persona_familia`, base de las
+cuatro pantallas de catálogo — "Personas de la familia"/"Pacientes de
+Celeste"/"Empresas y comercios"/"Obras sociales y prepagas") — pedido
 explícito de la clienta ("Facturación mensual"):
 
 > "Agregaría un check en la ficha de los profesionales que diga 'Incluír

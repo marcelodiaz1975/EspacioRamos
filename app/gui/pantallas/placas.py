@@ -77,16 +77,20 @@ from app.gui.widgets.orden_tabla import OrdenTabla, clave_orden_codigo
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
 from app.negocio.archivos_generados import SUBCARPETA_PLACAS_PARA_IMPRIMIR, carpeta_archivos_varios
 from app.negocio.placas import (
+    agregar_a_cola_impresion,
     asignar_placa,
     liberar_posicion,
+    listar_cola_impresion,
     listar_placas,
     nombre_estandar,
     nombre_grabado,
     placa_existente_en_unidad,
     placa_se_podria_liberar,
     posiciones_libres,
+    quitar_de_cola_impresion,
     texto_para_imprimir,
     unidades_en_alcance,
+    vaciar_cola_impresion,
 )
 from app.pdf.estilos import MARGEN, clave_orden_unidad
 from app.pdf.placas_pdf import (
@@ -134,7 +138,7 @@ _PREVIA_GAP_FILAS_PX = _pt_a_px(GAP_ENTRE_FILAS)
 # Viavattene" (24 caracteres) entra en una sola línea; una letra más la baja
 # a dos líneas.
 _PREVIA_FUENTE_PX = 16
-_PLACAS_POR_PAGINA = 22  # 2 columnas x 11 filas, igual que generar_pdf_placas_seleccionadas
+_PLACAS_POR_PAGINA = 20  # 2 columnas x 10 filas — con GAP_ENTRE_FILAS ampliado (+1mm, pedido de la clienta) ya no entran 11 filas en una A4, ver app.pdf.placas_pdf
 
 
 def _fuente_placa_previa() -> QFont:
@@ -263,11 +267,16 @@ class _PanelImprimirPlacas(QWidget):
         """F5: a diferencia de `showEvent` (que solo devuelve el foco),
         esto vuelve la solapa al estado de apertura de verdad — sin
         ningún profesional elegido, la lista de "Placas a imprimir"
-        vacía y la vista previa en blanco."""
+        vacía y la vista previa en blanco. Pedido explícito de la
+        clienta: la cola ahora se conserva al cerrar/reabrir el
+        sistema (`ColaImpresionPlaca`) — F5 es justamente el pedido
+        explícito de "empezar de cero" (ver CLAUDE.md), así que también
+        vacía la cola persistida, no solo la vista en memoria."""
         c = self._contenedor
         c._cargar_combo_profesional_imprimir()
         c.combo_profesional_imprimir.setCurrentIndex(0)
         c._cargar_placas_profesional_imprimir()
+        vaciar_cola_impresion(c.conn)
         c._cola_impresion.clear()
         c.lista_impresion.clear()
         c._actualizar_vista_previa()
@@ -286,7 +295,18 @@ class _PanelPlacasOperativas(QWidget):
         super().__init__(parent)
         self.conn = conn
         self._placas_actuales: list[sqlite3.Row] = []
-        self._cola_impresion: list[dict] = []
+        # Pedido explícito de la clienta: "que conserve los nombres
+        # cargados al cerrar el sistema" — se reconstruye acá, ANTES de
+        # armar la UI, para que `_armar_panel_imprimir` pueble
+        # `lista_impresion` ya con lo que había quedado de la sesión
+        # anterior (ver `ColaImpresionPlaca`/`app.negocio.placas`).
+        self._cola_impresion: list[dict] = [
+            {
+                "id_item_cola": fila["IdItemCola"], "id_profesional": fila["IdProfesional"],
+                "linea1": fila["Linea1"], "linea2": fila["Linea2"], "etiqueta_lista": fila["EtiquetaLista"],
+            }
+            for fila in listar_cola_impresion(conn)
+        ]
         self._armar_ui()
 
     def _armar_ui(self) -> None:
@@ -765,6 +785,8 @@ class _PanelPlacasOperativas(QWidget):
 
         columna_izquierda.addWidget(_titulo_campo("Placas a imprimir"))
         self.lista_impresion = QListWidget()
+        for entrada in self._cola_impresion:  # lo que quedó cargado de la sesión anterior, ver __init__
+            self.lista_impresion.addItem(entrada["etiqueta_lista"])
         columna_izquierda.addWidget(self.lista_impresion, stretch=1)
 
         fila_botones = QHBoxLayout()
@@ -850,8 +872,12 @@ class _PanelPlacasOperativas(QWidget):
 
         etiqueta_base = self.combo_profesional_imprimir.currentText()
         etiqueta_lista = f"{etiqueta_base} (personalizada)" if nombre_personalizado else etiqueta_base
+        id_item_cola = agregar_a_cola_impresion(
+            self.conn, id_profesional=id_profesional, linea1=linea1, linea2=linea2, etiqueta_lista=etiqueta_lista,
+        )
         self._cola_impresion.append({
-            "id_profesional": id_profesional, "linea1": linea1, "linea2": linea2, "etiqueta_lista": etiqueta_lista,
+            "id_item_cola": id_item_cola, "id_profesional": id_profesional,
+            "linea1": linea1, "linea2": linea2, "etiqueta_lista": etiqueta_lista,
         })
         self.lista_impresion.addItem(etiqueta_lista)
         self._actualizar_vista_previa()
@@ -861,7 +887,8 @@ class _PanelPlacasOperativas(QWidget):
         if fila < 0:
             return
         self.lista_impresion.takeItem(fila)
-        del self._cola_impresion[fila]
+        entrada = self._cola_impresion.pop(fila)
+        quitar_de_cola_impresion(self.conn, entrada["id_item_cola"])
         self._actualizar_vista_previa()
 
     def _textos_cola_impresion(self) -> list[str]:
@@ -940,6 +967,7 @@ class _PanelPlacasOperativas(QWidget):
             QMessageBox.warning(self, "Generar PDF", str(error))
             return
         QMessageBox.information(self, "Generar PDF", f"Se generó el PDF en:\n{ruta}")
+        vaciar_cola_impresion(self.conn)
         self._cola_impresion.clear()
         self.lista_impresion.clear()
         self._actualizar_vista_previa()
