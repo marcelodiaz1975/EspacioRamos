@@ -19,6 +19,7 @@ import sqlite3
 from datetime import datetime
 
 from app.negocio.dias import periodo_actual
+from app.negocio.facturacion_mensual import CATEGORIAS_POR_RELACION
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
@@ -1009,16 +1010,31 @@ def _clasificar_categoria_persona_familia(conn: sqlite3.Connection) -> None:
     """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
     de personas en dos... A donde quedan 'Marcelo' y 'Celeste' vamos a
     dejarlo como 'Personas de la familia', y adonde están los pacientes
-    de Celeste otro catálogo que diga 'Pacientes de Celeste'" —
-    `PersonaFamilia.Categoria` (ver `_COLUMNAS_NUEVAS`) nace en
-    'Personas de la familia' para TODA fila ya cargada (default de la
-    columna), así que acá solo hace falta reclasificar las que son
-    realmente pacientes de Celeste: cualquier fila con `Relacion =
-    'Paciente de Celeste'` (el único criterio real disponible para
-    distinguirlas en una base ya en uso — "Marcelo"/"Celeste" no tienen
-    ninguna `Relacion` propia, son la familia en sí). Idempotente:
-    reclasificada una vez, el UPDATE no vuelve a encontrar nada que
-    cambiar (ya no está en 'Personas de la familia')."""
+    de Celeste otro catálogo que diga 'Pacientes de Celeste'" (ronda
+    posterior: mismo criterio sumado para "Empresas y comercios"/"Obras
+    sociales y prepagas") — `PersonaFamilia.Categoria` (ver `_COLUMNAS_
+    NUEVAS`) nace en 'Personas de la familia' para TODA fila ya cargada
+    (default de la columna), así que acá hace falta reclasificar las que
+    son realmente de otra categoría: cualquier fila cuya `Relacion`
+    aparezca en `CATEGORIAS_POR_RELACION` (`app.negocio.facturacion_
+    mensual` — el mismo mapeo que usa `categoria_desde_relacion` para
+    una PersonaFamilia nueva/editada desde "Agregar a la base"/"Editar de
+    la base") — "Marcelo"/"Celeste" no tienen ninguna de esas Relaciones
+    propias (son la familia en sí, Relacion='Miembro de la familia'), así
+    que nunca entran acá. Idempotente: reclasificada una vez, el UPDATE
+    no vuelve a encontrar nada que cambiar (ya no está en 'Personas de la
+    familia').
+
+    Generalizada en la misma ronda que el fix de "Agregar a la base" —
+    antes solo cubría "Paciente de Celeste"; una PersonaFamilia cargada
+    con, por ejemplo, Relacion='Empresa vinculada' (bug ya corregido en
+    el diálogo, pero una base real puede tener filas cargadas ANTES de
+    ese fix) se hubiera quedado en 'Personas de la familia' para
+    siempre, y encima corría el riesgo de que `_agregar_relacion_
+    miembro_de_la_familia` (acá abajo, corre después) le pisara la
+    Relacion real por 'Miembro de la familia' solo por seguir viendo
+    Categoria='Personas de la familia' — generalizar este UPDATE primero
+    cierra ese hueco para las cuatro Relaciones, no solo una."""
     existe_tabla = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'"
     ).fetchone()
@@ -1027,10 +1043,12 @@ def _clasificar_categoria_persona_familia(conn: sqlite3.Connection) -> None:
     columnas_existentes = {f["name"] for f in conn.execute("PRAGMA table_info(PersonaFamilia)").fetchall()}
     if "Categoria" not in columnas_existentes:
         return  # base vieja, todavía sin esta columna — _COLUMNAS_NUEVAS ya corrió antes que esto
-    conn.execute(
-        "UPDATE PersonaFamilia SET Categoria = 'Pacientes de Celeste' "
-        "WHERE Relacion = 'Paciente de Celeste' AND Categoria = 'Personas de la familia'"
-    )
+    for relacion, categoria in CATEGORIAS_POR_RELACION.items():
+        conn.execute(
+            "UPDATE PersonaFamilia SET Categoria = ? "
+            "WHERE Relacion = ? AND Categoria = 'Personas de la familia'",
+            (categoria, relacion),
+        )
 
 
 def _agregar_relacion_miembro_de_la_familia(conn: sqlite3.Connection) -> None:

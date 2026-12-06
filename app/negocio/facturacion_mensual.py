@@ -44,6 +44,38 @@ ESTADOS_FACTURACION = ("Pendiente", "Facturado", "Archivado")
 # de Control de pagos para resolver en vivo contra la tabla real.
 _TABLA_POR_ORIGEN = {"Profesional": ("Profesional", "IdProfesional"), "PersonaFamilia": ("PersonaFamilia", "IdPersonaFamilia")}
 
+# Qué `Categoria` de `PersonaFamilia` corresponde a cada `Relacion` — ver
+# `categoria_desde_relacion` acá abajo. Espejo de los `relaciones=(...)`
+# que cada catálogo restringido pasa a `_pantalla_persona_familia`
+# (`app/gui/pantallas/catalogos.py`): la Relación ahí es justamente lo
+# que determina en qué catálogo tiene que aparecer una PersonaFamilia.
+# Público (no `_`) — lo usa también `app/db/migraciones.py`
+# (`_clasificar_categoria_persona_familia`), mismo criterio ya
+# establecido de esa función importando helpers de `app.negocio.*`.
+CATEGORIAS_POR_RELACION = {
+    "Paciente de Celeste": "Pacientes de Celeste",
+    "Empresa vinculada": "Empresas y comercios",
+    "Comercio vinculado": "Empresas y comercios",
+    "Obra social vinculada a Celeste": "Obras sociales y prepagas",
+    "Prepaga vinculada a Celeste": "Obras sociales y prepagas",
+}
+
+
+def categoria_desde_relacion(relacion: str | None) -> str:
+    """Bug real reportado por la clienta: "Agregar a la base"/"Editar de
+    la base" (`_DialogoPersonaRapida`, `app/gui/pantallas/facturacion_
+    mensual.py`) nunca seteaba `Categoria` en la `PersonaFamilia` nueva
+    (o editada) — quedaba siempre en el default de esquema "Personas de
+    la familia" sin importar qué Relación se haya elegido ahí (ej.
+    "Paciente de Celeste"), así que un paciente de Celeste cargado desde
+    "Transferencias recibidas" terminaba en el catálogo equivocado.
+    Deriva la `Categoria` correcta a partir de la `Relacion` elegida —
+    cualquier Relación no listada en `CATEGORIAS_POR_RELACION` (ej.
+    "Miembro de la familia", o directamente vacía) cae al default
+    "Personas de la familia", que es justamente lo correcto para ese
+    caso."""
+    return CATEGORIAS_POR_RELACION.get(relacion or "", "Personas de la familia")
+
 
 def texto_concepto_facturar(plantilla: str | None, periodo: str) -> str:
     """Sustituye la variable "{mm-yyyy}" (pedido explícito de la clienta,

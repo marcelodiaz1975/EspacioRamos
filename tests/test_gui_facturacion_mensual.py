@@ -221,6 +221,70 @@ def test_agregar_a_base_captura_tambien_la_relacion(qtbot, conn, monkeypatch):
     assert any(p["Nombre"] == "Obra Social Y" and p["Relacion"] == "Paciente de Celeste" for p in personas)
 
 
+def test_agregar_a_base_categoriza_segun_la_relacion_elegida(qtbot, conn, monkeypatch):
+    """Bug real reportado por la clienta: "Lo que yo estoy cargando como
+    'Pacientes de Celeste' tiene que ir al catálogo 'Pacientes de
+    Celeste' y no a 'Personas de la familia'" — `guardar()` nunca seteaba
+    `Categoria`, así que cualquier alta desde "Agregar a la base" quedaba
+    siempre en el default de esquema sin importar la Relación elegida."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    casos = [
+        ("Paciente de Celeste", "Pacientes de Celeste"),
+        ("Empresa vinculada", "Empresas y comercios"),
+        ("Comercio vinculado", "Empresas y comercios"),
+        ("Obra social vinculada a Celeste", "Obras sociales y prepagas"),
+        ("Prepaga vinculada a Celeste", "Obras sociales y prepagas"),
+        ("Miembro de la familia", "Personas de la familia"),
+    ]
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    for i, (relacion, categoria_esperada) in enumerate(casos):
+        nombre = f"Persona de prueba {i}"
+
+        def _exec_falso(self, nombre=nombre, relacion=relacion):
+            self.campo_nombre.setText(nombre)
+            self.combo_relacion.setCurrentText(relacion)
+            return self.DialogCode.Accepted
+
+        monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+        panel._agregar_a_base()
+
+        personas = obtener_repositorio(conn, "PersonaFamilia").listar()
+        persona = next(p for p in personas if p["Nombre"] == nombre)
+        assert persona["Categoria"] == categoria_esperada, relacion
+
+
+def test_editar_de_base_recategoriza_al_corregir_la_relacion(qtbot, conn, monkeypatch):
+    """Mismo bug que arriba, pero corrigiendo una PersonaFamilia YA
+    cargada (mal categorizada) desde "Editar de la base" — el fix
+    recategoriza de rebote al guardar, sin pedir nada extra."""
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Natalia de prueba", CUIT="27240693998", Relacion="Paciente de Celeste",
+        Categoria="Personas de la familia",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Natalia de prueba - CUIT 27240693998")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    def _exec_falso(self):
+        self.combo_relacion.setCurrentText("Paciente de Celeste")
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+    panel._editar_de_base()
+
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["Categoria"] == "Pacientes de Celeste"
+
+
 def test_editar_de_base_sin_persona_elegida_avisa(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -561,6 +625,30 @@ def test_titular_cuenta_receptora_se_mantiene_despues_de_crear(qtbot, conn):
     assert panel.combo_titular.currentText() == "Celeste - CA Banco Macro"
 
 
+def test_combo_busqueda_queda_en_blanco_despues_de_crear(qtbot, conn):
+    """Pedido explícito de la clienta: "Cuando se carga un registro que
+    vuelva al campo 'Buscar profesional o persona (por CUIT o
+    nombre)'... y que ese campo sí esté en blanco en ese momento" — a
+    diferencia de Fecha/Titular (arriba), que sí retienen su último
+    valor, acá se pide explícitamente lo contrario."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27-36070691-0",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Gómez - CUIT 27360706910")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+    assert panel.combo_busqueda.currentData() == ("Profesional", id_profesional)
+    panel.spin_importe.setValue(1000)
+
+    panel._crear()
+
+    assert panel.combo_busqueda.currentData() is None
+    assert panel.combo_busqueda.currentText() == "(elegir de la base)"
+
+
 def test_reingresar_a_ingreso_de_datos_refresca_el_buscador(qtbot, conn):
     """Bug real reportado por la clienta: "Cargué una Obra Social en la
     BD y recién la pude ver cuando sali y volví a entrar al sistema...
@@ -633,6 +721,35 @@ def test_listado_por_periodo_filtro_de_nombre_oculta_filas_que_no_coinciden(qtbo
     visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
     assert visibles.count(True) == 1
     assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
+
+
+def test_listado_por_periodo_celdas_muestran_tooltip_con_el_contenido_completo(qtbot, conn):
+    """Pedido explícito de la clienta: "agregar un cuadro flotante
+    cuando el cursor pasa arriba de una celda... que muestre el
+    contenido completo de dicha celda, algo parecido a los comentarios
+    [de Excel]... que se aplique a todas las celdas que están en dicha
+    tabla" — sin tocar ningún ancho de columna (no se verifica acá, ya
+    cubierto por los tests de layout existentes)."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    periodo = periodo_actual(conn)
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Lic. Juan Alberto Pérez Fernández", CUIT="20123456789",
+        CondicionFiscal="Monotributo", Relacion="Paciente de Celeste",
+        TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+
+    assert panel.tabla.rowCount() == 1
+    for columna in range(panel._COL_FECHA, panel._COL_ESTADO + 1):
+        item = panel.tabla.item(0, columna)
+        assert item is not None
+        if item.text():
+            assert item.toolTip() == item.text()
+    item_nombre = panel.tabla.item(0, panel._COL_NOMBRE)
+    assert item_nombre.toolTip() == "Lic. Juan Alberto Pérez Fernández"
 
 
 def test_listado_por_periodo_f5_resetea_tambien_el_filtro_de_nombre(qtbot, conn):

@@ -3114,3 +3114,141 @@ para emitir"/"Transferencias recibidas" y de la tarjeta de
 Estadísticas económicas confirmando todo lo de arriba visualmente
 antes de cerrar la ronda.
 
+## Facturación mensual: tooltip de celda completa, acumulado al re-facturar, categoría al agregar a la base
+
+Pedidos explícitos de la clienta, adjuntando una BD real con el caso
+puntual del tercer punto:
+
+> "Solapa 'Facturas para emitir': En la tabla quedaron muy angostas
+> muchas columnas por la cantidad de botones que hay, sin modificar
+> nada de eso quería saber si se puede agregar un cuadro flotante
+> cuando el cursor pasa arriba de una celda como para muestre el
+> contenido completo de dicha celda, algo parecido a los comentarios
+> que se pueden agregar a las planillas de excel. La parte que mas me
+> interesa es la del nombre completo, pero ya que está que se aplique a
+> todas las celdas que están en dicha tabla."
+>
+> "Si se carga una transferencia a un cuit que ya está marcado como
+> facturado o archivo dentro del período del movimiento, ahi tiene que
+> generar otro concepto para facturar esa diferencia en el caso de que
+> el cuit esté marcado para acumular los montos. En el caso de que esté
+> se cargue ese concepto y yo había marcado como facturado o archivado
+> antes a ese cuit, deshago la acción, el monto viejo ahi si lo tiene
+> que acumular con el nuevo que se ingresó."
+>
+> "Solapa 'Transferencias recibidas': Cuando se carga un registro que
+> vuelva al campo 'Buscar profesional o persona (por CUIT o nombre)' y
+> que ese campo si esté en blanco en ese momento."
+>
+> "Lo que yo estoy cargando como 'Pacientes de Celeste' tiene que ir al
+> catálogo 'Pacientes de Celeste' y no a 'Personas de la familia',
+> adjunto BD, tengo a Natalia, Viviana y Noelia... en el catálogo
+> 'Personas de la familia' que tendrían que haber ido a 'Pacientes de
+> Celeste'. Si se puede corregir los existentes, estos registros mas
+> catalogados, ya sea con el código mismo o con la BD."
+
+**Tooltip de celda completa** ("Facturas para emitir"): el loop YA
+existente en `_PanelListadoPorPeriodo.actualizar()` que recorre
+`_COL_FECHA.._COL_ESTADO` (las ocho columnas de datos, sin tocar las
+seis de botones — esas ya se dimensionan a su propio texto fijo, nunca
+truncan nada) para pintar fondo/texto según Estado suma una línea más:
+`item.setToolTip(item.text())` — sin crear ningún mecanismo nuevo ni
+tocar un solo ancho de columna. Cubre las ocho columnas de una sola
+vez (no solo "Nombre completo", la de más interés, sino todas, pedido
+explícito).
+
+**Re-facturar un CUIT ya facturado/archivado, y deshacer**: investigado
+antes de escribir código — `_acumular_manuales` (ver más arriba, "ME1
+Control de pagos"/"Facturación mensual: Condición fiscal, orden de
+tablas y acumulado por CUIT") agrupa por `(CUIT, Estado)`, no solo por
+CUIT, desde la ronda en que se implementó el acumulado. Confirmado con
+un script aislado contra una base de prueba: una transferencia nueva
+(Pendiente) de un CUIT que ya tiene un movimiento Facturado/Archivado
+cae en un grupo `(CUIT, "Pendiente")` DISTINTO del grupo `(CUIT,
+"Facturado")`/`(CUIT, "Archivado")` — aparece sola, con el importe
+nuevo, sin mezclarse con el ya procesado ("genera otro concepto para
+facturar esa diferencia", resuelto). Al "deshacer" el movimiento viejo
+(vuelve a Pendiente), la siguiente lectura de `listar_facturacion` los
+agrupa de nuevo, esta vez los dos bajo `(CUIT, "Pendiente")`, sumando
+los importes ("el monto viejo ahi si lo tiene que acumular con el
+nuevo", resuelto). **Los dos puntos ya eran el comportamiento
+existente, sin ningún cambio de código** — se suman tests nuevos que lo
+confirman explícitamente (mismo criterio que "Confirmar Deshacer
+funciona desde Facturado y Archivado", ronda anterior).
+
+**Categoría al "Agregar a la base"/"Editar de la base"**: bug real
+confirmado contra la BD adjuntada — `_DialogoPersonaRapida.guardar()`
+nunca seteaba `Categoria` en la `PersonaFamilia` nueva (o editada),
+así que quedaba siempre en el default de esquema "Personas de la
+familia" sin importar qué Relación se haya elegido en ese mismo
+diálogo (ej. "Paciente de Celeste"). `categoria_desde_relacion`
+(`app/negocio/facturacion_mensual.py`, nueva, pública — también la usa
+`app/db/migraciones.py`) deriva la `Categoria` correcta a partir de la
+Relación elegida, con el mismo mapeo que ya rige los catálogos
+restringidos (`_pantalla_persona_familia`,
+`app/gui/pantallas/catalogos.py`): "Paciente de Celeste" → "Pacientes
+de Celeste"; "Empresa vinculada"/"Comercio vinculado" → "Empresas y
+comercios"; "Obra social vinculada a Celeste"/"Prepaga vinculada a
+Celeste" → "Obras sociales y prepagas"; cualquier otro valor
+("Miembro de la familia" incluido, o vacío) cae al default "Personas
+de la familia". Se aplica tanto al crear como al editar — un "Editar
+de la base" sobre un registro ya mal categorizado lo recategoriza de
+rebote al guardar, sin pedir nada extra.
+
+**Corregir los tres registros reales** (Natalia Anastasia Zebracky,
+Viviana Graciela Foresi, Noelia Vanea Bagnato — `IdPersonaFamilia`
+6/7/8 en la BD adjuntada): investigado antes de escribir ninguna
+migración nueva — `_clasificar_categoria_persona_familia` (ya existe
+desde la ronda de "dividir el catálogo de Personas", corre en CADA
+arranque) YA reclasifica cualquier fila con `Relacion = 'Paciente de
+Celeste'` que siga en `Categoria = 'Personas de la familia'`.
+Confirmado corriendo `aplicar_migraciones` a mano contra una copia de
+la BD real adjuntada: los tres quedan en "Pacientes de Celeste" sin
+ningún cambio de código — la razón por la que seguían mal
+categorizados en el archivo que mandó la clienta es que `PeriodoAListar`
+de los tres está en `NULL` (no "Anterior", a diferencia del resto de
+los registros ya migrados), lo que indica que se cargaron DESPUÉS de
+la última vez que el sistema arrancó con la migración puesta —
+probablemente los cargó, y exportó/mandó la BD, sin haber cerrado y
+reabierto el sistema en el medio. **No hizo falta ninguna migración
+nueva para estos tres registros**: van a quedar bien categorizados
+solos la próxima vez que la clienta abra el sistema actualizado.
+
+Se generaliza igual `_clasificar_categoria_persona_familia` (antes
+solo cubría "Paciente de Celeste") a las cuatro Relaciones de
+`CATEGORIAS_POR_RELACION`, usando el mismo mapeo — esto no lo pedía la
+clienta directamente, pero cierra un bug latente real encontrado al
+investigar: `_agregar_relacion_miembro_de_la_familia` (corre
+DESPUÉS, mismo `aplicar_migraciones`) pisa `Relacion = 'Miembro de la
+familia'` en CUALQUIER fila que siga viendo `Categoria = 'Personas de
+la familia'` en ese momento — antes de esta ronda, una PersonaFamilia
+cargada (desde una versión vieja del diálogo, o directo en la base)
+con, por ejemplo, Relacion='Empresa vinculada' se hubiera quedado para
+siempre en 'Personas de la familia' (sin ninguna migración que la
+sacara de ahí) y, encima, la próxima migración le hubiera borrado esa
+Relación real pisándola por 'Miembro de la familia'. Generalizar la
+clasificación PRIMERO (mismo orden de siempre: corre antes que la de
+"Miembro de la familia") cierra el hueco para las cuatro Relaciones,
+no solo una.
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (acumulado con
+reingreso a un CUIT ya Facturado/Archivado en sus dos destinos,
+reacumulado tras deshacer en sus dos destinos, seis tests de
+`categoria_desde_relacion` cubriendo las cuatro Relaciones + default);
+`tests/test_gui_facturacion_mensual.py` (tooltip en las ocho columnas
+de datos de "Facturas para emitir", combo_busqueda vuelve a
+"(elegir de la base)" tras Crear, "Agregar a la base" categoriza según
+la Relación elegida en los seis casos, "Editar de la base"
+recategoriza al corregir la Relación de un registro ya mal
+categorizado); `tests/test_migraciones.py` (clasificación de las otras
+tres categorías por Relación, y que `_agregar_relacion_miembro_de_la_
+familia` ya no pisa la Relación de una fila recién reclasificada).
+pyflakes limpio en los seis archivos tocados (`app/db/migraciones.py`,
+`app/gui/pantallas/facturacion_mensual.py`, `app/negocio/facturacion_
+mensual.py`, los tres archivos de test). Migración probada contra una
+copia de la BD real adjuntada por la clienta (confirmando que los tres
+registros reales quedan bien categorizados) antes de darla por buena.
+Capturas de pantalla (Qt offscreen) de las dos solapas confirmando el
+tooltip con el texto completo y el buscador en blanco tras crear un
+registro.
+

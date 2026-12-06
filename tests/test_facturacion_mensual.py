@@ -7,6 +7,7 @@ from app.negocio.facturacion_mensual import (
     acumula_relacion_facturacion,
     archivar,
     campos_editables_facturacion,
+    categoria_desde_relacion,
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
@@ -725,3 +726,95 @@ def test_facturar_fila_acumulada_marca_todos_los_movimientos(conn):
 
     assert repo.obtener(id_1)["Estado"] == "Facturado"
     assert repo.obtener(id_2)["Estado"] == "Facturado"
+
+
+@pytest.mark.parametrize("accion", [facturar, lambda conn, tipo, id_fila: archivar(conn, tipo, id_fila, "motivo")])
+def test_nueva_transferencia_a_cuit_ya_facturado_o_archivado_genera_concepto_aparte(conn, accion):
+    """Pedido explícito de la clienta: "Si se carga una transferencia a
+    un cuit que ya está marcado como facturado o archivo dentro del
+    período del movimiento, ahi tiene que generar otro concepto para
+    facturar esa diferencia en el caso de que el cuit esté marcado para
+    acumular los montos" — ya es el comportamiento de `_acumular_
+    manuales` (agrupa por (CUIT, Estado), no solo CUIT): un movimiento
+    nuevo Pendiente del mismo CUIT que uno ya Facturado/Archivado cae en
+    un grupo distinto (otro Estado), así que aparece como una fila
+    propia con SOLO el importe nuevo — nunca mezclado con el ya
+    procesado. Confirmado para los dos destinos posibles ("Facturado"/
+    "Archivado", parametrizado)."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_viejo = repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=1000,
+    )
+    accion(conn, "manual", id_viejo)
+
+    repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=500,
+    )
+
+    filas = listar_facturacion(conn, periodo)
+
+    assert len(filas) == 2
+    fila_pendiente = next(f for f in filas if f.estado == "Pendiente")
+    fila_procesada = next(f for f in filas if f.estado != "Pendiente")
+    assert fila_pendiente.importe == 500
+    assert fila_procesada.importe == 1000
+
+
+@pytest.mark.parametrize("accion", [facturar, lambda conn, tipo, id_fila: archivar(conn, tipo, id_fila, "motivo")])
+def test_deshacer_el_viejo_lo_reacumula_con_la_nueva_transferencia_pendiente(conn, accion):
+    """Pedido explícito de la clienta: "En el caso de que [se cargue]
+    ese concepto y yo había marcado como facturado o archivado antes a
+    ese cuit, deshago la acción, el monto viejo ahi si lo tiene que
+    acumular con el nuevo que se ingresó" — también ya es el
+    comportamiento existente: `deshacer` solo vuelve el Estado a
+    'Pendiente', y en la siguiente lectura `_acumular_manuales` agrupa
+    de nuevo por (CUIT, Estado) — con los dos movimientos otra vez en
+    'Pendiente', se funden en una sola fila con el importe sumado."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_viejo = repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=1000,
+    )
+    accion(conn, "manual", id_viejo)
+    repo.crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Juan Pérez", CUIT="20123456789",
+        Relacion="Paciente de Celeste", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=500,
+    )
+
+    deshacer(conn, "manual", id_viejo)
+    filas = listar_facturacion(conn, periodo)
+
+    assert len(filas) == 1
+    assert filas[0].estado == "Pendiente"
+    assert filas[0].importe == 1500
+    assert isinstance(filas[0].id, list) and len(filas[0].id) == 2
+
+
+# ------------------------------------------------------------------- categoria_desde_relacion
+
+def test_categoria_desde_relacion_paciente_de_celeste():
+    assert categoria_desde_relacion("Paciente de Celeste") == "Pacientes de Celeste"
+
+
+@pytest.mark.parametrize("relacion", ["Empresa vinculada", "Comercio vinculado"])
+def test_categoria_desde_relacion_empresas_y_comercios(relacion):
+    assert categoria_desde_relacion(relacion) == "Empresas y comercios"
+
+
+@pytest.mark.parametrize("relacion", ["Obra social vinculada a Celeste", "Prepaga vinculada a Celeste"])
+def test_categoria_desde_relacion_obras_sociales_y_prepagas(relacion):
+    assert categoria_desde_relacion(relacion) == "Obras sociales y prepagas"
+
+
+def test_categoria_desde_relacion_miembro_de_la_familia_cae_al_default():
+    assert categoria_desde_relacion("Miembro de la familia") == "Personas de la familia"
+
+
+def test_categoria_desde_relacion_vacia_o_desconocida_cae_al_default():
+    assert categoria_desde_relacion(None) == "Personas de la familia"
+    assert categoria_desde_relacion("") == "Personas de la familia"
+    assert categoria_desde_relacion("Algo que no está en el mapeo") == "Personas de la familia"

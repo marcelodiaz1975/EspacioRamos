@@ -76,6 +76,7 @@ from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
     campos_editables_facturacion,
+    categoria_desde_relacion,
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
@@ -241,12 +242,24 @@ class _DialogoPersonaRapida(QDialog):
 
     def guardar(self) -> int:
         """Crea una PersonaFamilia nueva, o actualiza la que se pasó
-        por `persona` — devuelve el id en los dos casos."""
+        por `persona` — devuelve el id en los dos casos.
+
+        Bug real reportado por la clienta: lo cargado acá como
+        "Paciente de Celeste" terminaba en el catálogo "Personas de la
+        familia" en vez de "Pacientes de Celeste" — esta función nunca
+        seteaba `Categoria`, así que quedaba siempre en el default de
+        esquema. `categoria_desde_relacion` la deriva de la Relación
+        elegida en este mismo diálogo — se aplica tanto al crear como al
+        editar (un "Editar de la base" que corrige la Relación de un
+        registro ya mal categorizado lo recategoriza de rebote, sin
+        pedir nada extra)."""
+        relacion = self.combo_relacion.currentText().strip() or None
         valores = {
             "Nombre": self.campo_nombre.text().strip(),
             "CUIT": normalizar_cuit(self.campo_cuit.text().strip()) or None,
             "CondicionFiscal": self.combo_condicion_fiscal.currentText().strip() or None,
-            "Relacion": self.combo_relacion.currentText().strip() or None,
+            "Relacion": relacion,
+            "Categoria": categoria_desde_relacion(relacion),
         }
         repo = obtener_repositorio(self.conn, "PersonaFamilia")
         if self._persona is not None:
@@ -784,6 +797,13 @@ class _PanelIngresoDatos(QWidget):
         # receptora para que quede precargada para la próxima carga").
         self._id_seleccionado = None
         self._origen_precargado = None
+        # Pedido explícito de la clienta: "Cuando se carga un registro
+        # que vuelva al campo 'Buscar profesional o persona'... y que
+        # ese campo sí esté en blanco en ese momento" — a diferencia de
+        # Fecha/Titular (arriba), que sí retienen su último valor, acá
+        # se pide explícitamente lo contrario: volver al placeholder
+        # "(elegir de la base)" (índice 0 de `_opciones_busqueda`).
+        self.combo_busqueda.setCurrentIndex(0)
         self.campo_nombre.clear()
         self.campo_cuit.clear()
         self.combo_condicion_fiscal.setCurrentText("")
@@ -1185,6 +1205,15 @@ class _PanelListadoPorPeriodo(QWidget):
                 if item is not None:
                     item.setBackground(fondo)
                     item.setForeground(QColor(COLOR_TEXTO_CLARO))
+                    # Pedido explícito de la clienta: "un cuadro
+                    # flotante cuando el cursor pasa arriba de una
+                    # celda... que muestre el contenido completo de
+                    # dicha celda" (sin tocar ningún ancho de columna)
+                    # — aplicado a las ocho columnas de datos de esta
+                    # tabla (no a las seis de botones, que no truncan
+                    # nada: ya se dimensionan a su propio texto fijo).
+                    if item.text():
+                        item.setToolTip(item.text())
         self._aplicar_filtros()
 
     def _aplicar_filtros(self) -> None:

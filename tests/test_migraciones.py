@@ -1490,6 +1490,72 @@ def test_aplicar_migraciones_es_idempotente_para_categoria_persona_familia(tmp_p
     conn.close()
 
 
+def test_aplicar_migraciones_clasifica_las_otras_tres_categorias_por_relacion(tmp_path):
+    """Generalización de la migración de arriba (ronda posterior, al
+    corregir el bug real de "Agregar a la base" nunca seteando
+    `Categoria`): antes solo reclasificaba 'Paciente de Celeste' — una
+    fila con Relacion='Empresa vinculada'/'Comercio vinculado'/'Obra
+    social vinculada a Celeste'/'Prepaga vinculada a Celeste' cargada
+    ANTES del fix del diálogo (o directamente a mano en la base) se
+    hubiera quedado en 'Personas de la familia' para siempre."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_empresa = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Comercio X', 'Empresa vinculada')"
+    ).lastrowid
+    id_comercio = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Comercio Y', 'Comercio vinculado')"
+    ).lastrowid
+    id_obra_social = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Obra Social Z', 'Obra social vinculada a Celeste')"
+    ).lastrowid
+    id_prepaga = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Prepaga W', 'Prepaga vinculada a Celeste')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    categorias = {
+        fila["IdPersonaFamilia"]: fila["Categoria"]
+        for fila in conn.execute("SELECT IdPersonaFamilia, Categoria FROM PersonaFamilia").fetchall()
+    }
+    assert categorias[id_empresa] == "Empresas y comercios"
+    assert categorias[id_comercio] == "Empresas y comercios"
+    assert categorias[id_obra_social] == "Obras sociales y prepagas"
+    assert categorias[id_prepaga] == "Obras sociales y prepagas"
+    conn.close()
+
+
+def test_aplicar_migraciones_no_pisa_la_relacion_de_una_fila_ya_reclasificada(tmp_path):
+    """Bug latente ya corregido: `_agregar_relacion_miembro_de_la_
+    familia` pisaba Relacion='Miembro de la familia' en CUALQUIER fila
+    que siguiera viendo Categoria='Personas de la familia' en el momento
+    en que corre — antes de generalizar la reclasificación de arriba,
+    una fila con Relacion='Empresa vinculada' (que no tenía ninguna
+    migración que la sacara de 'Personas de la familia') se la hubiera
+    pisado por error. Generalizar `_clasificar_categoria_persona_
+    familia` (que corre ANTES, mismo `aplicar_migraciones`) para las
+    cuatro relaciones cierra ese hueco: para cuando corre la de
+    "Miembro de la familia", esta fila ya se movió de categoría y
+    queda afuera de su WHERE."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_empresa = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Comercio X', 'Empresa vinculada')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    fila = conn.execute(
+        "SELECT Categoria, Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_empresa,),
+    ).fetchone()
+    assert fila["Categoria"] == "Empresas y comercios"
+    assert fila["Relacion"] == "Empresa vinculada"
+    conn.close()
+
+
 def test_aplicar_migraciones_agrega_las_cuatro_relaciones_nuevas_a_base_ya_sembrada(tmp_path):
     """Pedido explícito de la clienta, al agregar "Empresas y
     comercios"/"Obras sociales y prepagas": "Se agregan cuatro nuevas
