@@ -6,11 +6,14 @@ from app.negocio.dias import periodo_actual, periodo_anterior
 from app.negocio.facturacion_mensual import (
     acumula_relacion_facturacion,
     archivar,
+    campos_editables_facturacion,
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
-    editar_cuit_condicion_fiscal,
+    duplicar_registro_manual,
+    editar_registro_facturacion,
     facturar,
+    fila_facturacion_manual,
     generar_instancias_facturacion,
     listar_facturacion,
     nombre_profesional_facturacion,
@@ -299,40 +302,79 @@ def test_facturar_archivar_deshacer_instancia_automatica(conn):
     assert instancia["MotivoArchivado"] == "Todavía no corresponde"
 
 
-# ------------------------------------------------------- editar_cuit_condicion_fiscal
+@pytest.mark.parametrize("tipo", ["manual", "auto"])
+@pytest.mark.parametrize("accion_previa", ["facturar", "archivar"])
+def test_deshacer_funciona_desde_facturado_y_archivado(conn, tipo, accion_previa):
+    """Pedido explícito de la clienta: "Quiero que un registro que esté
+    facturado o archivado se pueda revertir para volverlo a poner en
+    lista con la flecha deshacer" — ya era el comportamiento
+    (`deshacer` escribe Estado='Pendiente' sin mirar el estado previo),
+    confirmado acá explícitamente para los dos tipos de fila y los dos
+    estados de origen."""
+    if tipo == "manual":
+        id_fila = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+            Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000,
+        )
+    else:
+        periodo = periodo_actual(conn)
+        obtener_repositorio(conn, "Profesional").crear(
+            CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        )
+        generar_instancias_facturacion(conn, periodo)
+        id_fila = obtener_repositorio(conn, "InstanciaFacturacionMensual").listar(Periodo=periodo)[0][
+            "IdInstanciaFacturacion"
+        ]
 
-def test_editar_cuit_condicion_fiscal_registro_manual(conn):
+    if accion_previa == "facturar":
+        facturar(conn, tipo, id_fila)
+    else:
+        archivar(conn, tipo, id_fila, "Motivo de prueba")
+
+    deshacer(conn, tipo, id_fila)
+
+    tabla = "RegistroFacturacionMensual" if tipo == "manual" else "InstanciaFacturacionMensual"
+    fila = obtener_repositorio(conn, tabla).obtener(id_fila)
+    assert fila["Estado"] == "Pendiente"
+    assert fila["MotivoArchivado"] is None
+
+
+# ------------------------------------------------------------- editar_registro_facturacion
+
+def test_editar_registro_facturacion_registro_manual(conn):
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
-    editar_cuit_condicion_fiscal(
-        conn, "manual", id_registro, cuit="20-12345678-9", condicion_fiscal="Monotributo",
+    editar_registro_facturacion(
+        conn, "manual", id_registro, {"cuit": "20-12345678-9", "condicion_fiscal": "Monotributo", "importe": 2000},
     )
     registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
     assert registro["CUIT"] == "20-12345678-9"
     assert registro["CondicionFiscal"] == "Monotributo"
+    assert registro["Importe"] == 2000
 
 
-def test_editar_cuit_condicion_fiscal_registro_manual_acumulado_actualiza_todos_los_ids(conn):
-    """Pedido explícito de la clienta: "la posibilidad... de editar
-    CUIT y Condición Fiscal" desde "Listado por período" — una fila
-    acumulada (`id` es una lista, ver `_acumular_manuales`) tiene que
-    actualizar TODOS los movimientos agrupados, no solo el primero."""
+def test_editar_registro_facturacion_registro_manual_acumulado_actualiza_todos_los_ids(conn):
+    """Pedido explícito de la clienta: la posibilidad de editar CUIT y
+    Condición Fiscal desde "Facturas para emitir" — una fila acumulada
+    (`id` es una lista, ver `_acumular_manuales`) tiene que actualizar
+    TODOS los movimientos agrupados, no solo el primero."""
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     id_1 = repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
     id_2 = repo.crear(Fecha="2026-11-11", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=500)
 
-    editar_cuit_condicion_fiscal(conn, "manual", [id_1, id_2], cuit="20-12345678-9", condicion_fiscal="Exento")
+    editar_registro_facturacion(conn, "manual", [id_1, id_2], {"cuit": "20-12345678-9", "condicion_fiscal": "Exento"})
 
     assert repo.obtener(id_1)["CondicionFiscal"] == "Exento"
     assert repo.obtener(id_2)["CondicionFiscal"] == "Exento"
 
 
-def test_editar_cuit_condicion_fiscal_instancia_automatica_de_profesional_edita_el_profesional(conn):
+def test_editar_registro_facturacion_instancia_automatica_de_profesional_edita_el_profesional(conn):
     """Para una fila "auto", CUIT/Condición fiscal no viven en
     `InstanciaFacturacionMensual` — se resuelven en vivo contra el
     origen (`_fila_desde_instancia`), así que editar acá tiene que
-    escribir en el Profesional real."""
+    escribir en el Profesional real. Nombre/Relación no aplican para un
+    Profesional (`campos_editables_facturacion`) — si igual se mandan,
+    `editar_registro_facturacion` las ignora en silencio."""
     periodo = periodo_actual(conn)
     id_profesional = obtener_repositorio(conn, "Profesional").crear(
         CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
@@ -342,16 +384,18 @@ def test_editar_cuit_condicion_fiscal_instancia_automatica_de_profesional_edita_
         "IdInstanciaFacturacion"
     ]
 
-    editar_cuit_condicion_fiscal(
-        conn, "auto", id_instancia, cuit="27-36070691-0", condicion_fiscal="Responsable Inscripto",
+    editar_registro_facturacion(
+        conn, "auto", id_instancia,
+        {"cuit": "27-36070691-0", "condicion_fiscal": "Responsable Inscripto", "nombre": "Otro nombre"},
     )
 
     profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
     assert profesional["CUIT"] == "27-36070691-0"
     assert profesional["CondicionFiscal"] == "Responsable Inscripto"
+    assert profesional["Apellido"] == "Gómez"  # Nombre no aplica para un Profesional, se ignora
 
 
-def test_editar_cuit_condicion_fiscal_instancia_automatica_de_persona_familia_edita_la_persona(conn):
+def test_editar_registro_facturacion_instancia_automatica_de_persona_familia_edita_la_persona(conn):
     periodo = periodo_actual(conn)
     id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
         Nombre="Noelia Bagnato", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
@@ -361,16 +405,164 @@ def test_editar_cuit_condicion_fiscal_instancia_automatica_de_persona_familia_ed
         "IdInstanciaFacturacion"
     ]
 
-    editar_cuit_condicion_fiscal(conn, "auto", id_instancia, cuit="27-12345678-3", condicion_fiscal="Monotributo")
+    editar_registro_facturacion(
+        conn, "auto", id_instancia,
+        {
+            "cuit": "27-12345678-3", "condicion_fiscal": "Monotributo",
+            "nombre": "Noelia V. Bagnato", "relacion": "Paciente de Celeste",
+        },
+    )
 
     persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
     assert persona["CUIT"] == "27-12345678-3"
     assert persona["CondicionFiscal"] == "Monotributo"
+    assert persona["Nombre"] == "Noelia V. Bagnato"
+    assert persona["Relacion"] == "Paciente de Celeste"
 
-    deshacer(conn, "auto", id_instancia)
-    instancia = obtener_repositorio(conn, "InstanciaFacturacionMensual").obtener(id_instancia)
-    assert instancia["Estado"] == "Pendiente"
-    assert instancia["MotivoArchivado"] is None
+
+# ------------------------------------------------------------------- campos_editables_facturacion
+
+def test_campos_editables_manual_simple_tiene_los_siete(conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_registro = repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000)
+    filas = listar_facturacion(conn, "2026-11")
+    fila = next(f for f in filas if f.id == id_registro)
+    assert campos_editables_facturacion(fila) == {
+        "fecha", "nombre", "cuit", "condicion_fiscal", "relacion", "titular_cuenta_receptora", "importe",
+    }
+
+
+def test_campos_editables_manual_acumulada_no_incluye_fecha_titular_importe(conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
+    repo.crear(Fecha="2026-11-11", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=500)
+    fila = listar_facturacion(conn, "2026-11")[0]
+    assert isinstance(fila.id, list)
+    assert campos_editables_facturacion(fila) == {"nombre", "cuit", "condicion_fiscal", "relacion"}
+
+
+def test_campos_editables_auto_profesional_no_incluye_nombre_ni_relacion(conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    fila = listar_facturacion(conn, periodo)[0]
+    assert campos_editables_facturacion(fila) == {"cuit", "condicion_fiscal"}
+
+
+def test_campos_editables_auto_persona_familia_incluye_nombre_y_relacion(conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Noelia Bagnato", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    fila = listar_facturacion(conn, periodo)[0]
+    assert campos_editables_facturacion(fila) == {"cuit", "condicion_fiscal", "nombre", "relacion"}
+
+
+# ------------------------------------------------------------------- duplicar_registro_manual
+
+def test_duplicar_registro_manual_copia_los_campos_en_estado_pendiente(conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_original = repo.crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", CondicionFiscal="Monotributo",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Marcelo - CA Banco Hipotecario",
+        Importe=1000, Estado="Facturado",
+    )
+
+    id_nuevo = duplicar_registro_manual(conn, id_original)
+
+    nuevo = repo.obtener(id_nuevo)
+    assert nuevo["Fecha"] == "2026-11-10"
+    assert nuevo["NombreCompleto"] == "Juan Pérez"
+    assert nuevo["CUIT"] == "20-12345678-9"
+    assert nuevo["Importe"] == 1000
+    assert nuevo["Estado"] == "Pendiente"
+    assert nuevo["MotivoArchivado"] is None
+    assert id_nuevo != id_original
+
+
+def test_duplicar_registro_manual_inexistente_devuelve_none(conn):
+    assert duplicar_registro_manual(conn, 99999) is None
+
+
+# ------------------------------------------------------------------- fila_facturacion_manual
+
+def test_fila_facturacion_manual_no_se_acumula_con_otro_movimiento_del_mismo_cuit(conn):
+    """`fila_facturacion_manual` usa "Duplicar registro" para poder
+    editar Fecha/Importe/Titular de la fila recién duplicada aunque
+    comparta CUIT/Estado con otro movimiento (que `listar_facturacion`
+    sí acumularía en una sola fila para la vista agregada)."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
+    id_2 = repo.crear(Fecha="2026-11-11", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=500)
+
+    acumulada = listar_facturacion(conn, "2026-11")[0]
+    assert isinstance(acumulada.id, list)
+
+    fila = fila_facturacion_manual(conn, id_2)
+    assert fila.id == id_2
+    assert fila.importe == 500
+    assert campos_editables_facturacion(fila) == {
+        "fecha", "nombre", "cuit", "condicion_fiscal", "relacion", "titular_cuenta_receptora", "importe",
+    }
+
+
+def test_fila_facturacion_manual_inexistente_devuelve_none(conn):
+    assert fila_facturacion_manual(conn, 99999) is None
+
+
+# ------------------------------------------------------------------- listar_facturacion: incluir_anteriores
+
+def test_listar_facturacion_incluir_anteriores_suma_periodos_previos(conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-10-05", NombreCompleto="Registro viejo", Importe=500)
+    repo.crear(Fecha="2026-11-05", NombreCompleto="Registro del período", Importe=1000)
+
+    sin_anteriores = listar_facturacion(conn, "2026-11")
+    assert {f.nombre_completo for f in sin_anteriores} == {"Registro del período"}
+
+    con_anteriores = listar_facturacion(conn, "2026-11", incluir_anteriores=True)
+    assert {f.nombre_completo for f in con_anteriores} == {"Registro viejo", "Registro del período"}
+
+
+def test_listar_facturacion_incluir_anteriores_no_trae_periodos_posteriores(conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-12-05", NombreCompleto="Registro futuro", Importe=500)
+
+    con_anteriores = listar_facturacion(conn, "2026-11", incluir_anteriores=True)
+
+    assert con_anteriores == []
+
+
+# ------------------------------------------------------------------- Concepto siempre disponible (manual)
+
+def test_concepto_disponible_para_fila_manual_aunque_el_check_este_destildado(conn):
+    """Pedido explícito de la clienta: "quiero que los conceptos
+    cargados en las fichas de los profesionales o bien en las
+    empresas, pacientes y todo eso estén siempre disponibles en el
+    botón mas allá de que esté el check seleccionado o no de 'Incluir
+    dentro del listado de facturación'"."""
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27-36070691-0",
+        IncluirListadoFacturacion=0, ConceptoAFacturar="Servicios período {mm-yyyy}",
+    )
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Lic. Gómez", CUIT="27-36070691-0", Importe=1000,
+    )
+
+    fila = listar_facturacion(conn, "2026-11")[0]
+
+    assert fila.concepto_a_facturar == "Servicios período 11-2026"
+
+
+def test_concepto_no_disponible_si_el_cuit_no_matchea_ningun_origen(conn):
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Sin origen", CUIT="20-99999999-9", Importe=1000,
+    )
+    fila = listar_facturacion(conn, "2026-11")[0]
+    assert fila.concepto_a_facturar is None
 
 
 # ------------------------------------------------------------------- Condición fiscal (siete ajustes)

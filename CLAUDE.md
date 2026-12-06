@@ -2837,3 +2837,280 @@ afectación: toda migración de datos de este alcance se prueba contra
 la base real de la clienta antes de darla por buena) — se le pide el
 archivo antes de escribir esta migración.
 
+## Facturación mensual: renombres, reorganización de solapas, "Facturas para emitir" rediseñada por completo
+
+Respuesta de la clienta sobre el punto pendiente de la ronda anterior:
+
+> "No vamos a poner a todos por defecto, desestimamos esos en principio
+> quedan todos sin tildar... Por defecto, arrancamos con todos los
+> períodos a facturar seteados en el período anterior, los check de
+> todos los profesionales, pacientes, personas, empresas, etc de
+> 'Incluir dentro del listado de facturación' deshabilitados, adjunto
+> BD para que hagas los cambios."
+
+**Migración** (`app/db/migraciones.py`, probada contra la base real
+adjuntada antes de darla por buena): `_fijar_periodo_a_listar_anterior_
+para_todos` pone `PeriodoAListar = 'Anterior'` en TODO Profesional y
+TODA PersonaFamilia (sin importar categoría/estado), sin tocar
+`IncluirListadoFacturacion` (queda en `0` para los 206 profesionales +
+4 personas de la base real, confirmado antes de cerrar). Reemplaza por
+completo a la migración pendiente de la ronda anterior (precargar
+concepto/listado/período solo para "activos"/"Pacientes de Celeste"),
+que queda descartada.
+
+Pedido explícito de la clienta, varias pantallas en el mismo mensaje:
+
+> "Solapa 'Vista rápida y configuración' de 'Espacio Ramos
+> Consultorios': En el cuadro largo sacale las lineas blancas que
+> separan las tres partes internas del contenido, al sacarlas bajá el
+> contenido, y arriba ponele título al cuadro sobre fondo blanco como
+> en los otros cuadros que diga 'Estadísticas económicas del mes'...
+> Tendría que quedar el cuadro sin nececidad de escrolear."
+
+`_armar_tarjeta_estadisticas_principales` (`app/gui/pantallas/
+vista_rapida_espacio.py`) vuelve a usar `_tarjeta("Estadísticas
+económicas del mes")` (con encabezado, como el resto de los 8
+cuadritos) en vez de `_tarjeta_sin_titulo()` — una ronda anterior lo
+había sacado justamente para no escrolear; el espacio que devuelve el
+título se recupera sacando los dos `_separador_estadisticas()` entre
+las 3 secciones internas. `_tarjeta_sin_titulo`/`_separador_
+estadisticas` quedan sin uso en ningún lado — se eliminan (y la regla
+QSS `separadorEstadisticas` de `estilos.py`) en vez de dejarlos como
+código muerto. Confirmado con medición real (`QScrollArea.
+verticalScrollBar().maximum()` da 0) y captura de pantalla que sigue
+sin necesitar scroll.
+
+> "Solapa 'Personas de la familia': Agregame una relación, 'Miembro de
+> la familia' para poder asignarle a Celeste y a Marcelo, y al cargar
+> en esa solapa que sea la unica relación seteada por defecto para
+> evitar errores en el ingreso."
+>
+> "Solapa 'Empresas y comercios': Al cargar en esa solapa que sea
+> 'Comercio vinculado' y 'Empresa vinculada' las únicas relaciones
+> seteadas por defecto para evitar errores en el ingreso."
+>
+> "Solapa 'Obras sociales, prepagas y equipos terapéuticos' (Nuevo
+> nombre): Al cargar en esa solapa que sea 'Comercio vinculado' y
+> 'Empresa vinculada' las únicas relaciones seteadas por defecto para
+> evitar errores en el ingreso."
+>
+> "Solapa 'Pacientes de Celeste': Al cargar en esa solapa que sea
+> 'Pacientes de Celeste' la unica relación seteada por defecto para
+> evitar errores en el ingreso."
+
+El pedido sobre "Obras sociales, prepagas y equipos terapéuticos"
+repetía literalmente el texto del pedido de "Empresas y comercios"
+("Comercio vinculado"/"Empresa vinculada") — interpretado como un error
+de tipeo (copiado de la pregunta anterior), no como lo pedido de
+verdad: se usan en cambio las dos relaciones que ya existían para ESTE
+catálogo desde que se creó ("Obra social vinculada a Celeste"/"Prepaga
+vinculada a Celeste", ver la ronda "Nuevos catálogos..." — esas cuatro
+relaciones se agregaron 1 a 1 para estos dos catálogos). Confirmado
+contra la base real de la clienta: "Obra social vinculada a Celeste" ya
+está en uso ahí, en la categoría "Obras sociales y prepagas" — ningún
+registro usa "Comercio vinculado"/"Empresa vinculada" en esa categoría.
+Catálogo renombrado (solo el título visible de la pantalla/solapa, la
+`Categoria` interna en `PersonaFamilia` sigue "Obras sociales y
+prepagas" — mismo criterio de siempre: cambia el texto, no la clave).
+
+`_opciones_relacion_restringida(*valores)` nueva (`app/gui/pantallas/
+catalogos.py`) — reemplaza, en `_pantalla_persona_familia`, el
+`opciones_lista("RelacionFacturacionMensual")` compartido por uno
+restringido a las relaciones que tienen sentido en cada pantalla
+puntual. Con una sola opción (Personas de la familia/Pacientes de
+Celeste), un alta nueva la deja sola y ya seleccionada sin código
+extra: `_crear_entrada` de `crud_generico.py` no fija ningún valor
+cuando `registro is None`, así que el combo cae solo en su primer (y
+único) ítem — eso es "la única relación seteada por defecto". "Miembro
+de la familia" (`ListasEditables`/`seed.py`) llega sola a una base ya
+sembrada vía el mecanismo genérico YA existente (`_precargar_listas_
+control_pagos`, que ya itera `LISTAS_EDITABLES["RelacionFacturacion
+Mensual"]`) — no hizo falta ninguna migración nueva para insertarla
+(evita a propósito el bug ya documentado de esa función: insertar
+directo en `ListasEditables` durante el armado de una base NUEVA
+rompería el sembrado de TODOS los demás tipos de lista). Migración
+nueva `_agregar_relacion_miembro_de_la_familia` solo reclasifica
+`PersonaFamilia.Relacion` para Marcelo/Celeste (categoría "Personas de
+la familia" con un valor viejo, ej. "Profesional del espacio" en la
+base real) — corre DESPUÉS de `_clasificar_categoria_persona_familia`
+en el orden de `aplicar_migraciones`, así que un "Paciente de Celeste"
+mal cargado en esa categoría ya se reclasificó de categoría antes de
+llegar acá y no se pisa por error.
+
+> "Solapa actual 'Ingreso de datos': Cambiale el nombre a la solapa,
+> que diga 'Transferencias recibidas'. Dale el ancho del cuadro de
+> filtro 'Filtrar por nombre' a los cuadros 'Filtrar por CUIT',
+> 'Filtrar por período' y 'Filtrar por cuenta receptora', esos pocos
+> pixeles que necesitás sacáselos a los altos de los 5 botones, empeza
+> de arriba para abajo y andá subiendo los elementos. Tiene que quedar
+> el formulario sin necesidad de escrolear."
+>
+> "Solapa 'Listado por período': Le cambiamos el nombre a 'Facturas
+> para emitir', y la ponemos en primer lugar en el formulario."
+
+`PantallaFacturacionMensual`: `panel_listado_periodo` se agrega PRIMERO
+(`addTab(..., "Facturas para emitir")`), `panel_ingreso_datos` segundo
+(`addTab(..., "Transferencias recibidas")`) — las variables Python se
+dejan sin tocar, solo el texto visible y el orden. Filtros de
+"Transferencias recibidas" (`_PanelIngresoDatos`): CUIT/Período dejan
+de compartir una fila a media columna (fusión de una ronda anterior) y
+pasan a una fila propia de ancho completo cada uno, igual que Nombre/
+Cuenta receptora — `_ALTO_BOTON_INGRESO` baja de 36 a 30px para
+recuperar el alto que suma esa fila nueva (medido contra la geometría
+real: el margen quedó más cómodo que antes del cambio, confirmado sin
+necesidad de scroll).
+
+Siete pedidos más, todos sobre "Facturas para emitir":
+
+> "El botón 'Editar CUIT/CF' cambialo a 'Editar', al presionarlo
+> primero quiero que me habilite la posibilidad de editar cualquier
+> dato, ya sea del registro en sí como lo que aplique a la base de
+> datos. Para eso se ponen todos los campos a disposición para ser
+> editados, Fecha, Nombre, CUIT, Condición Fiscal, Relación (si aplica
+> posibilidad de cambios), Cuenta receptora, Importe."
+>
+> "Cambiamos el orden de los botones al final de cada registro.
+> 'Editar' primero, 'Facturado' segundo, 'Archivar' tercero, Flecha
+> Deshacer cuarto, '{ícono de copiar}CUIT' quinto, '{ícono de
+> copiar}Concepto' sexto."
+>
+> "Dentro del cuadro de diálogo que abre al poner editar registro
+> agregame un botón para subir un comprobante o factura, cuando lo hago
+> levanta y borra un archivo de la ruta que selecciono y lo guarda en
+> una nueva carpeta... dentro de 'Facturas emitidas', dentro de
+> '{yyyy}', dentro de '{yyyy-mm}'."
+>
+> "Agregame un botón al lado de 'Exportar a PDF' para duplicar un
+> registro seleccionado que diga 'Duplicar registro' por si tengo que
+> hacer mas de una factura... Cuando duplico me genera la linea y me
+> ofrecer cargar los datos necesarios para completar el registro."
+>
+> "Agregame un check al lado... 'Mostrar registros anteriores' — Si
+> está seleccionado, muestra los registros anteriores al período
+> seleccionado; si no esta seleccionado solo muestra desde el período
+> seleccionado en adelante."
+>
+> "Quiero que un registro que esté facturado o archivado se pueda
+> revertir... con la flecha deshacer."
+>
+> "Quiero que los conceptos cargados en las fichas... estén siempre
+> disponibles en el botón mas allá de que esté el check seleccionado o
+> no de 'Incluir dentro del listado de facturación'."
+
+**"Editar" con todos los campos:** qué campos quedan HABILITADOS (los
+demás se ven pero no se pueden tocar) depende del tipo de fila — nueva
+`campos_editables_facturacion(fila)` (`app/negocio/facturacion_
+mensual.py`): manual de un único movimiento → los siete; manual
+ACUMULADA (`_acumular_manuales`, varios movimientos del mismo CUIT/
+Estado) → Fecha/Titular/Importe no tienen un único valor real (el
+acumulado ya muestra fecha más reciente/titular "(varios)"/importe
+sumado), solo Nombre/CUIT/Condición fiscal/Relación, aplicados a TODOS
+los ids agrupados; auto (`InstanciaFacturacionMensual`, nunca una
+transferencia real) → Fecha/Titular/Importe no existen en absoluto,
+CUIT/Condición fiscal siempre aplican (escriben al origen real),
+Nombre/Relación SOLO si el origen es una PersonaFamilia (un Profesional
+no tiene Relación propia —fija, "Profesional del espacio"— ni un único
+Nombre editable —se arma de tres campos de su ficha—, "si aplica
+posibilidad de cambios" literal del pedido). `FilaFacturacion` suma
+`origen_tipo` (`None` para manual, "Profesional"/"PersonaFamilia" para
+auto) para que esta función no tenga que inferirlo de texto. Reemplaza
+a la vieja `editar_cuit_condicion_fiscal` con `editar_registro_
+facturacion(conn, tipo, id_fila, cambios: dict)`, genérica sobre
+cualquier subconjunto de campos (`_DialogoEditarRegistroFacturacion`,
+antes `_DialogoEditarCuitCondicionFiscal`, nuevo en `app/gui/pantallas/
+facturacion_mensual.py`).
+
+**Botón "Subir comprobante o factura":** `carpeta_facturas_emitidas`/
+`ruta_factura_emitida`/`subir_factura_emitida` nuevas (`app/negocio/
+archivos_generados.py`) — mismo patrón que Comprobantes de pago
+(mueve y borra el origen) pero UN único archivo por fila (mismo
+criterio que Factura maestra: subir uno nuevo reemplaza al anterior),
+identificado por Nombre+CUIT (no hay "Afectación" acá). `periodo_fila`
+(pasado al diálogo) es el período REAL de la fila tocada: su propia
+Fecha para una manual, el período que esté mirando la pantalla para
+una automática (que no tiene Fecha propia).
+
+**"Duplicar registro" + "Mostrar registros anteriores":** la tabla de
+"Facturas para emitir" no tenía ningún concepto de "fila seleccionada"
+hasta ahora (cada botón ya actuaba sobre SU propia fila) — se suma
+selección de fila completa (`SelectRows`/`SingleSelection`, "al
+seleccionar algo de la tabla aplica... al registro entero"). "Duplicar
+registro" (al lado de "Exportar a PDF") solo se habilita para una fila
+MANUAL de un único movimiento (nunca una instancia automática, que no
+tiene ningún registro propio; nunca una fila acumulada, sin un único
+movimiento al que apuntar) — `duplicar_registro_manual` copia los
+siete campos a un registro nuevo en "Pendiente", y la pantalla abre
+"Editar" de inmediato sobre esa fila nueva. **Bug real encontrado al
+escribir el test**: la fila recién duplicada comparte CUIT/Estado con
+la original, así que `listar_facturacion` la acumularía con ella en
+una sola fila ANTES de que la clienta llegue a completarla — `editar`
+sobre esa fila acumulada le sacaría la posibilidad de tocar Fecha/
+Importe/Titular justo cuando más falta hace (un pago parcial necesita
+un Importe distinto). Fix: `fila_facturacion_manual(conn, id_registro)`
+nueva arma la `FilaFacturacion` de la recién duplicada SIN pasar por
+`_acumular_manuales`, así "Editar" la trata siempre como un único
+movimiento con los siete campos habilitados.
+
+"Mostrar registros anteriores" (check, default destildado, al lado de
+"Duplicar registro"): `listar_facturacion` suma `incluir_anteriores:
+bool = False` — destildado, sigue mostrando solo el período
+seleccionado (como siempre); tildado, suma las filas MANUALES de
+cualquier período ANTERIOR (`Fecha[:7] < periodo`) — solo manuales, una
+instancia automática está atada 1:1 a su propio período por diseño
+(`UNIQUE (OrigenTipo, IdOrigen, Periodo)`) y no tiene sentido "traer"
+instancias de otro período. F5 lo resetea a destildado, igual que el
+resto de los filtros de esta solapa.
+
+**Deshacer desde Facturado/Archivado:** ya era el comportamiento
+(`deshacer` escribe `Estado='Pendiente'` sin mirar el estado previo,
+y el botón ya se habilitaba con `fila.estado != "Pendiente"`) — sin
+cambios de código, se suma un test parametrizado (manual/auto ×
+facturado/archivado) que lo confirma explícitamente, ya que el test
+existente que sugería cubrir esto (`test_facturar_archivar_deshacer_
+instancia_automatica`) en realidad nunca llamaba a `deshacer`.
+
+**Concepto siempre disponible, sin importar el check:** hasta esta
+ronda, "Concepto" (botón de copiar) solo existía para una fila
+AUTOMÁTICA (`concepto_a_facturar` quedaba en `None` para toda fila
+manual) — y una instancia automática solo se genera con el check
+tildado, así que con el check destildado (el estado de TODOS después
+de esta migración) el botón nunca tenía nada que copiar para nadie.
+`_concepto_desde_origen_por_cuit(conn, cuit, periodo)` nueva resuelve
+el concepto de una fila MANUAL buscando por CUIT contra Profesional/
+PersonaFamilia (sin mirar `IncluirListadoFacturacion`, que solo
+gobierna si se genera la instancia automática, no si el concepto en sí
+existe en la ficha) — se aplica tanto a una fila manual simple como a
+una acumulada (usa el CUIT/Fecha del movimiento más reciente del
+grupo).
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (24: `campos_
+editables_facturacion` en sus cuatro casos, `editar_registro_
+facturacion` reescrito para los cuatro casos de `editar_cuit_
+condicion_fiscal` + Nombre/Relación de una PersonaFamilia,
+`duplicar_registro_manual`, `fila_facturacion_manual` no se acumula,
+`listar_facturacion` con `incluir_anteriores` en sus tres casos,
+Concepto disponible para una fila manual con y sin match de CUIT,
+deshacer parametrizado facturado/archivado × manual/auto);
+`tests/test_gui_facturacion_mensual.py` (23: tabs renombradas/
+reordenadas con sus 8 tests de geometría reubicados a la solapa
+correcta, filtros de "Transferencias recibidas" apilados al mismo
+ancho, botones de fila en el orden pedido, diálogo "Editar" habilita/
+deshabilita por tipo de fila, "Subir comprobante o factura" mueve el
+archivo, check "Mostrar registros anteriores" en sus tres casos,
+selección de fila habilita "Duplicar registro" solo para manual
+simple, duplicar abre "Editar" y persiste el valor cargado);
+`tests/test_gui_vista_rapida_espacio.py` (2: título nuevo, sin
+separadores); `tests/test_catalogos.py` (4: relación restringida por
+catálogo); `tests/test_archivos_generados.py` (4: carpeta/subir/leer
+factura emitida); `tests/test_migraciones.py` (3: PeriodoAListar para
+todos sin tocar el check, set de relaciones actualizado en dos tests
+existentes); `tests/test_gui_base_datos_personal.py` (1: nombre de
+solapa actualizado). pyflakes limpio en los nueve archivos de `app/`
+tocados y los siete de `tests/`. Migración de `PeriodoAListar` + la
+reclasificación de "Miembro de la familia" probadas contra una copia
+de la base real de la clienta (206 profesionales, 4 personas) antes de
+darlas por buenas. Capturas de pantalla (Qt offscreen) de "Facturas
+para emitir"/"Transferencias recibidas" y de la tarjeta de
+Estadísticas económicas confirmando todo lo de arriba visualmente
+antes de cerrar la ronda.
+

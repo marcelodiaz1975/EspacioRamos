@@ -994,3 +994,53 @@ def test_personas_tiene_el_campo_disponible_para_afectacion_destildado_por_defec
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
     qtbot.addWidget(dialogo)
     assert dialogo._entradas["DisponibleParaAfectacion"].isChecked() is False
+
+
+def _opciones_relacion(pantalla, conn) -> list[str]:
+    campo = next(c for c in pantalla.campos if c.nombre == "Relacion")
+    return [v for v, _ in campo.opciones(conn)]
+
+
+def test_personas_de_la_familia_relacion_restringida_a_miembro_de_la_familia(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregame una relación, 'Miembro
+    de la familia' para poder asignarle a Celeste y a Marcelo, y al
+    cargar en esa solapa que sea la unica relación seteada por defecto
+    para evitar errores en el ingreso"."""
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
+    qtbot.addWidget(pantalla)
+    assert _opciones_relacion(pantalla, conn) == ["Miembro de la familia"]
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    assert dialogo._entradas["Relacion"].currentText() == "Miembro de la familia"
+
+
+def test_pacientes_de_celeste_relacion_restringida_a_paciente_de_celeste(qtbot, conn):
+    pantalla = catalogos.pantalla_pacientes_de_celeste(conn)
+    qtbot.addWidget(pantalla)
+    assert _opciones_relacion(pantalla, conn) == ["Paciente de Celeste"]
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    assert dialogo._entradas["Relacion"].currentText() == "Paciente de Celeste"
+
+
+def test_empresas_y_comercios_relacion_restringida_a_las_dos_relaciones_propias(qtbot, conn):
+    """Pedido explícito de la clienta: "Al cargar en esa solapa que sea
+    'Comercio vinculado' y 'Empresa vinculada' las únicas relaciones
+    seteadas por defecto para evitar errores en el ingreso"."""
+    pantalla = catalogos.pantalla_empresas_y_comercios(conn)
+    qtbot.addWidget(pantalla)
+    assert _opciones_relacion(pantalla, conn) == ["Empresa vinculada", "Comercio vinculado"]
+
+
+def test_obras_sociales_relacion_restringida_a_las_dos_relaciones_de_celeste(qtbot, conn):
+    """Pedido de la clienta sobre esta pantalla (renombrada a "Obras
+    sociales, prepagas y equipos terapéuticos") repetía literalmente el
+    texto del pedido de "Empresas y comercios" — interpretado como un
+    error de tipeo (ver el docstring de `pantalla_obras_sociales_y_
+    prepagas`): usa en cambio las dos relaciones ya creadas para este
+    catálogo desde su alta original."""
+    pantalla = catalogos.pantalla_obras_sociales_y_prepagas(conn)
+    qtbot.addWidget(pantalla)
+    assert _opciones_relacion(pantalla, conn) == [
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+    ]

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QSpinBox,
+    QWidget,
 )
 
 from app.db.init_db import init_database
@@ -513,19 +514,29 @@ def _texto_estadisticas_principales(panel) -> str:
     ])
 
 
-def test_tarjeta_estadisticas_principales_no_tiene_titulo(qtbot, conn):
-    """Pedido explícito de la clienta: "dejá todo el cuadro asi como
-    está, pero sacále ese título, que quede todo igual pero mas arriba
-    sin ese título para que no haya que escrolear" — a diferencia del
-    resto de los cuadritos (con encabezado en negrita itálica), este
-    queda sin ningún QLabel de título, el contenido empieza directo
-    arriba de todo."""
+def test_tarjeta_estadisticas_principales_tiene_titulo_economicas_del_mes(qtbot, conn):
+    """Pedido explícito de la clienta: "arriba ponele título al cuadro
+    sobre fondo blanco como en los otros cuadros que diga 'Estadísticas
+    económicas del mes'" — vuelve a tener encabezado (una ronda anterior
+    lo había sacado para no escrolear; el espacio se recupera sacando
+    los separadores entre las 3 secciones internas, ver el siguiente
+    test)."""
     pantalla = PantallaVistaRapidaYConfiguracionEspacio(conn)
     qtbot.addWidget(pantalla)
     tarjeta = _tarjeta_de(_panel_vista_rapida(pantalla).etiqueta_total_liquidado)
-    assert "Estadísticas principales" not in "".join(
-        e.text() for e in tarjeta.findChildren(QLabel)
+    assert any(
+        "Estadísticas económicas del mes" in e.text() for e in tarjeta.findChildren(QLabel)
     )
+
+
+def test_tarjeta_estadisticas_principales_sin_separadores_entre_secciones(qtbot, conn):
+    """Pedido explícito de la clienta: "sacale las lineas blancas que
+    separan las tres partes internas del contenido" — ya no queda
+    ningún widget `separadorEstadisticas` dentro del cuadro."""
+    pantalla = PantallaVistaRapidaYConfiguracionEspacio(conn)
+    qtbot.addWidget(pantalla)
+    tarjeta = _tarjeta_de(_panel_vista_rapida(pantalla).etiqueta_total_liquidado)
+    assert not [w for w in tarjeta.findChildren(QWidget) if w.objectName() == "separadorEstadisticas"]
 
 
 def test_tarjeta_estadisticas_principales_muestra_las_lineas_de_las_tres_secciones(qtbot, conn):

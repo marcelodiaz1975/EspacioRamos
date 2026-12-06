@@ -48,6 +48,8 @@ class PantallaBaseDatosPersonal(QWidget):
         self.panel_empresas_y_comercios = catalogos.pantalla_empresas_y_comercios(conn, anidado=True)
         self.pestanas.addTab(self.panel_empresas_y_comercios, "Empresas y comercios")
         self.panel_obras_sociales_y_prepagas = catalogos.pantalla_obras_sociales_y_prepagas(conn, anidado=True)
-        self.pestanas.addTab(self.panel_obras_sociales_y_prepagas, "Obras sociales y prepagas")
+        self.pestanas.addTab(
+            self.panel_obras_sociales_y_prepagas, "Obras sociales, prepagas y equipos terapéuticos",
+        )
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)

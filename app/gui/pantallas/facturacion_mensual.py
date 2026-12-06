@@ -5,7 +5,11 @@ explícito de la clienta — ver CLAUDE.md ("Facturación mensual") para la
 cita completa y las decisiones de diseño (reuso de `PersonaFamilia`/
 `CuentaReceptora`, las dos tablas nuevas, etc.)
 
-Dos solapas:
+Dos solapas (renombradas/reordenadas en una ronda posterior — ver
+CLAUDE.md: "Transferencias recibidas", antes "Ingreso de datos", y
+"Facturas para emitir", antes "Listado por período" y ahora en primer
+lugar; las variables Python y el resto de este docstring usan los
+nombres originales, documentados acá antes del renombre):
 
 - "Ingreso de datos" (`_PanelIngresoDatos`): carga manual de una
   transferencia ya identificada. El cuadro de búsqueda (mismo mecanismo
@@ -32,14 +36,17 @@ Dos solapas:
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from PySide6.QtCore import QDate
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -64,15 +71,18 @@ from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
 from app.negocio.dias import fecha_actual, periodo_actual, periodo_anterior
-from app.negocio.archivos_generados import carpeta_facturacion_mensual
+from app.negocio.archivos_generados import carpeta_facturacion_mensual, subir_factura_emitida
 from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
+    campos_editables_facturacion,
     clave_orden_facturacion,
     cuit_sin_guiones,
     deshacer,
-    editar_cuit_condicion_fiscal,
+    duplicar_registro_manual,
+    editar_registro_facturacion,
     facturar,
+    fila_facturacion_manual,
     generar_instancias_facturacion,
     listar_facturacion,
     nombre_profesional_facturacion,
@@ -109,7 +119,20 @@ _ESTILO_BOTON_MEDIA_COLUMNA = "QPushButton#botonSecundario { padding: 8px 6px; }
 # se reparte como separación extra alrededor de los grupos de botones
 # (`_ESPACIADO_EXTRA_INGRESO`, más abajo), no como un alto mayor de
 # campo en ningún otro control.
-_ALTO_BOTON_INGRESO = 36
+#
+# Ajuste posterior, también pedido explícito: "Dale el ancho del
+# cuadro de filtro 'Filtrar por nombre' a los cuadros 'Filtrar por
+# CUIT', 'Filtrar por período' y 'Filtrar por cuenta receptora', esos
+# pocos pixeles que necesitás sacáselos a los altos de los 5 botones" —
+# CUIT/Período dejan de compartir una fila a media columna (ver más
+# abajo) y pasan a una fila propia de ancho completo cada uno, mismo
+# criterio que Nombre/Cuenta receptora — eso suma una fila entera de
+# alto al panel. 36 baja a 30 para recuperar ese alto (medido contra la
+# geometría real: sin este ajuste ya entraba igual en la ventana de
+# referencia de este sistema, pero con margen justo — bajar el alto
+# deja un margen más cómodo, mismo pedido literal de "sacarle" alto a
+# los botones).
+_ALTO_BOTON_INGRESO = 30
 _ESPACIADO_EXTRA_INGRESO = 6
 
 # Sentinel para "Todos" en el filtro de Titular (ver "Filtros que solo
@@ -232,25 +255,52 @@ class _DialogoPersonaRapida(QDialog):
         return repo.crear(**valores)
 
 
-class _DialogoEditarCuitCondicionFiscal(QDialog):
-    """Pedido explícito de la clienta, sobre "Listado por período": "la
-    posibilidad... de editar CUIT y Condición Fiscal tanto de
-    profesionales como de otras personas, agregame algo para tal fin...
-    dentro de los mismos registros" — un botón más por fila abre este
-    diálogo chico, precargado con lo que esa fila ya muestra. Ver
-    `app.negocio.facturacion_mensual.editar_cuit_condicion_fiscal` para
-    a dónde se escribe realmente el cambio según `tipo` (manual: el/los
-    `RegistroFacturacionMensual`; auto: el origen real, Profesional o
-    PersonaFamilia)."""
+class _DialogoEditarRegistroFacturacion(QDialog):
+    """Pedido explícito de la clienta sobre el botón "Editar" (antes
+    "Editar CUIT/C.F.") de "Facturas para emitir": "al presionarlo
+    primero quiero que me habilite la posibilidad de editar cualquier
+    dato, ya sea del registro en sí como lo que aplique a la base de
+    datos... Fecha, Nombre, CUIT, Condición Fiscal, Relación (si aplica
+    posibilidad de cambios), Cuenta receptora, Importe" — un botón más
+    por fila abre este diálogo, precargado con lo que esa fila ya
+    muestra. Qué campos quedan HABILITADOS (los demás se ven pero no se
+    pueden tocar) depende del tipo de fila — ver `app.negocio.
+    facturacion_mensual.campos_editables_facturacion` para el criterio
+    completo (una fila "auto" de un Profesional no tiene Nombre/
+    Relación propios editables acá, por ejemplo). `editar_registro_
+    facturacion` resuelve a dónde se escribe cada cambio según `tipo`.
 
-    def __init__(self, conn: sqlite3.Connection, fila: FilaFacturacion, parent=None):
+    Suma también "Subir comprobante o factura" (pedido explícito):
+    levanta un archivo de donde la clienta lo señale, lo borra de ahí y
+    lo guarda en la carpeta de "Facturas emitidas" del período de esta
+    fila (`periodo_fila` — su propia Fecha para una fila manual, o el
+    período que esté mirando la pantalla para una automática, que no
+    tiene Fecha propia)."""
+
+    def __init__(self, conn: sqlite3.Connection, fila: FilaFacturacion, periodo_fila: str, parent=None):
         super().__init__(parent)
         self.conn = conn
-        self.setWindowTitle(f"Editar CUIT / Condición fiscal — {fila.nombre_completo}")
+        self._fila = fila
+        self._periodo_fila = periodo_fila
+        self._campos_habilitados = campos_editables_facturacion(fila)
+        self.setWindowTitle(f"Editar — {fila.nombre_completo}")
         layout = QVBoxLayout(self)
+
+        layout.addWidget(_titulo_campo("Fecha"))
+        self.campo_fecha = _campo_fecha_transferencia(conn)
+        if fila.fecha:
+            self.campo_fecha.setDate(QDate.fromString(fila.fecha, "yyyy-MM-dd"))
+        self.campo_fecha.setEnabled("fecha" in self._campos_habilitados)
+        layout.addWidget(self.campo_fecha)
+
+        layout.addWidget(_titulo_campo("Nombre completo"))
+        self.campo_nombre = QLineEdit(fila.nombre_completo or "")
+        self.campo_nombre.setEnabled("nombre" in self._campos_habilitados)
+        layout.addWidget(self.campo_nombre)
 
         layout.addWidget(_titulo_campo("CUIT"))
         self.campo_cuit = QLineEdit(fila.cuit or "")
+        self.campo_cuit.setEnabled("cuit" in self._campos_habilitados)
         layout.addWidget(self.campo_cuit)
 
         layout.addWidget(_titulo_campo("Condición fiscal"))
@@ -260,14 +310,52 @@ class _DialogoEditarCuitCondicionFiscal(QDialog):
             self.combo_condicion_fiscal.addItem(etiqueta, valor)
         if fila.condicion_fiscal:
             self.combo_condicion_fiscal.setCurrentText(fila.condicion_fiscal)
+        self.combo_condicion_fiscal.setEnabled("condicion_fiscal" in self._campos_habilitados)
         layout.addWidget(self.combo_condicion_fiscal)
+
+        layout.addWidget(_titulo_campo("Relación"))
+        self.combo_relacion = QComboBox()
+        self.combo_relacion.setEditable(True)
+        for valor, etiqueta in opciones_lista("RelacionFacturacionMensual")(conn):
+            self.combo_relacion.addItem(etiqueta, valor)
+        if fila.relacion:
+            self.combo_relacion.setCurrentText(fila.relacion)
+        self.combo_relacion.setEnabled("relacion" in self._campos_habilitados)
+        layout.addWidget(self.combo_relacion)
+
+        layout.addWidget(_titulo_campo("Titular cuenta receptora"))
+        self.combo_titular = QComboBox()
+        self.combo_titular.setEditable(True)
+        for valor, etiqueta in opciones_lista("CuentaReceptora")(conn):
+            self.combo_titular.addItem(etiqueta, valor)
+        if fila.titular_cuenta_receptora and fila.titular_cuenta_receptora != "(varios)":
+            self.combo_titular.setCurrentText(fila.titular_cuenta_receptora)
+        self.combo_titular.setEnabled("titular_cuenta_receptora" in self._campos_habilitados)
+        layout.addWidget(self.combo_titular)
+
+        layout.addWidget(_titulo_campo("Importe"))
+        self.spin_importe = _SpinMonto()
+        self.spin_importe.setRange(0, 100_000_000)
+        if fila.importe is not None:
+            self.spin_importe.setValue(fila.importe)
+        self.spin_importe.setEnabled("importe" in self._campos_habilitados)
+        layout.addWidget(self.spin_importe)
+
+        self.boton_subir_factura = QPushButton("Subir comprobante o factura")
+        self.boton_subir_factura.setObjectName("botonSecundario")
+        self.boton_subir_factura.clicked.connect(self._subir_factura)
+        layout.addWidget(self.boton_subir_factura)
 
         botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         botones.accepted.connect(self._validar_y_aceptar)
         botones.rejected.connect(self.reject)
         layout.addWidget(botones)
         self._foco = instalar_enter_avanza_foco(
-            [self.campo_cuit, self.combo_condicion_fiscal, botones.button(QDialogButtonBox.StandardButton.Ok)],
+            [
+                self.campo_fecha, self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal,
+                self.combo_relacion, self.combo_titular, self.spin_importe, self.boton_subir_factura,
+                botones.button(QDialogButtonBox.StandardButton.Ok),
+            ],
             parent=self,
         )
 
@@ -279,10 +367,37 @@ class _DialogoEditarCuitCondicionFiscal(QDialog):
         self.accept()
 
     def valores(self) -> dict:
-        return {
-            "cuit": normalizar_cuit(self.campo_cuit.text().strip()) or None,
-            "condicion_fiscal": self.combo_condicion_fiscal.currentText().strip() or None,
-        }
+        """Solo los campos HABILITADOS — uno deshabilitado no tiene un
+        valor real que aplicar (ver `campos_editables_facturacion`)."""
+        valores = {}
+        if "fecha" in self._campos_habilitados:
+            valores["fecha"] = self.campo_fecha.date().toString("yyyy-MM-dd")
+        if "nombre" in self._campos_habilitados:
+            valores["nombre"] = self.campo_nombre.text().strip()
+        if "cuit" in self._campos_habilitados:
+            valores["cuit"] = normalizar_cuit(self.campo_cuit.text().strip()) or None
+        if "condicion_fiscal" in self._campos_habilitados:
+            valores["condicion_fiscal"] = self.combo_condicion_fiscal.currentText().strip() or None
+        if "relacion" in self._campos_habilitados:
+            valores["relacion"] = self.combo_relacion.currentText().strip() or None
+        if "titular_cuenta_receptora" in self._campos_habilitados:
+            valores["titular_cuenta_receptora"] = self.combo_titular.currentText().strip() or None
+        if "importe" in self._campos_habilitados:
+            valores["importe"] = self.spin_importe.value()
+        return valores
+
+    def _subir_factura(self) -> None:
+        ruta_str, _filtro = QFileDialog.getOpenFileName(self, "Subir comprobante o factura")
+        if not ruta_str:
+            return
+        nombre = self.campo_nombre.text().strip() or self._fila.nombre_completo
+        cuit = self.campo_cuit.text().strip() or self._fila.cuit
+        try:
+            destino = subir_factura_emitida(self.conn, self._periodo_fila, nombre, cuit, Path(ruta_str))
+        except ValueError as error:
+            QMessageBox.warning(self, "Subir comprobante o factura", str(error))
+            return
+        QMessageBox.information(self, "Subir comprobante o factura", f"Archivo guardado con éxito: {destino}")
 
 
 def _opciones_busqueda(conn: sqlite3.Connection) -> list[tuple]:
@@ -481,25 +596,24 @@ class _PanelIngresoDatos(QWidget):
         # de los botones, Nombre, Cuit, Período" — filtros que solo
         # afectan la visualización (CLAUDE.md), ocultan filas de la
         # tabla sin tocar qué registro está seleccionado para Editar/
-        # Eliminar. Ajuste posterior, también pedido explícito: "Filtrar
-        # por CUIT que ocupe media columna también, y en la misma linea
-        # a la derecha reubicame al lado el filtro de Período" — CUIT y
-        # Período pasan de dos filas propias a una sola fila, mitad y
-        # mitad.
+        # Eliminar. Una ronda posterior los fusionó en una sola fila a
+        # media columna (CUIT+Período); pedido explícito más adelante:
+        # "Dale el ancho del cuadro de filtro 'Filtrar por nombre' a los
+        # cuadros 'Filtrar por CUIT', 'Filtrar por período' y 'Filtrar
+        # por cuenta receptora'" — vuelven a ser 4 filas de ancho
+        # completo, una debajo de la otra (el alto que esto suma se
+        # recupera de los botones, ver `_ALTO_BOTON_INGRESO`).
         layout.addWidget(_titulo_campo("Filtrar por nombre"))
         self.filtro_nombre = QLineEdit()
         self.filtro_nombre.setFixedWidth(_ANCHO_CAMPO)
         self.filtro_nombre.textChanged.connect(self._aplicar_filtros)
         layout.addWidget(self.filtro_nombre)
 
-        fila_cuit_periodo = QHBoxLayout()
-        columna_filtro_cuit = QVBoxLayout()
-        columna_filtro_cuit.addWidget(_titulo_campo("Filtrar por CUIT"))
+        layout.addWidget(_titulo_campo("Filtrar por CUIT"))
         self.filtro_cuit = QLineEdit()
-        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO)
         self.filtro_cuit.textChanged.connect(self._aplicar_filtros)
-        columna_filtro_cuit.addWidget(self.filtro_cuit)
-        fila_cuit_periodo.addLayout(columna_filtro_cuit)
+        layout.addWidget(self.filtro_cuit)
 
         # Pedido explícito de la clienta: "Que el filtro por período sea
         # con selector dentro de los períodos que ya están cargados en
@@ -510,14 +624,11 @@ class _PanelIngresoDatos(QWidget):
         # tienen algún registro cargado (`_repoblar_filtro_periodo`,
         # llamado en cada `actualizar()` — un registro nuevo puede sumar
         # un período que todavía no estaba en la lista).
-        columna_filtro_periodo = QVBoxLayout()
-        columna_filtro_periodo.addWidget(_titulo_campo("Filtrar por período"))
+        layout.addWidget(_titulo_campo("Filtrar por período"))
         self.filtro_periodo = QComboBox()
-        self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO // 2)
+        self.filtro_periodo.setFixedWidth(_ANCHO_CAMPO)
         self.filtro_periodo.currentIndexChanged.connect(self._aplicar_filtros)
-        columna_filtro_periodo.addWidget(self.filtro_periodo)
-        fila_cuit_periodo.addLayout(columna_filtro_periodo)
-        layout.addLayout(fila_cuit_periodo)
+        layout.addWidget(self.filtro_periodo)
 
         # Pedido explícito de la clienta: "Abajo de esos dos agregame un
         # cuarto filtro por Cuenta receptora" — mismo sentinel
@@ -863,14 +974,18 @@ class _PanelIngresoDatos(QWidget):
 class _PanelListadoPorPeriodo(QWidget):
     _COL_FECHA, _COL_NOMBRE, _COL_CUIT, _COL_CONDICION_FISCAL, _COL_RELACION = 0, 1, 2, 3, 4
     _COL_TITULAR, _COL_IMPORTE, _COL_ESTADO = 5, 6, 7
-    _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 8, 9, 10, 11, 12
-    _COL_EDITAR_ORIGEN = 13
+    # Pedido explícito de la clienta: "Cambiamos el orden de los
+    # botones al final de cada registro. 'Editar' primero, 'Facturado'
+    # segundo, 'Archivar' tercero, Flecha Deshacer cuarto, 'CUIT'
+    # quinto, 'Concepto' sexto".
+    _COL_EDITAR, _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 8, 9, 10, 11, 12, 13
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
         self.conn = conn
         self.setObjectName("panelSolapa")
         self._filas: list[FilaFacturacion] = []
+        self._fila_seleccionada: FilaFacturacion | None = None
         self._armar_ui()
         self.actualizar()
 
@@ -940,6 +1055,40 @@ class _PanelListadoPorPeriodo(QWidget):
         self.boton_exportar_pdf.clicked.connect(self._exportar_pdf)
         columna_exportar.addWidget(self.boton_exportar_pdf)
         fila_filtros.addLayout(columna_exportar)
+
+        # Pedido explícito de la clienta: "Agregame un botón al lado de
+        # 'Exportar a PDF' para duplicar un registro seleccionado que
+        # diga 'Duplicar registro' por si tengo que hacer mas de una
+        # factura... Recordá que al seleccionar algo de la tabla aplica
+        # no a la celda sino al registro entero" — solo tiene sentido
+        # para una fila MANUAL de un único movimiento (ver `_al_cambiar_
+        # seleccion`); una instancia automática no tiene ningún registro
+        # propio que duplicar, y una fila acumulada no tiene un único
+        # movimiento al que apuntar.
+        columna_duplicar = QVBoxLayout()
+        columna_duplicar.addWidget(_titulo_campo(""))
+        self.boton_duplicar = QPushButton("Duplicar registro")
+        self.boton_duplicar.setObjectName("botonSecundario")
+        self.boton_duplicar.setEnabled(False)
+        self.boton_duplicar.clicked.connect(self._duplicar_registro)
+        columna_duplicar.addWidget(self.boton_duplicar)
+        fila_filtros.addLayout(columna_duplicar)
+
+        # Pedido explícito de la clienta: "Agregame un check al lado del
+        # nuevo botón 'Duplicar registro' por defecto desactivado, que
+        # diga 'Mostrar registros anteriores' — Si está seleccionado,
+        # muestra en la tabla los registros anteriores al período
+        # seleccionado; si no esta seleccionado solo muestra desde el
+        # período seleccionado en adelante" — ver `listar_facturacion`
+        # (`incluir_anteriores`), que solo amplía las filas MANUALES (una
+        # instancia automática está atada 1:1 a su propio período).
+        columna_anteriores = QVBoxLayout()
+        columna_anteriores.addWidget(_titulo_campo(""))
+        self.check_mostrar_anteriores = QCheckBox("Mostrar registros anteriores")
+        self.check_mostrar_anteriores.toggled.connect(self.actualizar)
+        columna_anteriores.addWidget(self.check_mostrar_anteriores)
+        fila_filtros.addLayout(columna_anteriores)
+
         fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
@@ -961,16 +1110,26 @@ class _PanelListadoPorPeriodo(QWidget):
         for columna in (
             self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
             self._COL_IMPORTE, self._COL_ESTADO,
-            self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER, self._COL_CUIT_BOTON, self._COL_CONCEPTO,
-            self._COL_EDITAR_ORIGEN,
+            self._COL_EDITAR, self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER,
+            self._COL_CUIT_BOTON, self._COL_CONCEPTO,
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
+        # Pedido explícito de la clienta sobre "Duplicar registro":
+        # "Recordá que al seleccionar algo de la tabla aplica no a la
+        # celda sino al registro entero" — esta tabla no tenía ningún
+        # concepto de "fila seleccionada" hasta ahora (cada botón ya
+        # actuaba sobre SU propia fila); se suma selección de fila
+        # completa, mismo criterio que el resto de las tablas editables
+        # del sistema.
+        self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tabla.itemSelectionChanged.connect(self._al_cambiar_seleccion)
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
             [
                 self.filtro_nombre, self.filtro_cuit, self.combo_periodo, self.combo_titular,
-                self.boton_exportar_pdf,
+                self.boton_exportar_pdf, self.boton_duplicar, self.check_mostrar_anteriores,
             ],
             parent=self,
         )
@@ -983,6 +1142,7 @@ class _PanelListadoPorPeriodo(QWidget):
         self.filtro_cuit.clear()
         self.combo_periodo.setCurrentIndex(0)
         self.combo_titular.setCurrentIndex(0)
+        self.check_mostrar_anteriores.setChecked(False)
         self.actualizar()
 
     def _periodo_elegido(self) -> str:
@@ -995,7 +1155,10 @@ class _PanelListadoPorPeriodo(QWidget):
     def actualizar(self) -> None:
         periodo = self._periodo_elegido()
         generar_instancias_facturacion(self.conn, periodo)
-        self._filas = listar_facturacion(self.conn, periodo, self._titular_elegido())
+        self._filas = listar_facturacion(
+            self.conn, periodo, self._titular_elegido(),
+            incluir_anteriores=self.check_mostrar_anteriores.isChecked(),
+        )
 
         self.tabla.setRowCount(0)
         self.tabla.setRowCount(len(self._filas))
@@ -1037,6 +1200,25 @@ class _PanelListadoPorPeriodo(QWidget):
             coincide_cuit = cuit in (fila.cuit or "").replace("-", "")
             self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit))
 
+    def _al_cambiar_seleccion(self) -> None:
+        """Pedido explícito de la clienta: "Duplicar registro" actúa
+        sobre la fila SELECCIONADA (fila entera, no celda) — solo tiene
+        sentido para una fila manual de un único movimiento (no una
+        instancia automática, que no tiene ningún registro propio; no
+        una fila acumulada, que no tiene un único movimiento al que
+        apuntar)."""
+        filas_sel = self.tabla.selectionModel().selectedRows()
+        if not filas_sel:
+            self._fila_seleccionada = None
+        else:
+            indice = filas_sel[0].row()
+            self._fila_seleccionada = self._filas[indice] if indice < len(self._filas) else None
+        puede_duplicar = (
+            self._fila_seleccionada is not None and self._fila_seleccionada.tipo == "manual"
+            and not isinstance(self._fila_seleccionada.id, list)
+        )
+        self.boton_duplicar.setEnabled(puede_duplicar)
+
     def _armar_botones_fila(self, fila_idx: int, fila: FilaFacturacion) -> None:
         def _boton(columna: int, texto: str, callback) -> QPushButton:
             boton = QPushButton(texto)
@@ -1045,6 +1227,13 @@ class _PanelListadoPorPeriodo(QWidget):
             self.tabla.setCellWidget(fila_idx, columna, boton)
             return boton
 
+        # Pedido explícito de la clienta: "Cambiamos el orden de los
+        # botones... 'Editar' primero, 'Facturado' segundo, 'Archivar'
+        # tercero, Flecha Deshacer cuarto, '{ícono de copiar}CUIT'
+        # quinto, '{ícono de copiar}Concepto' sexto" — siempre
+        # habilitado (tiene sentido cargar datos que todavía no
+        # existen, no solo corregir los ya cargados).
+        _boton(self._COL_EDITAR, "Editar", lambda _c=False, f=fila: self._editar_registro(f))
         boton_facturado = _boton(
             self._COL_FACTURADO, "Facturado", lambda _c=False, f=fila: self._facturar(f),
         )
@@ -1055,20 +1244,16 @@ class _PanelListadoPorPeriodo(QWidget):
         boton_archivar.setEnabled(fila.estado == "Pendiente")
         boton_deshacer = _boton(self._COL_DESHACER, "↩", lambda _c=False, f=fila: self._deshacer(f))
         boton_deshacer.setEnabled(fila.estado != "Pendiente")
-        boton_cuit = _boton(self._COL_CUIT_BOTON, "CUIT", lambda _c=False, f=fila: self._copiar_cuit(f))
+        # "{ícono/símbolo de copiar, dos hojitas o algo así} CUIT"/
+        # "Concepto" — mismo criterio del resto del sistema (texto
+        # plano, sin assets de ícono nuevos, ver "↩" arriba): se
+        # antepone el emoji de portapapeles al texto del botón.
+        boton_cuit = _boton(self._COL_CUIT_BOTON, "📋 CUIT", lambda _c=False, f=fila: self._copiar_cuit(f))
         boton_cuit.setEnabled(bool(fila.cuit))
         boton_concepto = _boton(
-            self._COL_CONCEPTO, "Concepto", lambda _c=False, f=fila: self._copiar_concepto(f),
+            self._COL_CONCEPTO, "📋 Concepto", lambda _c=False, f=fila: self._copiar_concepto(f),
         )
         boton_concepto.setEnabled(bool(fila.concepto_a_facturar))
-        # Pedido explícito de la clienta: "la posibilidad... de editar
-        # CUIT y Condición Fiscal tanto de profesionales como de otras
-        # personas... dentro de los mismos registros" — siempre
-        # habilitado (tiene sentido cargar un CUIT que todavía no
-        # existe, no solo corregir uno ya cargado).
-        _boton(
-            self._COL_EDITAR_ORIGEN, "Editar CUIT/C.F.", lambda _c=False, f=fila: self._editar_cuit_condicion_fiscal(f),
-        )
 
     def _facturar(self, fila: FilaFacturacion) -> None:
         facturar(self.conn, fila.tipo, fila.id)
@@ -1096,12 +1281,44 @@ class _PanelListadoPorPeriodo(QWidget):
     def _copiar_concepto(self, fila: FilaFacturacion) -> None:
         QGuiApplication.clipboard().setText(fila.concepto_a_facturar or "")
 
-    def _editar_cuit_condicion_fiscal(self, fila: FilaFacturacion) -> None:
-        dialogo = _DialogoEditarCuitCondicionFiscal(self.conn, fila, parent=self)
+    def _editar_registro(self, fila: FilaFacturacion) -> None:
+        """Pedido explícito de la clienta: el botón "Editar" (antes
+        "Editar CUIT/C.F.") — "me habilite la posibilidad de editar
+        cualquier dato". `periodo_fila` es el período REAL de esta fila
+        (su propia Fecha para una manual; el período que esté mirando
+        la pantalla para una automática, que no tiene Fecha propia) —
+        lo necesita "Subir comprobante o factura" para la carpeta."""
+        periodo_fila = fila.fecha[:7] if fila.fecha else self._periodo_elegido()
+        dialogo = _DialogoEditarRegistroFacturacion(self.conn, fila, periodo_fila, parent=self)
         if dialogo.exec() == QDialog.DialogCode.Accepted:
-            editar_cuit_condicion_fiscal(self.conn, fila.tipo, fila.id, **dialogo.valores())
+            editar_registro_facturacion(self.conn, fila.tipo, fila.id, dialogo.valores())
             self.actualizar()
-            QMessageBox.information(self, "Editar CUIT / Condición fiscal", "Datos actualizados con éxito.")
+            QMessageBox.information(self, "Editar", "Registro actualizado con éxito.")
+
+    def _duplicar_registro(self) -> None:
+        """Pedido explícito de la clienta: "Duplicar registro"... "por
+        si tengo que hacer mas de una factura. Cuando duplico me genera
+        la linea y me ofrecer cargar los datos necesarios para
+        completar el registro" — duplica y abre "Editar" de inmediato
+        sobre la fila nueva para completar lo que haga falta
+        diferenciar."""
+        fila = self._fila_seleccionada
+        if fila is None or fila.tipo != "manual" or isinstance(fila.id, list):
+            return
+        nuevo_id = duplicar_registro_manual(self.conn, fila.id)
+        if nuevo_id is None:
+            return
+        self.actualizar()
+        QMessageBox.information(self, "Duplicar registro", "Registro duplicado con éxito.")
+        # `fila_facturacion_manual` arma la fila SIN pasar por la
+        # acumulación por CUIT (`_acumular_manuales`) — si no, la
+        # recién duplicada (mismo CUIT que la original) podría
+        # aparecer ya mezclada con ella en una sola fila acumulada, sin
+        # poder editarle Fecha/Importe/Titular en este momento puntual
+        # (ver `campos_editables_facturacion`).
+        nueva_fila = fila_facturacion_manual(self.conn, nuevo_id)
+        if nueva_fila is not None:
+            self._editar_registro(nueva_fila)
 
     def _exportar_pdf(self) -> None:
         """Pedido explícito de la clienta: genera un PDF con lo que está
@@ -1128,10 +1345,17 @@ class PantallaFacturacionMensual(QWidget):
         layout.addWidget(titulo)
 
         self.pestanas = QTabWidget()
-        self.panel_ingreso_datos = _PanelIngresoDatos(conn)
-        self.pestanas.addTab(self.panel_ingreso_datos, "Ingreso de datos")
+        # Pedido explícito de la clienta: "Le cambiamos el nombre a
+        # 'Facturas para emitir', y la ponemos en primer lugar en el
+        # formulario" + "Cambiale el nombre a la solapa [Ingreso de
+        # datos], que diga 'Transferencias recibidas'" — las variables
+        # Python (`panel_ingreso_datos`/`panel_listado_periodo`) se
+        # dejan sin tocar, solo el texto visible y el orden de las
+        # solapas.
         self.panel_listado_periodo = _PanelListadoPorPeriodo(conn)
-        self.pestanas.addTab(self.panel_listado_periodo, "Listado por período")
+        self.pestanas.addTab(self.panel_listado_periodo, "Facturas para emitir")
+        self.panel_ingreso_datos = _PanelIngresoDatos(conn)
+        self.pestanas.addTab(self.panel_ingreso_datos, "Transferencias recibidas")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

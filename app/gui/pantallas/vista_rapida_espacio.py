@@ -93,13 +93,6 @@ def _seccion_estadisticas() -> tuple[QWidget, QVBoxLayout]:
     return seccion, layout
 
 
-def _separador_estadisticas() -> QWidget:
-    separador = QWidget()
-    separador.setObjectName("separadorEstadisticas")
-    separador.setFixedHeight(12)
-    return separador
-
-
 def _texto_fecha_hora(momento: datetime, *, con_segundos: bool = False) -> str:
     dia = fecha_a_dia_semana(momento.date())[:3].lower()
     hora = f"{momento.hour:02d}:{momento.minute:02d}"
@@ -149,18 +142,6 @@ def _tarjeta(titulo: str) -> tuple[QFrame, QVBoxLayout]:
     encabezado = QLabel(f"{titulo}:")
     encabezado.setStyleSheet("font-style: italic; font-weight: bold;")
     layout.addWidget(encabezado)
-    return tarjeta, layout
-
-
-def _tarjeta_sin_titulo() -> tuple[QFrame, QVBoxLayout]:
-    """Mismo cuadrito que `_tarjeta`, sin el encabezado — pedido
-    explícito de la clienta sobre "Estadísticas principales mes en
-    curso": "dejá todo el cuadro asi como está, pero sacále ese
-    título, que quede todo igual pero mas arriba sin ese título para
-    que no haya que escrolear" (el contenido ya era largo, el título
-    de más empujaba la última línea fuera del alto visible)."""
-    tarjeta = _tarjeta_base()
-    layout = QVBoxLayout(tarjeta)
     return tarjeta, layout
 
 
@@ -255,7 +236,17 @@ class _PanelVistaRapida(QWidget):
         return tarjeta
 
     def _armar_tarjeta_estadisticas_principales(self) -> QFrame:
-        tarjeta, layout = _tarjeta_sin_titulo()
+        # Pedido explícito de la clienta: "arriba ponele título al
+        # cuadro sobre fondo blanco como en los otros cuadros que diga
+        # 'Estadísticas económicas del mes'" — vuelve a usar `_tarjeta()`
+        # (con encabezado, como el resto de los 8 cuadritos) en vez de
+        # `_tarjeta_sin_titulo()` (una ronda anterior lo había sacado
+        # para no escrolear, ver esa ronda más arriba) — el espacio que
+        # devuelve el título se recupera sacando los dos separadores
+        # blancos entre las 3 secciones internas (`_separador_
+        # estadisticas`, ver más abajo), así el cuadro sigue sin
+        # necesitar scroll.
+        tarjeta, layout = _tarjeta("Estadísticas económicas del mes")
         contenido = QWidget()
         layout_contenido = QVBoxLayout(contenido)
         layout_contenido.setContentsMargins(0, 0, 0, 0)
@@ -269,8 +260,6 @@ class _PanelVistaRapida(QWidget):
         layout_liquidaciones.addWidget(self.etiqueta_detalle_liquidaciones)
         layout_contenido.addWidget(seccion_liquidaciones)
 
-        layout_contenido.addWidget(_separador_estadisticas())
-
         seccion_resultado, layout_resultado = _seccion_estadisticas()
         self.etiqueta_balance_negocio = QLabel()
         self.etiqueta_balance_negocio.setStyleSheet("font-weight: bold;")
@@ -279,8 +268,6 @@ class _PanelVistaRapida(QWidget):
         self.etiqueta_detalle_resultado.setWordWrap(True)
         layout_resultado.addWidget(self.etiqueta_detalle_resultado)
         layout_contenido.addWidget(seccion_resultado)
-
-        layout_contenido.addWidget(_separador_estadisticas())
 
         seccion_cobro, layout_cobro = _seccion_estadisticas()
         self.etiqueta_monto_restante_a_cobrar = QLabel()

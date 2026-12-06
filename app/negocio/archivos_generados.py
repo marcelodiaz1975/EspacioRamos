@@ -1030,6 +1030,65 @@ def subir_factura_maestra(conn: sqlite3.Connection, id_concepto: int, nombre_con
     return destino
 
 
+# ------------------------------------------------------------------- facturas emitidas (Facturación mensual)
+
+
+def carpeta_facturas_emitidas(conn: sqlite3.Connection, periodo: str) -> Path:
+    """"Módulo personal y familiar/Facturas emitidas/{yyyy}/{yyyy-mm}"
+    bajo la carpeta base — pedido explícito de la clienta: "agregame un
+    botón para subir un comprobante o factura, cuando lo hago levanta y
+    borra un archivo de la ruta que selecciono y lo guarda en una nueva
+    carpeta dentro de la carpeta madre de archivos... dentro de
+    'Facturas emitidas', dentro de '{yyyy}', dentro de '{yyyy-mm}'" —
+    mismo patrón de carpetas que Comprobantes de pago. La crea si hace
+    falta."""
+    anio = periodo.split("-")[0]
+    carpeta = carpeta_modulo_personal(conn, "Facturas emitidas") / anio / periodo
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def _nombre_base_factura_emitida(nombre: str, cuit: str | None) -> str:
+    cuit_plano = (cuit or "").replace("-", "").replace(" ", "")
+    texto = f"{nombre} - CUIT {cuit_plano}" if cuit_plano else nombre
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
+def ruta_factura_emitida(conn: sqlite3.Connection, periodo: str, nombre: str, cuit: str | None) -> Path | None:
+    """La factura/comprobante ya subido para esta fila de "Facturas
+    para emitir" (identificada por Nombre + CUIT, dentro del período),
+    o `None` si todavía no se subió ninguno — no persiste en la base,
+    se resuelve siempre escaneando la carpeta (mismo criterio que
+    Factura maestra/Comprobantes de pago). Nunca falla ni crea ninguna
+    carpeta de la nada."""
+    base = carpeta_base(conn)
+    if base is None:
+        return None
+    carpeta = base / SUBCARPETA_MODULO_PERSONAL / "Facturas emitidas" / periodo.split("-")[0] / periodo
+    if not carpeta.is_dir():
+        return None
+    prefijo = _nombre_base_factura_emitida(nombre, cuit)
+    return next((a for a in carpeta.iterdir() if a.is_file() and a.stem == prefijo), None)
+
+
+def subir_factura_emitida(
+    conn: sqlite3.Connection, periodo: str, nombre: str, cuit: str | None, ruta_origen: Path,
+) -> Path:
+    """Pedido explícito de la clienta — ver `carpeta_facturas_
+    emitidas`. Un único archivo por fila (mismo criterio que Factura
+    maestra: "Puedo reemplazar archivos subidos con alguno nuevo" —
+    subir uno nuevo borra el anterior, sea la extensión que sea, antes
+    de mover el nuevo)."""
+    anterior = ruta_factura_emitida(conn, periodo, nombre, cuit)
+    if anterior is not None:
+        anterior.unlink()
+    carpeta = carpeta_facturas_emitidas(conn, periodo)
+    prefijo = _nombre_base_factura_emitida(nombre, cuit)
+    destino = carpeta / f"{prefijo}{ruta_origen.suffix}"
+    shutil.move(str(ruta_origen), str(destino))
+    return destino
+
+
 # ------------------------------------------------------------------- sonidos de alerta (Configuración general)
 
 # Literal, coincide con `gui_main.categoria_sistema` — mismo criterio que

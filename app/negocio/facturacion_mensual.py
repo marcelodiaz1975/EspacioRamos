@@ -163,15 +163,20 @@ def generar_instancias_facturacion(conn: sqlite3.Connection, periodo: str) -> in
 
 @dataclass
 class FilaFacturacion:
-    """Una fila de "Listado por período" — `tipo`/`id` identifican a cuál
-    de las dos tablas pertenece (ver `facturar`/`archivar`/`deshacer`).
-    `fecha`/`importe`/`titular_cuenta_receptora` quedan en `None` para
-    una fila "auto" (no es una transferencia, ver el docstring del
-    módulo); `concepto_a_facturar` queda en `None` para una fila
-    "manual" (no tiene ese campo propio). `id` es una `list[int]` en vez
-    de un `int` solo para una fila "manual" que acumuló varios
-    movimientos del mismo CUIT/Estado (`_acumular_manuales`) — los tres
-    botones de acción despachan sobre todos los ids de la lista a la vez."""
+    """Una fila de "Facturas para emitir" (antes "Listado por período")
+    — `tipo`/`id` identifican a cuál de las dos tablas pertenece (ver
+    `facturar`/`archivar`/`deshacer`). `fecha`/`importe`/`titular_
+    cuenta_receptora` quedan en `None` para una fila "auto" (no es una
+    transferencia, ver el docstring del módulo). `id` es una
+    `list[int]` en vez de un `int` solo para una fila "manual" que
+    acumuló varios movimientos del mismo CUIT/Estado (`_acumular_
+    manuales`) — los tres botones de acción despachan sobre todos los
+    ids de la lista a la vez. `origen_tipo` queda en `None` para una
+    fila "manual" (no tiene origen propio); para una "auto" es
+    "Profesional"/"PersonaFamilia" — `campos_editables_facturacion` lo
+    usa para decidir qué campos tienen sentido editar desde "Editar"
+    (un Profesional no tiene Relación propia ni un único campo Nombre,
+    a diferencia de una PersonaFamilia)."""
 
     tipo: str  # "manual" | "auto"
     id: int | list[int]
@@ -185,15 +190,41 @@ class FilaFacturacion:
     estado: str
     motivo_archivado: str | None
     concepto_a_facturar: str | None
+    origen_tipo: str | None = None
 
 
-def _fila_desde_registro(registro: sqlite3.Row) -> FilaFacturacion:
+def _concepto_desde_origen_por_cuit(conn: sqlite3.Connection, cuit: str | None, periodo: str) -> str | None:
+    """Pedido explícito de la clienta: "quiero que los conceptos
+    cargados en las fichas de los profesionales o bien en las
+    empresas, pacientes y todo eso estén siempre disponibles en el
+    botón mas allá de que esté el check seleccionado o no de 'Incluir
+    dentro del listado de facturación'" — para una fila MANUAL (una
+    transferencia ya cargada a mano en "Transferencias recibidas", sin
+    ninguna referencia propia de vuelta a su origen), resuelve el
+    concepto buscando por CUIT contra Profesional/PersonaFamilia — ese
+    check solo gobierna si se genera una `InstanciaFacturacionMensual`
+    automática, no si el concepto en sí existe en la ficha. `periodo`
+    es el de la FILA (su propia Fecha), no el que esté mirando la
+    pantalla."""
+    if not cuit:
+        return None
+    for tabla in ("Profesional", "PersonaFamilia"):
+        origen = conn.execute(
+            f"SELECT ConceptoAFacturar FROM {tabla} WHERE CUIT = ?", (cuit,)  # noqa: S608 (tabla fija)
+        ).fetchone()
+        if origen is not None and origen["ConceptoAFacturar"]:
+            return texto_concepto_facturar(origen["ConceptoAFacturar"], periodo)
+    return None
+
+
+def _fila_desde_registro(conn: sqlite3.Connection, registro: sqlite3.Row) -> FilaFacturacion:
+    concepto = _concepto_desde_origen_por_cuit(conn, registro["CUIT"], registro["Fecha"][:7])
     return FilaFacturacion(
         tipo="manual", id=registro["IdRegistroFacturacion"], fecha=registro["Fecha"],
         nombre_completo=registro["NombreCompleto"], cuit=registro["CUIT"],
         condicion_fiscal=registro["CondicionFiscal"], relacion=registro["Relacion"],
         titular_cuenta_receptora=registro["TitularCuentaReceptora"], importe=registro["Importe"],
-        estado=registro["Estado"], motivo_archivado=registro["MotivoArchivado"], concepto_a_facturar=None,
+        estado=registro["Estado"], motivo_archivado=registro["MotivoArchivado"], concepto_a_facturar=concepto,
     )
 
 
@@ -210,7 +241,40 @@ def _fila_desde_instancia(conn: sqlite3.Connection, instancia: sqlite3.Row) -> F
         nombre_completo=nombre or "?", cuit=origen["CUIT"], condicion_fiscal=origen["CondicionFiscal"],
         relacion=relacion, titular_cuenta_receptora=None, importe=None,
         estado=instancia["Estado"], motivo_archivado=instancia["MotivoArchivado"], concepto_a_facturar=concepto,
+        origen_tipo=instancia["OrigenTipo"],
     )
+
+
+def campos_editables_facturacion(fila: FilaFacturacion) -> set[str]:
+    """Pedido explícito de la clienta ("Editar"): "se ponen todos los
+    campos a disposición para ser editados, Fecha, Nombre, CUIT,
+    Condición Fiscal, Relación (si aplica posibilidad de cambios),
+    Cuenta receptora, Importe" — qué campos tienen sentido editar
+    depende del tipo de fila:
+
+    - manual, UN SOLO registro: los siete.
+    - manual ACUMULADA (`_acumular_manuales`, varios movimientos del
+      mismo CUIT/Estado): Fecha/Titular/Importe no tienen un único
+      valor real que editar (el acumulado ya muestra la fecha más
+      reciente/titular "(varios)" si difieren/importe sumado) — solo
+      Nombre/CUIT/Condición fiscal/Relación, aplicados a TODOS los
+      movimientos agrupados (ver `editar_registro_facturacion`).
+    - auto (`InstanciaFacturacionMensual`, nunca es una transferencia
+      real): Fecha/Titular/Importe no existen en absoluto para este
+      tipo de fila. CUIT/Condición fiscal siempre aplican (escriben al
+      origen real). Relación/Nombre SOLO aplican si el origen es una
+      PersonaFamilia — un Profesional no tiene Relación propia (fija,
+      siempre "Profesional del espacio") y su Nombre se arma de tres
+      campos estructurados de su ficha, no de un único campo editable
+      acá — "si aplica posibilidad de cambios", literal del pedido."""
+    if fila.tipo == "manual":
+        if isinstance(fila.id, list):
+            return {"nombre", "cuit", "condicion_fiscal", "relacion"}
+        return {"fecha", "nombre", "cuit", "condicion_fiscal", "relacion", "titular_cuenta_receptora", "importe"}
+    campos = {"cuit", "condicion_fiscal"}
+    if fila.origen_tipo == "PersonaFamilia":
+        campos |= {"nombre", "relacion"}
+    return campos
 
 
 def _acumular_manuales(conn: sqlite3.Connection, filas: list[FilaFacturacion]) -> list[FilaFacturacion]:
@@ -238,38 +302,50 @@ def _acumular_manuales(conn: sqlite3.Connection, filas: list[FilaFacturacion]) -
         mas_reciente = max(grupo, key=lambda f: f.fecha or "")
         titulares = {f.titular_cuenta_receptora for f in grupo}
         titular = titulares.pop() if len(titulares) == 1 else "(varios)"
+        concepto = _concepto_desde_origen_por_cuit(conn, mas_reciente.cuit, (mas_reciente.fecha or "")[:7])
         resultado.append(FilaFacturacion(
             tipo="manual", id=[f.id for f in grupo], fecha=mas_reciente.fecha,
             nombre_completo=mas_reciente.nombre_completo, cuit=mas_reciente.cuit,
             condicion_fiscal=mas_reciente.condicion_fiscal, relacion=mas_reciente.relacion,
             titular_cuenta_receptora=titular, importe=sum(f.importe or 0 for f in grupo),
-            estado=mas_reciente.estado, motivo_archivado=mas_reciente.motivo_archivado, concepto_a_facturar=None,
+            estado=mas_reciente.estado, motivo_archivado=mas_reciente.motivo_archivado,
+            concepto_a_facturar=concepto,
         ))
     return resultado
 
 
 def listar_facturacion(
     conn: sqlite3.Connection, periodo: str, titular_cuenta_receptora: object | None = None,
+    *, incluir_anteriores: bool = False,
 ) -> list[FilaFacturacion]:
-    """Todo lo de "Listado por período" para este `periodo` — la carga
-    manual de "Ingreso de datos" (filtrada por `Fecha`, "yyyy-mm") más las
-    instancias automáticas ya generadas (`generar_instancias_
-    facturacion`, se asume ya corrida antes de llamar a esto — mismo
-    criterio que Control de pagos). `titular_cuenta_receptora` filtra
-    solo las filas manuales por ese valor exacto (las automáticas no
-    tienen titular propio, ver `FilaFacturacion` — quedan afuera de un
-    filtro puntual, pero se ven con el sentinel de "Todos", `None`).
-    Las filas manuales acumulables se agrupan (`_acumular_manuales`) y
-    el resultado completo queda ordenado por Fecha (más reciente
-    arriba), Titular y CUIT (`clave_orden_facturacion`) — pedido
-    explícito de la clienta."""
+    """Todo lo de "Facturas para emitir" para este `periodo` — la carga
+    manual de "Transferencias recibidas" (filtrada por `Fecha`,
+    "yyyy-mm") más las instancias automáticas ya generadas (`generar_
+    instancias_facturacion`, se asume ya corrida antes de llamar a esto
+    — mismo criterio que Control de pagos). `titular_cuenta_receptora`
+    filtra solo las filas manuales por ese valor exacto (las
+    automáticas no tienen titular propio, ver `FilaFacturacion` —
+    quedan afuera de un filtro puntual, pero se ven con el sentinel de
+    "Todos", `None`). Las filas manuales acumulables se agrupan
+    (`_acumular_manuales`) y el resultado completo queda ordenado por
+    Fecha (más reciente arriba), Titular y CUIT (`clave_orden_
+    facturacion`) — pedido explícito de la clienta.
+
+    `incluir_anteriores` (pedido explícito, check "Mostrar registros
+    anteriores"): además de este `periodo` exacto, suma las filas
+    MANUALES de cualquier período anterior (`Fecha[:7] < periodo`) —
+    solo manuales, las automáticas están atadas 1:1 a su propio período
+    por diseño (`UNIQUE (OrigenTipo, IdOrigen, Periodo)`) y no tiene
+    sentido "traer" instancias de otros períodos acá."""
     filas: list[FilaFacturacion] = []
     for registro in obtener_repositorio(conn, "RegistroFacturacionMensual").listar():
-        if registro["Fecha"][:7] != periodo:
+        periodo_registro = registro["Fecha"][:7]
+        coincide_periodo = periodo_registro == periodo or (incluir_anteriores and periodo_registro < periodo)
+        if not coincide_periodo:
             continue
         if titular_cuenta_receptora is not None and registro["TitularCuentaReceptora"] != titular_cuenta_receptora:
             continue
-        filas.append(_fila_desde_registro(registro))
+        filas.append(_fila_desde_registro(conn, registro))
     filas = _acumular_manuales(conn, filas)
     if titular_cuenta_receptora is None:
         for instancia in obtener_repositorio(conn, "InstanciaFacturacionMensual").listar(Periodo=periodo):
@@ -317,29 +393,92 @@ def deshacer(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int]) -> N
         repo.actualizar(id_uno, Estado="Pendiente", MotivoArchivado=None)
 
 
-def editar_cuit_condicion_fiscal(
-    conn: sqlite3.Connection, tipo: str, id_fila: int | list[int], *, cuit: str | None, condicion_fiscal: str | None,
-) -> None:
-    """Pedido explícito de la clienta: "la posibilidad... de editar
-    CUIT y Condición Fiscal tanto de profesionales como de otras
-    personas" desde "Listado por período". Para una fila "manual" —
-    `RegistroFacturacionMensual` TIENE sus propios CUIT/CondicionFiscal
-    (`id_fila` puede ser una lista, fila acumulada por
-    `_acumular_manuales`: se aplica a todos los movimientos agrupados).
-    Para una fila "auto" esos dos campos NO viven en
-    `InstanciaFacturacionMensual` — se resuelven en vivo contra el
-    origen (`_fila_desde_instancia`), así que edita ahí directo
-    (Profesional/PersonaFamilia, vía `OrigenTipo`/`IdOrigen` de la
-    instancia); `id_fila` nunca es una lista en este caso (una
-    instancia es siempre una fila por sí misma, nunca se acumula)."""
-    cambios = {"CUIT": cuit, "CondicionFiscal": condicion_fiscal}
+_CAMPOS_REGISTRO_MANUAL = {
+    "fecha": "Fecha", "nombre": "NombreCompleto", "cuit": "CUIT", "condicion_fiscal": "CondicionFiscal",
+    "relacion": "Relacion", "titular_cuenta_receptora": "TitularCuentaReceptora", "importe": "Importe",
+}
+
+
+def editar_registro_facturacion(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int], cambios: dict) -> None:
+    """Pedido explícito de la clienta sobre el botón "Editar" (antes
+    "Editar CUIT/C.F."): "se ponen todos los campos a disposición para
+    ser editados" — reemplaza a la vieja `editar_cuit_condicion_fiscal`
+    (que solo tocaba CUIT/Condición fiscal) con la misma idea pero
+    genérica sobre cualquier subconjunto de campos. `cambios` trae
+    SOLO las claves que la pantalla ya filtró contra `campos_editables_
+    facturacion` (no hace falta revalidar acá cuáles aplican). Para una
+    fila "manual" escribe directo en `RegistroFacturacionMensual`
+    (`id_fila` puede ser una lista, fila acumulada por `_acumular_
+    manuales`: se aplica a TODOS los movimientos agrupados). Para una
+    fila "auto" (`RegistroFacturacionMensual` no existe) escribe al
+    origen real (Profesional/PersonaFamilia, vía `OrigenTipo`/`IdOrigen`
+    de la instancia) — Nombre/Relación solo si el origen es una
+    PersonaFamilia (mismo criterio que `campos_editables_facturacion`,
+    la pantalla ya no ofrece esas claves para un Profesional, pero acá
+    se vuelve a chequear por las dudas)."""
     if tipo == "manual":
+        columnas = {
+            _CAMPOS_REGISTRO_MANUAL[clave]: valor
+            for clave, valor in cambios.items() if clave in _CAMPOS_REGISTRO_MANUAL
+        }
+        if not columnas:
+            return
         repo = _repositorio(conn, tipo)
         for id_uno in _ids(id_fila):
-            repo.actualizar(id_uno, **cambios)
+            repo.actualizar(id_uno, **columnas)
         return
     instancia = _repositorio(conn, tipo).obtener(id_fila)
     if instancia is None:
         return
     tabla, _columna_id = _TABLA_POR_ORIGEN[instancia["OrigenTipo"]]
-    obtener_repositorio(conn, tabla).actualizar(instancia["IdOrigen"], **cambios)
+    columnas = {}
+    if "cuit" in cambios:
+        columnas["CUIT"] = cambios["cuit"]
+    if "condicion_fiscal" in cambios:
+        columnas["CondicionFiscal"] = cambios["condicion_fiscal"]
+    if instancia["OrigenTipo"] == "PersonaFamilia":
+        if "relacion" in cambios:
+            columnas["Relacion"] = cambios["relacion"]
+        if "nombre" in cambios:
+            columnas["Nombre"] = cambios["nombre"]
+    if columnas:
+        obtener_repositorio(conn, tabla).actualizar(instancia["IdOrigen"], **columnas)
+
+
+def fila_facturacion_manual(conn: sqlite3.Connection, id_registro: int) -> FilaFacturacion | None:
+    """Arma una `FilaFacturacion` UNGRUPADA (nunca acumulada) para un
+    único `RegistroFacturacionMensual` por su id — la usa "Duplicar
+    registro" para abrir "Editar" sobre la fila recién duplicada sin
+    que la acumulación por CUIT/Estado (`_acumular_manuales`, pensada
+    solo para la vista agregada de "Facturas para emitir") la mezcle
+    con otro movimiento del mismo CUIT y le saque, en ese momento
+    puntual, la posibilidad de editar Fecha/Importe/Titular (que
+    `campos_editables_facturacion` restringe para una fila acumulada)."""
+    registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
+    if registro is None:
+        return None
+    return _fila_desde_registro(conn, registro)
+
+
+def duplicar_registro_manual(conn: sqlite3.Connection, id_registro: int) -> int | None:
+    """Pedido explícito de la clienta: "Duplicar registro"... "por si
+    tengo que hacer mas de una factura. Cuando duplico me genera la
+    linea y me ofrecer cargar los datos necesarios para completar el
+    registro" — copia los siete campos del registro original a uno
+    nuevo, en estado "Pendiente" (sin `MotivoArchivado`) sin importar
+    en qué estado estaba el original. La pantalla abre después el
+    diálogo "Editar" sobre el id devuelto para completar lo que haga
+    falta diferenciar (ej. un pago parcial) — solo tiene sentido para
+    una fila MANUAL de un único movimiento (la pantalla ya restringe el
+    botón a ese caso: nunca una fila acumulada, nunca una instancia
+    automática, que no tiene ningún registro propio que duplicar)."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    original = repo.obtener(id_registro)
+    if original is None:
+        return None
+    return repo.crear(
+        Fecha=original["Fecha"], NombreCompleto=original["NombreCompleto"], CUIT=original["CUIT"],
+        CondicionFiscal=original["CondicionFiscal"], Relacion=original["Relacion"],
+        TitularCuentaReceptora=original["TitularCuentaReceptora"], Importe=original["Importe"],
+        Estado="Pendiente",
+    )

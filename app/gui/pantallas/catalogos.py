@@ -631,8 +631,28 @@ def pantalla_rodados(conn: sqlite3.Connection, *, anidado: bool = False) -> Pant
     return PantallaCRUD(conn, "Rodado", "Rodados", campos, anidado=anidado, columna_prioritaria="Modelo")
 
 
+def _opciones_relacion_restringida(*valores: str):
+    """Pedido explícito de la clienta, en las cuatro pantallas de
+    catálogo de `PersonaFamilia` (ver las funciones públicas debajo):
+    "que sea la única relación seteada por defecto para evitar errores
+    en el ingreso" (Personas de la familia/Pacientes de Celeste, un solo
+    valor) / "que sean las únicas relaciones seteadas por defecto"
+    (Empresas y comercios/Obras sociales..., dos valores) — en vez de
+    ofrecer las 7 relaciones completas de "RelacionFacturacionMensual"
+    (pensada para TODO el catálogo compartido), cada pantalla restringe
+    el combo a solo las que tienen sentido ahí. Con una sola opción, un
+    alta nueva la deja sola y ya seleccionada (`_crear_entrada` de
+    `crud_generico.py` no fija ningún valor cuando `registro is None`,
+    así que el combo cae solo en su primer ítem — eso es "la única...
+    seteada por defecto")."""
+    def _opciones(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+        return [(v, v) for v in valores]
+    return _opciones
+
+
 def _pantalla_persona_familia(
-    conn: sqlite3.Connection, *, categoria: str, titulo: str, etiqueta_buscar: str, anidado: bool = False,
+    conn: sqlite3.Connection, *, categoria: str, titulo: str, etiqueta_buscar: str,
+    relaciones: tuple[str, ...], anidado: bool = False,
 ) -> PantallaCRUD:
     """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
     de personas en dos para que quede mas claro y prolijo el tema de la
@@ -647,7 +667,9 @@ def _pantalla_persona_familia(
     clienta tenga que elegirla a mano: no es un `Campo` del
     formulario). Así toda la lógica ya existente de Facturación
     mensual/Control de pagos que opera sobre `PersonaFamilia` sigue
-    funcionando igual para las cuatro, sin duplicarla."""
+    funcionando igual para las cuatro, sin duplicarla. `relaciones`
+    restringe el combo "Relación" a las que tienen sentido en esta
+    pantalla puntual (ver `_opciones_relacion_restringida`)."""
     campos = [
         Campo("Nombre", "Nombre", requerido=True),
         # Facturación mensual (pedido explícito de la clienta): "esa BD
@@ -664,7 +686,7 @@ def _pantalla_persona_familia(
         ),
         Campo(
             "Relacion", "Relación", tipo="combo",
-            opciones=opciones_lista("RelacionFacturacionMensual"), combo_editable=True,
+            opciones=_opciones_relacion_restringida(*relaciones), combo_editable=True,
         ),
         *campos_incluir_listado_facturacion(),
         # Pedido explícito de la clienta (Control de pagos): "a una
@@ -685,37 +707,60 @@ def _pantalla_persona_familia(
 
 def pantalla_personas_de_la_familia(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
     """Pedido explícito de la clienta: "A donde quedan 'Marcelo' y
-    'Celeste' vamos a dejarlo como 'Personas de la familia'"."""
+    'Celeste' vamos a dejarlo como 'Personas de la familia'" + (ronda
+    posterior) "Agregame una relación, 'Miembro de la familia' para
+    poder asignarle a Celeste y a Marcelo, y al cargar en esa solapa
+    que sea la única relación seteada por defecto"."""
     return _pantalla_persona_familia(
         conn, categoria="Personas de la familia", titulo="Personas de la familia",
-        etiqueta_buscar="Buscar persona", anidado=anidado,
+        etiqueta_buscar="Buscar persona", relaciones=("Miembro de la familia",), anidado=anidado,
     )
 
 
 def pantalla_pacientes_de_celeste(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
     """Pedido explícito de la clienta: "adonde están los pacientes de
-    Celeste otro catálogo que diga 'Pacientes de Celeste'"."""
+    Celeste otro catálogo que diga 'Pacientes de Celeste'" + (ronda
+    posterior) "que sea 'Pacientes de Celeste' la unica relación
+    seteada por defecto"."""
     return _pantalla_persona_familia(
         conn, categoria="Pacientes de Celeste", titulo="Pacientes de Celeste",
-        etiqueta_buscar="Buscar paciente", anidado=anidado,
+        etiqueta_buscar="Buscar paciente", relaciones=("Paciente de Celeste",), anidado=anidado,
     )
 
 
 def pantalla_empresas_y_comercios(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
     """Pedido explícito de la clienta: "Quiero agregar un catálogo
     llamado 'Empresas y comercios'... con el mismo diseño, campos y
-    comportamientos que el de personas también"."""
+    comportamientos que el de personas también" + (ronda posterior)
+    "que sea 'Comercio vinculado' y 'Empresa vinculada' las únicas
+    relaciones seteadas por defecto"."""
     return _pantalla_persona_familia(
         conn, categoria="Empresas y comercios", titulo="Empresas y comercios",
-        etiqueta_buscar="Buscar empresa o comercio", anidado=anidado,
+        etiqueta_buscar="Buscar empresa o comercio",
+        relaciones=("Empresa vinculada", "Comercio vinculado"), anidado=anidado,
     )
 
 
 def pantalla_obras_sociales_y_prepagas(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
     """Pedido explícito de la clienta: "y otro que diga 'Obras sociales
     y prepagas'... con el mismo diseño, campos y comportamientos que el
-    de personas también"."""
+    de personas también". Ronda posterior: renombrada a "Obras
+    sociales, prepagas y equipos terapéuticos" (solo el título visible
+    de la pantalla — la `Categoria` interna en `PersonaFamilia` se deja
+    "Obras sociales y prepagas" sin tocar, mismo criterio que cualquier
+    renombre de este sistema: cambia el texto, no la clave que lo
+    gobierna). El pedido sobre las relaciones por defecto de esta
+    pantalla llegó con el mismo texto literal que el de "Empresas y
+    comercios" ('Comercio vinculado'/'Empresa vinculada') — se
+    interpreta como un error de tipeo (copiado de la pregunta anterior)
+    y se usan en cambio las dos relaciones que ya existían para este
+    catálogo desde que se creó ("Obra social vinculada a Celeste"/
+    "Prepaga vinculada a Celeste", ver el pedido original de "Nuevos
+    catálogos..." en CLAUDE.md) — confirmado contra la base real de la
+    clienta: "Obra social vinculada a Celeste" ya está en uso ahí, en
+    esta misma categoría."""
     return _pantalla_persona_familia(
-        conn, categoria="Obras sociales y prepagas", titulo="Obras sociales y prepagas",
-        etiqueta_buscar="Buscar obra social o prepaga", anidado=anidado,
+        conn, categoria="Obras sociales y prepagas", titulo="Obras sociales, prepagas y equipos terapéuticos",
+        etiqueta_buscar="Buscar obra social, prepaga o equipo terapéutico",
+        relaciones=("Obra social vinculada a Celeste", "Prepaga vinculada a Celeste"), anidado=anidado,
     )

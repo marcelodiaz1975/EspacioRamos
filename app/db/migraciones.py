@@ -1033,6 +1033,53 @@ def _clasificar_categoria_persona_familia(conn: sqlite3.Connection) -> None:
     )
 
 
+def _agregar_relacion_miembro_de_la_familia(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: "Agregame una relación, 'Miembro
+    de la familia' para poder asignarle a Celeste y a Marcelo". El
+    valor en sí llega solo a una base ya sembrada vía `_precargar_
+    listas_control_pagos` (que corre ANTES acá abajo y ya itera
+    `LISTAS_EDITABLES["RelacionFacturacionMensual"]` de `seed.py`, que
+    ahora lo incluye) — no hace falta ningún INSERT acá (repetirlo
+    reproduciría el bug ya documentado en esa función: insertar en
+    `ListasEditables` durante el armado de una base NUEVA, antes de
+    `sembrar_valores_por_defecto`, haría que `sembrar_listas_editables`
+    se salte TODOS los demás tipos por no encontrar la tabla
+    completamente vacía). Acá solo queda reclasificar cualquier
+    `PersonaFamilia` de la categoría "Personas de la familia" que NO
+    tenga ya esta Relación (ej. "Profesional del espacio", valor
+    heredado de antes de que existiera esta Relación propia — Marcelo/
+    Celeste en la base real de la clienta) — "al cargar en esa solapa
+    que sea la única relación seteada por defecto para evitar errores
+    en el ingreso" vale también para lo ya cargado, no solo lo nuevo.
+    Idempotente: una vez reclasificada, el UPDATE no vuelve a encontrar
+    nada que cambiar."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'").fetchone():
+        conn.execute(
+            "UPDATE PersonaFamilia SET Relacion = 'Miembro de la familia' "
+            "WHERE Categoria = 'Personas de la familia' AND Relacion IS NOT 'Miembro de la familia'"
+        )
+
+
+def _fijar_periodo_a_listar_anterior_para_todos(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: "Por defecto, arrancamos con
+    todos los períodos a facturar seteados en el período anterior, los
+    check de todos los profesionales, pacientes, personas, empresas,
+    etc de 'Incluir dentro del listado de facturación' deshabilitados"
+    — SOLO toca `PeriodoAListar` (a 'Anterior', para TODO Profesional y
+    TODA PersonaFamilia, sin importar categoría/estado); el check
+    `IncluirListadoFacturacion` NO se toca acá (queda como esté, que es
+    `0` para todos en la base real de la clienta — confirmado antes de
+    escribir esto) ya que la clienta pidió explícitamente lo contrario
+    de precargarlo tildado para nadie. Probado contra una copia de la
+    base real de la clienta (adjuntada para esta ronda) antes de darla
+    por buena. No hace falta ningún chequeo de idempotencia especial:
+    pisar 'Anterior' con 'Anterior' de nuevo no cambia nada."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Profesional'").fetchone():
+        conn.execute("UPDATE Profesional SET PeriodoAListar = 'Anterior'")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'").fetchone():
+        conn.execute("UPDATE PersonaFamilia SET PeriodoAListar = 'Anterior'")
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1076,4 +1123,6 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _formatear_cuits_con_guiones(conn)
     _marcar_personas_ya_afectadas_como_disponibles(conn)
     _clasificar_categoria_persona_familia(conn)
+    _agregar_relacion_miembro_de_la_familia(conn)
+    _fijar_periodo_a_listar_anterior_para_todos(conn)
     conn.commit()

@@ -41,8 +41,10 @@ from app.negocio.archivos_generados import (
     renombrar_carpeta_imagenes_unidad,
     renombrar_carpeta_profesional,
     resincronizar_carpetas_imagenes,
+    ruta_factura_emitida,
     ruta_factura_maestra,
     subir_comprobante_pago,
+    subir_factura_emitida,
     subir_factura_maestra,
     subir_sonido_evento,
     vaciar_carpeta,
@@ -1172,6 +1174,52 @@ def test_dos_conceptos_con_el_mismo_nombre_no_comparten_factura_maestra(conn, tm
     assert destino_1.exists() and destino_2.exists()
     assert ruta_factura_maestra(conn, 1, "Luz") == destino_1
     assert ruta_factura_maestra(conn, 2, "Luz") == destino_2
+
+
+# ---------------------------------------------------------------------- facturas emitidas (Facturación mensual)
+
+
+def test_ruta_factura_emitida_sin_carpeta_base_devuelve_none(conn):
+    assert ruta_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9") is None
+
+
+def test_ruta_factura_emitida_sin_nada_subido_devuelve_none(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert ruta_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9") is None
+
+
+def test_subir_factura_emitida_y_leerla(conn, tmp_path):
+    """Pedido explícito de la clienta: "agregame un botón para subir un
+    comprobante o factura, cuando lo hago levanta y borra un archivo de
+    la ruta que selecciono y lo guarda en una nueva carpeta dentro de
+    la carpeta madre de archivos, adentro de 'Módulo personal y
+    familiar', dentro de 'Facturas emitidas', dentro de '{yyyy}',
+    dentro de '{yyyy-mm}'"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "factura.pdf"
+    origen.write_text("x")
+
+    destino = subir_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9", origen)
+
+    assert destino.name == "Juan Pérez - CUIT 20123456789.pdf"
+    assert destino.parent == carpeta_modulo_personal(conn, "Facturas emitidas") / "2026" / "2026-11"
+    assert not origen.exists()
+    assert ruta_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9") == destino
+
+
+def test_subir_factura_emitida_reemplaza_la_anterior(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "factura.pdf"
+    origen_1.write_text("x")
+    primera = subir_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9", origen_1)
+
+    origen_2 = tmp_path / "factura.jpg"
+    origen_2.write_text("x")
+    segunda = subir_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9", origen_2)
+
+    assert not primera.exists()
+    assert segunda.suffix == ".jpg"
+    assert ruta_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9") == segunda
 
 
 # ------------------------------------------------------------------ sonidos de alerta

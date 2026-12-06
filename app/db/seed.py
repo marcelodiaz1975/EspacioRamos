@@ -285,10 +285,14 @@ LISTAS_EDITABLES = {
     # y comercios"/"Obras sociales y prepagas": "Se agregan cuatro
     # nuevas relaciones, 'Empresa vinculada', 'Comercio vinculado',
     # 'Obra social vinculada a Celeste', 'Prepaga vinculada a Celeste'".
+    # Pedido explícito de la clienta, al agregar la Relación "para poder
+    # asignarle a Celeste y a Marcelo" en "Personas de la familia":
+    # "Miembro de la familia".
     "RelacionFacturacionMensual": [
         "Profesional del espacio", "Paciente de Celeste",
         "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+        "Miembro de la familia",
     ],
 }
 

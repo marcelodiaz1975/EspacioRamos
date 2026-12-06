@@ -27,10 +27,14 @@ def _sin_dialogos_modales(monkeypatch):
 
 
 def test_pantalla_tiene_dos_solapas_en_el_orden_esperado(qtbot, conn):
+    """Pedido explícito de la clienta: "Le cambiamos el nombre a
+    'Facturas para emitir', y la ponemos en primer lugar en el
+    formulario" + "Cambiale el nombre a la solapa, que diga
+    'Transferencias recibidas'"."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
-        "Ingreso de datos", "Listado por período",
+        "Facturas para emitir", "Transferencias recibidas",
     ]
 
 
@@ -42,8 +46,9 @@ def test_agregar_a_base_queda_debajo_del_combo_de_busqueda(qtbot, conn):
     fila)."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     assert panel.boton_agregar_a_base.y() > panel.combo_busqueda.y()
 
@@ -55,8 +60,9 @@ def test_agregar_y_editar_de_base_quedan_a_la_misma_altura_mitad_y_mitad(qtbot, 
     margen derecho agregá otro que diga 'Editar de la base'"."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     assert panel.boton_agregar_a_base.text() == "Agregar a la base"
     assert panel.boton_editar_de_base.text() == "Editar de la base"
@@ -71,8 +77,9 @@ def test_tabla_de_ingreso_de_datos_queda_a_la_derecha_del_formulario(qtbot, conn
     formulario)."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     assert panel.tabla.x() > panel.combo_busqueda.x() + panel.combo_busqueda.width()
     assert panel.tabla.y() <= panel.combo_busqueda.y()
@@ -273,9 +280,10 @@ def test_crear_devuelve_el_foco_al_combo_de_busqueda(qtbot, conn):
     """Pedido explícito de la clienta: "Cuando creo un registro quiero
     que luego vuelva el foco al inicio de la cadena"."""
     pantalla = PantallaFacturacionMensual(conn)
-    pantalla.show()
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
     panel.campo_nombre.setText("Juan Pérez")
     panel.spin_importe.setValue(1000)
 
@@ -432,8 +440,9 @@ def test_editar_y_eliminar_registro_quedan_a_la_misma_altura_mitad_y_mitad(qtbot
     base'"."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     assert panel.boton_guardar_edicion.y() == panel.boton_eliminar.y()
     assert panel.boton_eliminar.x() > panel.boton_guardar_edicion.x()
@@ -441,19 +450,27 @@ def test_editar_y_eliminar_registro_quedan_a_la_misma_altura_mitad_y_mitad(qtbot
     assert panel.boton_guardar_edicion.width() < panel.boton_crear.width()
 
 
-def test_filtro_cuit_y_periodo_quedan_en_la_misma_fila_mitad_y_mitad(qtbot, conn):
-    """Pedido explícito de la clienta: "Filtrar por CUIT que ocupe
-    media columna también, y en la misma linea a la derecha reubicame
-    al lado el filtro de Período"."""
+def test_filtros_de_ingreso_de_datos_tienen_todos_el_mismo_ancho_apilados(qtbot, conn):
+    """Pedido explícito de la clienta: "Dale el ancho del cuadro de
+    filtro 'Filtrar por nombre' a los cuadros 'Filtrar por CUIT',
+    'Filtrar por período' y 'Filtrar por cuenta receptora'" — reemplaza
+    al pedido de una ronda anterior que los fusionaba a media columna
+    en una sola fila (CUIT+Período); ahora los cuatro quedan del mismo
+    ancho, uno debajo del otro."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
-    assert panel.filtro_cuit.y() == panel.filtro_periodo.y()
-    assert panel.filtro_periodo.x() > panel.filtro_cuit.x()
-    assert panel.filtro_cuit.width() == panel.filtro_periodo.width()
-    assert panel.filtro_cuit.width() < panel.filtro_nombre.width()
+    anchos = {
+        panel.filtro_nombre.width(), panel.filtro_cuit.width(),
+        panel.filtro_periodo.width(), panel.filtro_titular.width(),
+    }
+    assert len(anchos) == 1
+    assert panel.filtro_cuit.y() > panel.filtro_nombre.y()
+    assert panel.filtro_periodo.y() > panel.filtro_cuit.y()
+    assert panel.filtro_titular.y() > panel.filtro_periodo.y()
 
 
 def test_filtro_titular_queda_debajo_de_cuit_y_periodo(qtbot, conn):
@@ -461,8 +478,9 @@ def test_filtro_titular_queda_debajo_de_cuit_y_periodo(qtbot, conn):
     cuarto filtro por Cuenta receptora"."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     assert panel.filtro_titular.y() > panel.filtro_cuit.y()
     assert [panel.filtro_titular.itemText(i) for i in range(panel.filtro_titular.count())][0] == "Todos"
@@ -498,14 +516,15 @@ def test_botones_de_ingreso_de_datos_mas_bajos_y_crear_alinea_con_eliminar(qtbot
     botón inferior 'Eliminar registro'"."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    pantalla.show()
     panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
 
     for boton in (
         panel.boton_agregar_a_base, panel.boton_editar_de_base, panel.boton_crear,
         panel.boton_guardar_edicion, panel.boton_eliminar,
     ):
-        assert 35 <= boton.height() <= 37  # ~18%: 44px default -> 36px
+        assert 29 <= boton.height() <= 31  # 36px -> 30px, achicado de nuevo para los filtros anchos
 
     assert panel.boton_crear.x() + panel.boton_crear.width() == panel.boton_eliminar.x() + panel.boton_eliminar.width()
 
@@ -1004,12 +1023,146 @@ def test_boton_concepto_copia_el_texto_resuelto_de_la_fila_automatica(qtbot, con
     assert QGuiApplication.clipboard().text() == f"Servicios profesionales período {mes}-{anio}"
 
 
-def test_boton_editar_cuit_condicion_fiscal_actualiza_una_fila_manual(qtbot, conn, monkeypatch):
-    """Pedido explícito de la clienta: "Me gustaría tener la
-    posibilidad desde esa solapa también de editar CUIT y Condición
-    Fiscal tanto de profesionales como de otras personas... dentro de
-    los mismos registros"."""
-    from app.gui.pantallas.facturacion_mensual import _DialogoEditarCuitCondicionFiscal
+def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
+    """Pedido explícito de la clienta: "Cambiamos el orden de los
+    botones al final de cada registro. 'Editar' primero, 'Facturado'
+    segundo, 'Archivar' tercero, Flecha Deshacer cuarto, '{ícono}CUIT'
+    quinto, '{ícono}Concepto' sexto"."""
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo_actual(conn)}-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    textos = [
+        panel.tabla.cellWidget(0, col).text()
+        for col in (
+            panel._COL_EDITAR, panel._COL_FACTURADO, panel._COL_ARCHIVAR, panel._COL_DESHACER,
+            panel._COL_CUIT_BOTON, panel._COL_CONCEPTO,
+        )
+    ]
+    assert textos == ["Editar", "Facturado", "Archivar", "↩", "📋 CUIT", "📋 Concepto"]
+
+
+def test_check_mostrar_registros_anteriores_por_defecto_destildado(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.check_mostrar_anteriores.isChecked() is False
+
+
+def test_check_mostrar_registros_anteriores_trae_periodos_previos(qtbot, conn):
+    """Pedido explícito de la clienta: "Si está seleccionado, muestra
+    en la tabla los registros anteriores al período seleccionado; si no
+    esta seleccionado solo muestra desde el período seleccionado en
+    adelante"."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-10-05", NombreCompleto="Registro viejo", Importe=500)
+    repo.crear(Fecha="2026-11-05", NombreCompleto="Registro del período", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+
+    assert {f.nombre_completo for f in panel._filas} == {"Registro del período"}
+
+    panel.check_mostrar_anteriores.setChecked(True)
+
+    assert {f.nombre_completo for f in panel._filas} == {"Registro viejo", "Registro del período"}
+
+
+def test_f5_resetea_el_check_mostrar_registros_anteriores(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.check_mostrar_anteriores.setChecked(True)
+
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    assert panel.check_mostrar_anteriores.isChecked() is False
+
+
+def test_seleccionar_una_fila_entera_habilita_duplicar_registro(qtbot, conn):
+    """Pedido explícito de la clienta: "Recordá que al seleccionar
+    algo de la tabla aplica no a la celda sino al registro entero"."""
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo_actual(conn)}-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.boton_duplicar.isEnabled() is False
+
+    panel.tabla.selectRow(0)
+
+    assert panel.boton_duplicar.isEnabled() is True
+
+
+def test_duplicar_registro_deshabilitado_para_fila_automatica(qtbot, conn):
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+
+    panel.tabla.selectRow(0)
+
+    assert panel.boton_duplicar.isEnabled() is False
+
+
+def test_duplicar_registro_crea_copia_y_abre_editar(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Cuando duplico me genera la
+    linea y me ofrecer cargar los datos necesarios para completar el
+    registro"."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
+
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_original = repo.crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel.tabla.selectRow(0)
+
+    dialogos_abiertos = []
+
+    def _cargar_importe(self, *a, **k):
+        dialogos_abiertos.append(self)
+        self.spin_importe.setValue(500)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoEditarRegistroFacturacion, "exec", _cargar_importe)
+
+    panel._duplicar_registro()
+
+    assert len(dialogos_abiertos) == 1
+    registros = repo.listar()
+    assert len(registros) == 2
+    nuevo = next(r for r in registros if r["IdRegistroFacturacion"] != id_original)
+    assert nuevo["NombreCompleto"] == "Juan Pérez"
+    assert nuevo["Importe"] == 500  # el valor cargado en "Editar" tras duplicar
+
+
+def test_duplicar_registro_sin_seleccion_no_hace_nada(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._duplicar_registro()  # no debe romper sin ninguna fila seleccionada
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_boton_editar_actualiza_una_fila_manual(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "al presionarlo primero quiero
+    que me habilite la posibilidad de editar cualquier dato"."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
 
     periodo = periodo_actual(conn)
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
@@ -1022,18 +1175,20 @@ def test_boton_editar_cuit_condicion_fiscal_actualiza_una_fila_manual(qtbot, con
     def _carga_datos(self, *a, **k):
         self.campo_cuit.setText("20-12345678-9")
         self.combo_condicion_fiscal.setCurrentText("Monotributo")
+        self.spin_importe.setValue(5000)
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(_DialogoEditarCuitCondicionFiscal, "exec", _carga_datos)
-    panel._editar_cuit_condicion_fiscal(panel._filas[0])
+    monkeypatch.setattr(_DialogoEditarRegistroFacturacion, "exec", _carga_datos)
+    panel._editar_registro(panel._filas[0])
 
     registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
     assert registro["CUIT"] == "20-12345678-9"
     assert registro["CondicionFiscal"] == "Monotributo"
+    assert registro["Importe"] == 5000
 
 
-def test_boton_editar_cuit_condicion_fiscal_de_fila_automatica_edita_el_profesional(qtbot, conn, monkeypatch):
-    from app.gui.pantallas.facturacion_mensual import _DialogoEditarCuitCondicionFiscal
+def test_boton_editar_de_fila_automatica_edita_el_profesional(qtbot, conn, monkeypatch):
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
 
     id_profesional = obtener_repositorio(conn, "Profesional").crear(
         CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
@@ -1047,11 +1202,89 @@ def test_boton_editar_cuit_condicion_fiscal_de_fila_automatica_edita_el_profesio
         self.campo_cuit.setText("27-36070691-0")
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(_DialogoEditarCuitCondicionFiscal, "exec", _carga_datos)
-    panel._editar_cuit_condicion_fiscal(panel._filas[0])
+    monkeypatch.setattr(_DialogoEditarRegistroFacturacion, "exec", _carga_datos)
+    panel._editar_registro(panel._filas[0])
 
     profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
     assert profesional["CUIT"] == "27-36070691-0"
+
+
+def test_dialogo_editar_deshabilita_campos_que_no_aplican_para_profesional(qtbot, conn):
+    """Pedido explícito de la clienta: "Relación (si aplica posibilidad
+    de cambios)" — un Profesional no tiene Relación ni un único campo
+    Nombre editables (ni Fecha/Titular/Importe, que no existen para una
+    fila automática)."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
+
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+    fila = panel._filas[0]
+
+    dialogo = _DialogoEditarRegistroFacturacion(conn, fila, periodo_actual(conn), parent=panel)
+
+    assert dialogo.campo_cuit.isEnabled() is True
+    assert dialogo.combo_condicion_fiscal.isEnabled() is True
+    assert dialogo.campo_nombre.isEnabled() is False
+    assert dialogo.combo_relacion.isEnabled() is False
+    assert dialogo.campo_fecha.isEnabled() is False
+    assert dialogo.combo_titular.isEnabled() is False
+    assert dialogo.spin_importe.isEnabled() is False
+
+
+def test_dialogo_editar_habilita_todo_para_una_fila_manual_simple(qtbot, conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel.actualizar()
+    fila = panel._filas[0]
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
+    dialogo = _DialogoEditarRegistroFacturacion(conn, fila, "2026-11", parent=panel)
+
+    for campo in (
+        dialogo.campo_fecha, dialogo.campo_nombre, dialogo.campo_cuit, dialogo.combo_condicion_fiscal,
+        dialogo.combo_relacion, dialogo.combo_titular, dialogo.spin_importe,
+    ):
+        assert campo.isEnabled() is True
+
+
+def test_dialogo_editar_subir_factura_mueve_el_archivo(qtbot, conn, tmp_path, monkeypatch):
+    """Pedido explícito de la clienta: "Dentro del cuadro de diálogo
+    que abre al poner editar registro agregame un botón para subir un
+    comprobante o factura, cuando lo hago levanta y borra un archivo de
+    la ruta que selecciono y lo guarda en una nueva carpeta..."."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
+    from PySide6.QtWidgets import QFileDialog
+
+    obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
+    origen = tmp_path / "factura.pdf"
+    origen.write_text("x")
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel.actualizar()
+    fila = panel._filas[0]
+
+    dialogo = _DialogoEditarRegistroFacturacion(conn, fila, "2026-11", parent=panel)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: avisos.append(a) or None))
+
+    dialogo._subir_factura()
+
+    assert not origen.exists()
+    assert any("Juan Pérez" in str(a) for a in avisos)
 
 
 def test_exportar_pdf_genera_archivo_en_la_carpeta_de_la_seccion(qtbot, conn, tmp_path):

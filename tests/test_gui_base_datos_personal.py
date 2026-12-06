@@ -42,7 +42,7 @@ def test_tiene_formato_solapa_con_las_seis_pestanas_en_orden(qtbot, conn):
     assert solapas is not None
     assert [solapas.tabText(i) for i in range(solapas.count())] == [
         "Inmuebles personales", "Rodados", "Personas de la familia", "Pacientes de Celeste",
-        "Empresas y comercios", "Obras sociales y prepagas",
+        "Empresas y comercios", "Obras sociales, prepagas y equipos terapéuticos",
     ]
 
 

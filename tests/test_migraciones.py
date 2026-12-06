@@ -931,10 +931,11 @@ def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembr
     # Valores de la ronda original de "Facturación mensual" + los cuatro
     # agregados después para "Empresas y comercios"/"Obras sociales y
     # prepagas" (ver test_aplicar_migraciones_agrega_las_cuatro_
-    # relaciones_nuevas_a_base_ya_sembrada, mismo mecanismo genérico).
+    # relaciones_nuevas_a_base_ya_sembrada, mismo mecanismo genérico) +
+    # "Miembro de la familia" (ronda de "Personas de la familia").
     assert valores == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
-        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
     }
     conn.close()
 
@@ -1325,7 +1326,7 @@ def test_aplicar_migraciones_renombra_relacion_paciente_de_celeste_en_base_vieja
     }
     assert valores_lista == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
-        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
+        "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
     }
     persona = conn.execute("SELECT Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,)).fetchone()
     assert persona["Relacion"] == "Paciente de Celeste"
