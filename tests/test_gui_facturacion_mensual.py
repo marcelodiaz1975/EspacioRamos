@@ -491,6 +491,160 @@ def test_filtro_titular_oculta_filas_que_no_coinciden(qtbot, conn):
     assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
 
 
+def test_botones_de_ingreso_de_datos_mas_bajos_y_crear_alinea_con_eliminar(qtbot, conn):
+    """Pedidos explícitos de la clienta: "Reducí un poquito, un 15% o
+    20%, el alto de los 5 botones" y "Estirá un poco hacia la derecha
+    el botón 'Crear' para que termine a la misma altura [ancho] que el
+    botón inferior 'Eliminar registro'"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    panel = pantalla.panel_ingreso_datos
+
+    for boton in (
+        panel.boton_agregar_a_base, panel.boton_editar_de_base, panel.boton_crear,
+        panel.boton_guardar_edicion, panel.boton_eliminar,
+    ):
+        assert 35 <= boton.height() <= 37  # ~18%: 44px default -> 36px
+
+    assert panel.boton_crear.x() + panel.boton_crear.width() == panel.boton_eliminar.x() + panel.boton_eliminar.width()
+
+
+def test_filtros_cuit_periodo_nombre_titular_mantienen_el_mismo_alto(qtbot, conn):
+    """Pedido explícito de la clienta: "dejá el alto de los filtros
+    'Filtrar por CUIT' y 'Filtrar por período' [igual] que los filtros
+    'Filtrar por nombre' y 'Filtrar por cuenta receptora'" — ya eran
+    iguales antes de achicar los botones, tienen que seguir siéndolo."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    alturas = {
+        panel.filtro_nombre.height(), panel.filtro_cuit.height(),
+        panel.filtro_periodo.height(), panel.filtro_titular.height(),
+    }
+    assert len(alturas) == 1
+
+
+def test_titular_cuenta_receptora_se_mantiene_despues_de_crear(qtbot, conn):
+    """Pedido explícito de la clienta: "Al igual que la fecha, una vez
+    cargado un registro tiene que retener la última cuenta receptora
+    para que quede precargada para la próxima carga que se haga"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.spin_importe.setValue(1000)
+    panel.combo_titular.setCurrentText("Celeste - CA Banco Macro")
+
+    panel._crear()
+
+    assert panel.combo_titular.currentText() == "Celeste - CA Banco Macro"
+
+
+def test_reingresar_a_ingreso_de_datos_refresca_el_buscador(qtbot, conn):
+    """Bug real reportado por la clienta: "Cargué una Obra Social en la
+    BD y recién la pude ver cuando sali y volví a entrar al sistema...
+    Lo mismo con una paciente de Celeste" — agregar una PersonaFamilia
+    nueva desde otra pantalla (Base de datos) tiene que reflejarse acá
+    con solo reingresar a la solapa, sin reiniciar el programa."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    assert panel.combo_busqueda.findText("Nueva Obra Social - CUIT") == -1
+
+    obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Nueva Obra Social", Categoria="Obras sociales y prepagas",
+    )
+    panel.showEvent(None)
+
+    assert panel.combo_busqueda.findText("Nueva Obra Social") >= 0
+
+
+def test_reingresar_a_ingreso_de_datos_preserva_la_seleccion_vigente(qtbot, conn):
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", CUIT="27-36070691-0",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Gómez - CUIT 27360706910")
+    assert indice >= 0
+    panel.combo_busqueda.setCurrentIndex(indice)
+
+    panel.showEvent(None)
+
+    assert panel.combo_busqueda.currentText() == "Gómez - CUIT 27360706910"
+
+
+def test_agregar_a_base_muestra_alerta_de_exito(qtbot, conn, monkeypatch):
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    def _carga_nombre(self, *a, **k):
+        self.campo_nombre.setText("Obra Social Nueva")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _carga_nombre)
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: avisos.append(a) or None))
+
+    panel._agregar_a_base()
+
+    assert any("éxito" in a[-1].lower() for a in avisos)
+
+
+def test_listado_por_periodo_filtro_de_nombre_oculta_filas_que_no_coinciden(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregar el filtro por nombre
+    también" en "Listado por período"."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    periodo = periodo_actual(conn)
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", Importe=1000)
+    repo.crear(Fecha=f"{periodo}-06", NombreCompleto="Ana López", Importe=1000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+
+    panel.filtro_nombre.setText("juan")  # sin distinguir mayúsculas/acentos
+
+    visibles = [not panel.tabla.isRowHidden(f) for f in range(panel.tabla.rowCount())]
+    assert visibles.count(True) == 1
+    assert panel.tabla.item(visibles.index(True), panel._COL_NOMBRE).text() == "Juan Pérez"
+
+
+def test_listado_por_periodo_f5_resetea_tambien_el_filtro_de_nombre(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.filtro_nombre.setText("algo")
+
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    assert panel.filtro_nombre.text() == ""
+
+
+def test_listado_por_periodo_filtros_quedan_en_el_orden_pedido(qtbot, conn):
+    """Pedido explícito de la clienta: "El orden de los filtros que
+    quede como en la otra solapa, Nombre, CUIT, Período, Cuenta
+    receptora y luego el botón de 'Exportar a PDF'"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
+
+    orden_esperado = [
+        panel.filtro_nombre, panel.filtro_cuit, panel.combo_periodo, panel.combo_titular, panel.boton_exportar_pdf,
+    ]
+    for anterior, siguiente in zip(orden_esperado, orden_esperado[1:]):
+        assert anterior.x() < siguiente.x()
+
+
 def test_crear_sin_nombre_no_crea_nada(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)

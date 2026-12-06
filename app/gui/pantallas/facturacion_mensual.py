@@ -101,7 +101,16 @@ _ESTILO_BOTON_MEDIA_COLUMNA = "QPushButton#botonSecundario { padding: 8px 6px; }
 # con lugar de sobra; los botones de acción suben de alto (33px default
 # de `botonPrimario`/`botonSecundario`) para aprovecharlo — mismo
 # criterio que `_ALTO_BOTON_BUSCAR` de Placas.
-_ALTO_BOTON_INGRESO = 44
+#
+# Ajuste posterior, también pedido explícito: "Reducí un poquito, un
+# 15% o 20%, el alto de los 5 botones... sin cambiar la posición de
+# los mismos como para que haya mas separación entre los elementos" —
+# 44 baja a 36 (18%, dentro del rango pedido); el espacio que se gana
+# se reparte como separación extra alrededor de los grupos de botones
+# (`_ESPACIADO_EXTRA_INGRESO`, más abajo), no como un alto mayor de
+# campo en ningún otro control.
+_ALTO_BOTON_INGRESO = 36
+_ESPACIADO_EXTRA_INGRESO = 6
 
 # Sentinel para "Todos" en el filtro de Titular (ver "Filtros que solo
 # afectan la visualización" en CLAUDE.md) — no se usa `None`, que es un
@@ -320,6 +329,7 @@ class _PanelIngresoDatos(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self._repoblar_busqueda()
         self.combo_busqueda.setFocus()
 
     def _armar_ui(self) -> None:
@@ -373,6 +383,7 @@ class _PanelIngresoDatos(QWidget):
         self.boton_editar_de_base.clicked.connect(self._editar_de_base)
         fila_base.addWidget(self.boton_editar_de_base)
         layout.addLayout(fila_base)
+        layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
 
         layout.addWidget(_titulo_campo("Fecha"))
         self.campo_fecha = _campo_fecha_transferencia(self.conn)
@@ -426,10 +437,20 @@ class _PanelIngresoDatos(QWidget):
 
         self.boton_crear = QPushButton("Crear")
         self.boton_crear.setObjectName("botonPrimario")
-        self.boton_crear.setFixedWidth(_ANCHO_CAMPO)
+        # Pedido explícito de la clienta: "Estirá un poco hacia la
+        # derecha el botón 'Crear' para que termine a la misma altura
+        # [ancho] que el botón inferior 'Eliminar registro'" — medido
+        # contra la fila de Editar/Eliminar registro: esa fila (un
+        # `QHBoxLayout` anidado) termina 20px más a la derecha que un
+        # botón de `_ANCHO_CAMPO` agregado directo a la columna (mismo
+        # desfasaje que ya tenía la fila de Agregar/Editar a la base,
+        # nunca corregido porque esos dos no tienen ningún botón de
+        # ancho completo al lado para comparar).
+        self.boton_crear.setFixedWidth(_ANCHO_CAMPO + 20)
         self.boton_crear.setFixedHeight(_ALTO_BOTON_INGRESO)
         self.boton_crear.clicked.connect(self._crear)
         layout.addWidget(self.boton_crear)
+        layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
 
         # Pedido explícito de la clienta: "los botones de 'Editar
         # registro' y 'Eliminar registro' ponémelos a la par ocupando
@@ -454,6 +475,7 @@ class _PanelIngresoDatos(QWidget):
         self.boton_eliminar.clicked.connect(self._eliminar)
         fila_editar_eliminar.addWidget(self.boton_eliminar)
         layout.addLayout(fila_editar_eliminar)
+        layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
 
         # Pedido explícito de la clienta: "Agregame tres filtros abajo
         # de los botones, Nombre, Cuit, Período" — filtros que solo
@@ -583,6 +605,7 @@ class _PanelIngresoDatos(QWidget):
         if dialogo.exec() == QDialog.DialogCode.Accepted:
             dialogo.guardar()
             self._repoblar_busqueda()
+            QMessageBox.information(self, "Agregar a la base", "Persona agregada con éxito.")
 
     def _editar_de_base(self) -> None:
         """Pedido explícito de la clienta: "Ese botón edita en una
@@ -620,24 +643,40 @@ class _PanelIngresoDatos(QWidget):
             QMessageBox.information(self, "Editar de la base", "Persona actualizada con éxito.")
 
     def _repoblar_busqueda(self) -> None:
+        """Bug real reportado por la clienta: "Cargué una Obra Social
+        en la BD y recién la pude ver cuando sali y volví a entrar al
+        sistema... Lo mismo con una paciente de Celeste" — un registro
+        nuevo agregado desde "Base de datos" (otra pantalla) no
+        aparecía acá hasta reiniciar TODO el programa. Se llama también
+        desde `showEvent` (mismo bug y mismo criterio que `_cargar_
+        combo_profesional_filtro`/`_cargar_combo_profesional_imprimir`
+        de Placas), preservando la selección vigente — `findData(...)`
+        no sirve acá (ver `_editar_de_base`): comparación manual."""
+        dato_actual = self.combo_busqueda.currentData()
         self.combo_busqueda.blockSignals(True)
         self.combo_busqueda.clear()
         for valor, etiqueta in _opciones_busqueda(self.conn):
             self.combo_busqueda.addItem(etiqueta, valor)
+        indice = next(
+            (i for i in range(self.combo_busqueda.count()) if self.combo_busqueda.itemData(i) == dato_actual), 0,
+        )
+        self.combo_busqueda.setCurrentIndex(indice)
         self.combo_busqueda.blockSignals(False)
 
     def _limpiar_formulario(self) -> None:
         # Pedido explícito de la clienta: la Fecha NO se limpia acá —
         # "quiero que esa fecha quede por defecto seleccionada en ese
         # campo para la carga del próximo ítem" — queda con el último
-        # valor elegido para el próximo registro.
+        # valor elegido para el próximo registro. Mismo criterio para
+        # Titular cuenta receptora ("Al igual que la fecha, una vez
+        # cargado un registro tiene que retener la última cuenta
+        # receptora para que quede precargada para la próxima carga").
         self._id_seleccionado = None
         self._origen_precargado = None
         self.campo_nombre.clear()
         self.campo_cuit.clear()
         self.combo_condicion_fiscal.setCurrentText("")
         self.combo_relacion.setCurrentText("")
-        self.combo_titular.setCurrentText("")
         self.spin_importe.setValue(0)
         self.tabla.clearSelection()
         self._actualizar_botones()
@@ -842,10 +881,33 @@ class _PanelListadoPorPeriodo(QWidget):
     def _armar_ui(self) -> None:
         layout = QVBoxLayout(self)
 
-        # Pedido explícito de la clienta: los dos filtros más chicos
-        # para que entren los tres elementos (Período, Titular y el
-        # botón "Exportar a PDF") en la misma línea.
+        # Pedido explícito de la clienta: "Agregar el filtro por nombre
+        # también... El orden de los filtros que quede como en la otra
+        # solapa, Nombre, CUIT, Período, Cuenta receptora y luego el
+        # botón de 'Exportar a PDF'" — mismo orden y mismo criterio
+        # ("Filtros que solo afectan la visualización", CLAUDE.md) que
+        # "Ingreso de datos".
         fila_filtros = QHBoxLayout()
+        columna_nombre = QVBoxLayout()
+        columna_nombre.addWidget(_titulo_campo("Nombre"))
+        self.filtro_nombre = QLineEdit()
+        self.filtro_nombre.setFixedWidth(_ANCHO_CAMPO_FILTRO)
+        self.filtro_nombre.textChanged.connect(self._aplicar_filtros)
+        columna_nombre.addWidget(self.filtro_nombre)
+        fila_filtros.addLayout(columna_nombre)
+
+        # Pedido explícito de la clienta: "Agregame el filtro de CUIT
+        # también antes del botón en la solapa del listado" — filtro
+        # que solo afecta la visualización (CLAUDE.md), igual criterio
+        # que el de "Ingreso de datos".
+        columna_cuit = QVBoxLayout()
+        columna_cuit.addWidget(_titulo_campo("CUIT"))
+        self.filtro_cuit = QLineEdit()
+        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO_FILTRO)
+        self.filtro_cuit.textChanged.connect(self._aplicar_filtros)
+        columna_cuit.addWidget(self.filtro_cuit)
+        fila_filtros.addLayout(columna_cuit)
+
         columna_periodo = QVBoxLayout()
         columna_periodo.addWidget(_titulo_campo("Período"))
         self.combo_periodo = QComboBox()
@@ -869,18 +931,6 @@ class _PanelListadoPorPeriodo(QWidget):
         self.combo_titular.currentIndexChanged.connect(self.actualizar)
         columna_titular.addWidget(self.combo_titular)
         fila_filtros.addLayout(columna_titular)
-
-        # Pedido explícito de la clienta: "Agregame el filtro de CUIT
-        # también antes del botón en la solapa del listado" — filtro
-        # que solo afecta la visualización (CLAUDE.md), igual criterio
-        # que el de "Ingreso de datos".
-        columna_cuit = QVBoxLayout()
-        columna_cuit.addWidget(_titulo_campo("CUIT"))
-        self.filtro_cuit = QLineEdit()
-        self.filtro_cuit.setFixedWidth(_ANCHO_CAMPO_FILTRO)
-        self.filtro_cuit.textChanged.connect(self._aplicar_filtro_cuit)
-        columna_cuit.addWidget(self.filtro_cuit)
-        fila_filtros.addLayout(columna_cuit)
 
         columna_exportar = QVBoxLayout()
         columna_exportar.addWidget(_titulo_campo(""))  # mismo alto que los dos títulos de al lado, para alinear
@@ -918,16 +968,21 @@ class _PanelListadoPorPeriodo(QWidget):
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
-            [self.combo_periodo, self.combo_titular, self.filtro_cuit, self.boton_exportar_pdf], parent=self,
+            [
+                self.filtro_nombre, self.filtro_cuit, self.combo_periodo, self.combo_titular,
+                self.boton_exportar_pdf,
+            ],
+            parent=self,
         )
 
     def reiniciar(self) -> None:
         """F5: vuelve los filtros a período actual/Todos/vacío — mismo
         criterio que el resto del sistema (CLAUDE.md, "F5... reinicia
         desde cero, distinto de showEvent")."""
+        self.filtro_nombre.clear()
+        self.filtro_cuit.clear()
         self.combo_periodo.setCurrentIndex(0)
         self.combo_titular.setCurrentIndex(0)
-        self.filtro_cuit.clear()
         self.actualizar()
 
     def _periodo_elegido(self) -> str:
@@ -967,17 +1022,20 @@ class _PanelListadoPorPeriodo(QWidget):
                 if item is not None:
                     item.setBackground(fondo)
                     item.setForeground(QColor(COLOR_TEXTO_CLARO))
-        self._aplicar_filtro_cuit()
+        self._aplicar_filtros()
 
-    def _aplicar_filtro_cuit(self) -> None:
-        """Pedido explícito de la clienta: filtro de CUIT — solo afecta
-        la visualización (CLAUDE.md), no cambia sobre qué filas actúan
-        los botones de cada fila (cada botón ya actúa sobre su propia
-        fila, filtrada o no)."""
+    def _aplicar_filtros(self) -> None:
+        """Pedido explícito de la clienta: "Agregar el filtro por
+        nombre también" (se suma a CUIT, ya existente) — solo afectan
+        la visualización (CLAUDE.md), no cambian sobre qué filas
+        actúan los botones de cada fila (cada botón ya actúa sobre su
+        propia fila, filtrada o no)."""
+        nombre = _normalizar_busqueda(self.filtro_nombre.text().strip())
         cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
         for fila_idx, fila in enumerate(self._filas):
-            coincide = cuit in (fila.cuit or "").replace("-", "")
-            self.tabla.setRowHidden(fila_idx, not coincide)
+            coincide_nombre = nombre in _normalizar_busqueda(fila.nombre_completo or "")
+            coincide_cuit = cuit in (fila.cuit or "").replace("-", "")
+            self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit))
 
     def _armar_botones_fila(self, fila_idx: int, fila: FilaFacturacion) -> None:
         def _boton(columna: int, texto: str, callback) -> QPushButton:

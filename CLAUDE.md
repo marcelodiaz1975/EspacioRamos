@@ -2722,3 +2722,118 @@ Captura de pantalla (Qt offscreen) confirmando el sexto botón por fila
 sin romper el layout de los otros cinco. Suite de `test_facturacion_
 mensual.py`/`test_gui_facturacion_mensual.py`: 96 passed.
 
+## Facturación mensual: "Ingreso de datos"/"Listado por período" — ajuste de alto, retención de titular, refresco del buscador
+
+Pedidos explícitos de la clienta, divididos en dos solapas:
+
+> "Solapa 'Ingreso de datos': Reducí un poquito, un 15% o 20%, el alto
+> de los 5 botones de la solapa sin cambiar la posición de los mismos
+> como para que haya mas separación entre los elementos. Estirá un
+> poco hacia la derecha el botón 'Crear' para que termine a la misma
+> altura que el botón inferior 'Eliminar registro'. Si ganaste un poco
+> de alto con estos cambios, dejá el alto de los filtros 'Filtrar por
+> CUIT' y 'Filtrar por período' que los filtros 'Filtrar por nombre' y
+> 'Filtrar por cuenta receptora'. Lo que sea que cambies, que el
+> formulario no se tenga que escrolear por este cambio. Al igual que
+> la fecha, una vez cargado un registro tiene que retener la última
+> cuenta receptora para que quede precargada para la próxima carga que
+> se haga. Cargué una Obra Social en la BD y recién la pude ver cuando
+> sali y volví a entrar al sistema para que puede usar el concepto en
+> el ingreso de datos. Lo mismo con una paciente de Celeste. No hace el
+> cartel de alerta con el proceso exitoso cuando se carga desde ahi
+> algo nuevo a la BD."
+>
+> "Solapa 'Listado por período': Agregar el filtro por nombre también.
+> El orden de los filtros que quede como en la otra solapa, Nombre,
+> CUIT, Período, Cuenta receptora y luego el botón de 'Exportar a
+> PDF'."
+
+**Alto de botones + alineación de "Crear":** `_ALTO_BOTON_INGRESO`
+(`app/gui/pantallas/facturacion_mensual.py`) baja de 44 a 36px (18%,
+dentro del rango pedido) para los cinco botones de acción (Agregar a
+la base/Editar de la base/Crear/Editar registro/Eliminar registro),
+SIN mover su posición — el espacio ganado se reparte como separación
+extra (`_ESPACIADO_EXTRA_INGRESO`, 6px) después de cada grupo de
+botones, no como un alto mayor de ningún otro control. Medido antes y
+después con la geometría real renderizada (no en teoría): el alto
+total usado por la columna bajó (no subió), así que no se introduce
+ningún riesgo nuevo de scroll — confirma el pedido de "que el
+formulario no se tenga que escrolear".
+
+Investigado antes de tocar nada el desalineo de "Crear"/"Eliminar
+registro": midiendo la geometría real, una fila `QHBoxLayout` anidada
+(como la de "Editar registro"/"Eliminar registro") termina 20px más a
+la derecha que un botón de `_ANCHO_CAMPO` agregado directo a la
+columna — un test aislado de `QHBoxLayout().contentsMargins()`/
+`spacing()` no explica ese corrimiento (da `(0,0,0,0)`/`-1`), así que
+en vez de perseguir la causa raíz en el layout se aplicó el fix
+literal que pidió la clienta: `boton_crear.setFixedWidth(_ANCHO_CAMPO +
+20)`, estirándolo ese mismo desfasaje medido.
+
+Confirmado por medición que los cuatro filtros (CUIT/Período/Nombre/
+Cuenta receptora) YA tenían el mismo alto entre sí antes de este
+cambio — el pedido se interpreta como una restricción a mantener
+("lo que sea que cambies, dejalos iguales"), no como un bug a
+corregir, y se confirma que sigue cumpliéndose después de achicar los
+botones.
+
+**Retener Titular cuenta receptora:** `_limpiar_formulario` ya no
+limpia `combo_titular` después de "Crear" — mismo criterio ya
+establecido para Fecha ("Vacaciones/Licencias..." y rondas de
+Facturación mensual anteriores: ese campo tampoco se limpia, queda con
+el último valor elegido para la carga siguiente).
+
+**Refrescar el buscador sin reiniciar el programa:** bug real
+reportado por la clienta — `combo_busqueda` (el desplegable de
+"Buscar profesional o persona") se armaba una sola vez en el
+constructor de `_PanelIngresoDatos`, así que una `PersonaFamilia`
+nueva cargada desde "Base de datos" (otra pantalla) no aparecía ahí
+hasta reiniciar TODO el sistema. Mismo bug y mismo fix ya aplicado
+para Placas (`_cargar_combo_profesional_filtro`/`_cargar_combo_
+profesional_imprimir`, llamadas desde `showEvent`): `_repoblar_
+busqueda()` nueva reconstruye las opciones preservando la selección
+vigente (comparación manual `itemData(i) == dato_actual`, no
+`findData` — `QVariant` compara tuplas Python por identidad, no por
+igualdad, mismo gap ya documentado para `_editar_de_base`), llamada
+desde `showEvent` (al reingresar a la solapa) además de en el
+constructor.
+
+**Cartel de éxito al "Agregar a la base":** `_agregar_a_base()` sumaba
+la persona nueva y repoblaba el buscador, pero nunca avisaba —
+`QMessageBox.information(...)` agregado al final, mismo texto/
+criterio que el resto del sistema.
+
+**"Listado por período": filtro de Nombre + reordenar filtros:**
+`filtro_nombre` nuevo (mismo criterio "solo afecta la visualización"
+que el resto de los filtros de esta pantalla — `setRowHidden`, sin
+distinguir mayúsculas/acentos) se suma a `_aplicar_filtros`/
+`reiniciar()` junto a CUIT/Período/Titular. La fila de filtros se
+reordena completa a Nombre, CUIT, Período, Titular cuenta receptora,
+Exportar a PDF — mismo orden ya usado en "Ingreso de datos".
+
+Tests nuevos: `tests/test_gui_facturacion_mensual.py` (9:
+alto de los 5 botones + alineación Crear/Eliminar registro, los 4
+filtros mantienen el mismo alto entre sí, Titular se mantiene después
+de Crear, `showEvent` refresca el buscador con un registro agregado
+desde otra pantalla, `showEvent` preserva la selección vigente,
+"Agregar a la base" muestra el cartel de éxito, filtro de Nombre en
+"Listado por período" oculta filas que no coinciden, F5 también
+resetea ese filtro nuevo, orden de los 5 controles de filtro/exportar
+en "Listado por período"). pyflakes limpio en los dos archivos
+tocados. Capturas de pantalla (Qt offscreen) de las dos solapas
+confirmando botones más bajos con separación visible, "Crear" alineado
+con "Eliminar registro", y el orden de filtros nuevo en "Listado por
+período". Suite de `test_gui_facturacion_mensual.py`/`test_
+facturacion_mensual.py`/`test_pdf_facturacion_mensual.py`: 109 passed.
+
+Pendiente de esta misma ronda, a confirmar con la clienta (ver pedido
+sobre "Profesionales"/"Pacientes de Celeste" más abajo de este
+mensaje): precargar `IncluirListadoFacturacion`/`PeriodoAListar`/
+`ConceptoAFacturar` para todos los profesionales activos y todos los
+Pacientes de Celeste ya cargados. La clienta mencionó "Adjunto DB para
+hacer las correcciones", pero ningún archivo llegó adjunto a esta
+sesión — mismo criterio de siempre (CUIT con guiones, Disponible para
+afectación: toda migración de datos de este alcance se prueba contra
+la base real de la clienta antes de darla por buena) — se le pide el
+archivo antes de escribir esta migración.
+
