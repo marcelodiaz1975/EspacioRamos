@@ -8,6 +8,7 @@ from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.pantallas.facturacion_mensual import PantallaFacturacionMensual
 from app.negocio.dias import periodo_actual, periodo_anterior
+from app.negocio.facturacion_mensual import facturar
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -666,6 +667,58 @@ def test_reingresar_a_ingreso_de_datos_refresca_el_buscador(qtbot, conn):
     panel.showEvent(None)
 
     assert panel.combo_busqueda.findText("Nueva Obra Social") >= 0
+
+
+def test_reingresar_a_facturas_para_emitir_refresca_el_acumulado(qtbot, conn):
+    """Bug real reportado por la clienta, con capturas de pantalla: "Ahi
+    me di cuenta de que si cerraba el sistema y lo volvía abrir
+    actualizaba lo de Garrido al menos. Se podría corregir esto para
+    que se refresque la info a medida de que se carga?" — caso real:
+    Laura Garrido tenía $173.000 ya facturados para emitir; se carga
+    una segunda transferencia de $100.000 desde "Transferencias
+    recibidas" y, al pasar a "Facturas para emitir" SIN reiniciar el
+    sistema, el acumulado seguía en $173.000 — `showEvent` de ese panel
+    nunca llamaba a `actualizar()`, solo ponía el foco."""
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Lic. Laura Garrido", CUIT="23-24855637-4",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=173000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel_facturas = pantalla.panel_listado_periodo
+    panel_facturas.actualizar()
+    assert panel_facturas.tabla.item(0, panel_facturas._COL_IMPORTE).text() == "$ 173.000,00"
+
+    # Simula cargar la segunda transferencia desde "Transferencias
+    # recibidas" (otro panel) y volver a "Facturas para emitir" SIN
+    # reconstruir la pantalla (reiniciar el sistema).
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-20", NombreCompleto="Lic. Laura Garrido", CUIT="23-24855637-4",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=100000,
+    )
+    panel_facturas.showEvent(None)
+
+    assert panel_facturas.tabla.item(0, panel_facturas._COL_IMPORTE).text() == "$ 273.000,00"
+
+
+def test_reingresar_a_ingreso_de_datos_refresca_la_tabla_de_registros(qtbot, conn):
+    """Mismo bug, sentido inverso: editar/facturar un registro desde
+    "Facturas para emitir" tampoco se reflejaba en la tabla de
+    "Transferencias recibidas" al volver a esa solapa sin reiniciar."""
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel_ingreso = pantalla.panel_ingreso_datos
+    assert panel_ingreso.tabla.item(0, panel_ingreso._COL_ESTADO).text() == "Pendiente"
+
+    facturar(conn, "manual", id_registro)
+    panel_ingreso.showEvent(None)
+
+    assert panel_ingreso.tabla.item(0, panel_ingreso._COL_ESTADO).text() == "Facturado"
 
 
 def test_reingresar_a_ingreso_de_datos_preserva_la_seleccion_vigente(qtbot, conn):

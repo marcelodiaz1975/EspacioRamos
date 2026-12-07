@@ -456,8 +456,21 @@ class _PanelIngresoDatos(QWidget):
         self.actualizar()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Bug real reportado por la clienta: cargó una segunda
+        transferencia para un CUIT ya facturado en otro momento desde
+        "Transferencias recibidas" y, al pasar a "Facturas para
+        emitir" SIN cerrar y reabrir el sistema, el acumulado seguía
+        mostrando el importe viejo — solo se veía actualizado después
+        de reiniciar el programa entero. Mismo motivo en los dos
+        sentidos: ninguna de las dos solapas refrescaba su tabla al
+        reingresar, solo al reconstruirse desde cero. `actualizar()` ya
+        es el refresco NO destructivo establecido (preserva filtros,
+        selección de fila, orden aplicado — a diferencia de F5/
+        `reiniciar()`), así que alcanza con llamarlo acá — de paso ya
+        repuebla el buscador (`_repoblar_busqueda()` es parte de
+        `actualizar()`), sin necesidad de llamarla aparte."""
         super().showEvent(event)
-        self._repoblar_busqueda()
+        self.actualizar()
         self.combo_busqueda.setFocus()
 
     def _armar_ui(self) -> None:
@@ -1062,7 +1075,13 @@ class _PanelListadoPorPeriodo(QWidget):
         self.actualizar()
 
     def showEvent(self, event) -> None:  # noqa: N802
+        """Bug real reportado por la clienta: ver el comentario gemelo
+        en `_PanelIngresoDatos.showEvent` — acá es el sentido que
+        encontró en la práctica (una transferencia cargada en
+        "Transferencias recibidas" no aparecía acumulada acá hasta
+        reiniciar el sistema entero)."""
         super().showEvent(event)
+        self.actualizar()
         self.combo_periodo.setFocus()
 
     def _armar_ui(self) -> None:

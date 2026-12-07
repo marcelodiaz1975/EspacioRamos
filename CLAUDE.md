@@ -3423,3 +3423,49 @@ las dos relaciones y del diálogo de "Obras sociales..." entero sin
 scroll. Suite completa: sin regresiones nuevas más allá de los fallos
 ya documentados del sandbox/contenedor.
 
+## Hotfix: "Facturas para emitir"/"Transferencias recibidas" no se refrescaban al reingresar sin reiniciar el sistema
+
+Bug real reportado por la clienta, con capturas de pantalla del caso
+exacto:
+
+> "Ahi me di cuenta de que si cerraba el sistema y lo volvía abrir
+> actualizaba lo de Garrido al menos. Se podría corregir esto para que
+> se refresque la info a medida de que se carga?"
+
+El caso: Laura Garrido tenía $173.000 ya acumulados en "Facturas para
+emitir"; cargó una segunda transferencia de $100.000 desde
+"Transferencias recibidas" y, al pasar a "Facturas para emitir" SIN
+cerrar y reabrir el sistema entero, el acumulado seguía mostrando
+$173.000 — recién se veían los $273.000 correctos después de
+reiniciar.
+
+Investigado: `_PanelListadoPorPeriodo.showEvent` (ronda anterior, "tabla
+ordenable") solo ponía el foco en `combo_periodo`, nunca llamaba a
+`actualizar()` — reingresar a la solapa no volvía a consultar la base,
+así que la tabla quedaba con lo que tenía desde la última vez que se
+había llamado a `actualizar()` (al construirse la pantalla, o al tocar
+un filtro). Mismo gap, exacto, en el sentido inverso:
+`_PanelIngresoDatos.showEvent` solo llamaba a `_repoblar_busqueda()`
+(repuebla el combo de búsqueda) sin refrescar la TABLA de registros —
+un "Facturado"/"Archivar"/"Editar" hecho desde "Facturas para emitir"
+tampoco se veía reflejado en "Transferencias recibidas" al volver ahí.
+
+**Fix:** las dos `showEvent` pasan a llamar a `self.actualizar()`
+completo (que para "Ingreso de datos" ya incluye `_repoblar_busqueda()`
+internamente, así que no hace falta llamarla aparte) — mismo criterio
+ya establecido en CLAUDE.md ("F5... reinicia desde cero, distinto de
+showEvent"): `actualizar()` es exactamente el refresco NO destructivo
+que corresponde acá (preserva filtros, selección de fila, orden de
+tabla ya aplicado — a diferencia de F5/`reiniciar()`, que sí resetea
+todo eso), así que llamarlo desde `showEvent` no pierde nada que el
+operador ya haya elegido al reingresar a la solapa.
+
+Tests nuevos: `tests/test_gui_facturacion_mensual.py`
+(`test_reingresar_a_facturas_para_emitir_refresca_el_acumulado`, el
+caso real exacto de Laura Garrido —$173.000 → $273.000 al reingresar
+sin reiniciar—; `test_reingresar_a_ingreso_de_datos_refresca_la_tabla_
+de_registros`, mismo bug en el sentido inverso, facturar desde la otra
+solapa se refleja al volver). pyflakes limpio. Confirmado además con un
+script aislado fuera de pytest, reproduciendo el caso real paso a paso.
+Suite de `test_gui_facturacion_mensual.py`: 88 passed.
+
