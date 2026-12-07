@@ -932,10 +932,13 @@ def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembr
     # agregados después para "Empresas y comercios"/"Obras sociales y
     # prepagas" (ver test_aplicar_migraciones_agrega_las_cuatro_
     # relaciones_nuevas_a_base_ya_sembrada, mismo mecanismo genérico) +
-    # "Miembro de la familia" (ronda de "Personas de la familia").
+    # "Miembro de la familia" (ronda de "Personas de la familia") +
+    # "Persona vinculada con la familia" (ronda de "Familia y personas
+    # relacionadas").
     assert valores == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
+        "Persona vinculada con la familia",
     }
     conn.close()
 
@@ -1327,6 +1330,7 @@ def test_aplicar_migraciones_renombra_relacion_paciente_de_celeste_en_base_vieja
     assert valores_lista == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
+        "Persona vinculada con la familia",
     }
     persona = conn.execute("SELECT Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,)).fetchone()
     assert persona["Relacion"] == "Paciente de Celeste"
@@ -1585,6 +1589,31 @@ def test_aplicar_migraciones_agrega_las_cuatro_relaciones_nuevas_a_base_ya_sembr
     conn.close()
 
 
+def test_aplicar_migraciones_agrega_persona_vinculada_con_la_familia_a_base_ya_sembrada(tmp_path):
+    """Pedido explícito de la clienta: "Agregar una relación, 'Persona
+    vinculada con la familia', aplica a este catálogo unicamente"
+    (catálogo "Familia y personas relacionadas", ex "Personas de la
+    familia") — mismo mecanismo genérico que el resto de las
+    relaciones nuevas."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "DELETE FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual' "
+        "AND Valor = 'Persona vinculada con la familia'"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'RelacionFacturacionMensual'"
+        ).fetchall()
+    }
+    assert "Persona vinculada con la familia" in valores
+    conn.close()
+
+
 # --------------------------------------------------------------- reversión de "saldos cruzados"
 #
 # Pedido explícito de la clienta (ver CLAUDE.md, caso Vanesa Moreno): la
@@ -1683,4 +1712,77 @@ def test_aplicar_migraciones_no_toca_un_ajuste_manual_que_no_es_de_saldos_cruzad
     assert actualizado["SaldoCuentaAnterior"] == pytest.approx(100)
     assert actualizado["SaldoCuentaActual"] == pytest.approx(200)
     assert len(obtener_repositorio(conn, "HistorialPagos").listar(IdProfesional=id_profesional)) == 1
+    conn.close()
+
+
+# ----------------------------- ConceptoAFacturar default ('Servicios período {mm-yyyy}')
+
+def test_aplicar_migraciones_fija_concepto_a_facturar_default_para_todos(tmp_path):
+    """Pedido explícito de la clienta: "Los conceptos a facturar en
+    todos los profesionales del sistema, los que ya están y los que se
+    van a agregar, tienen que tener el siguiente texto: 'Servicios
+    período {mm-yyyy}'... Para los pacientes de Celeste 'Servicios
+    período {mm-yyyy}'" — confirmado contra la base real adjuntada: se
+    pisa cualquier valor ya cargado (incluido uno de prueba tipo "Hola
+    a todos"), no solo los que están en blanco."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_sin_concepto = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Sin concepto")
+    id_con_concepto = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Con concepto", ConceptoAFacturar="Hola a todos",
+    )
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(Nombre="Alguien")
+
+    aplicar_migraciones(conn)
+
+    for id_profesional in (id_sin_concepto, id_con_concepto):
+        profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+        assert profesional["ConceptoAFacturar"] == "Servicios período {mm-yyyy}"
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["ConceptoAFacturar"] == "Servicios período {mm-yyyy}"
+    conn.close()
+
+
+def test_aplicar_migraciones_no_pisa_una_personalizacion_posterior_del_concepto(tmp_path):
+    """Bug evitado a propósito: a diferencia de `PeriodoAListar`
+    (todavía nadie pidió variarlo por fila, así que se re-aplica en
+    cada arranque sin problema), la clienta documentó explícitamente
+    que de acá en más va a personalizar el concepto caso por caso
+    ("Luego obviamente voy haciendo los cambios puntuales caso por
+    caso") — esa personalización tiene que sobrevivir a que vuelva a
+    cerrar y abrir el sistema. `Configuracion.ConceptoAFacturarInicializado`
+    gatilla que la carga pareja corra UNA SOLA VEZ."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Alguien")
+
+    aplicar_migraciones(conn)  # primer arranque: carga pareja
+    obtener_repositorio(conn, "Profesional").actualizar(
+        id_profesional, ConceptoAFacturar="Concepto personalizado para este profesional",
+    )
+    aplicar_migraciones(conn)  # segundo arranque: ya no debe tocar nada
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert profesional["ConceptoAFacturar"] == "Concepto personalizado para este profesional"
+    conn.close()
+
+
+def test_aplicar_migraciones_sin_tabla_configuracion_no_rompe_el_concepto_a_facturar(tmp_path):
+    """Mismo criterio de robustez que el resto de las migraciones de
+    este módulo contra una base MUY vieja sin la tabla `Configuracion`
+    todavía — no tiene sentido gatillar nada sin ella (no hay dónde
+    guardar la marca de "ya corrió una vez"), así que se omite en vez
+    de romper el resto de `aplicar_migraciones`."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE Profesional (IdProfesional INTEGER PRIMARY KEY, CategoriaProfesional TEXT, "
+        "Apellido TEXT, ConceptoAFacturar TEXT)"
+    )
+    conn.execute("INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('R', 'Alguien')")
+    conn.commit()
+
+    aplicar_migraciones(conn)  # no debe lanzar ninguna excepción
+
+    assert conn.execute("SELECT ConceptoAFacturar FROM Profesional").fetchone()["ConceptoAFacturar"] is None
     conn.close()

@@ -19,13 +19,14 @@ import sqlite3
 from datetime import datetime
 
 from app.negocio.dias import periodo_actual
-from app.negocio.facturacion_mensual import CATEGORIAS_POR_RELACION
+from app.negocio.facturacion_mensual import CATEGORIAS_POR_RELACION, CONCEPTO_A_FACTURAR_DEFAULT
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
 # (tabla, columna, definición SQL de la columna — tipo + constraints)
 _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("PersonaFamilia", "Categoria", "TEXT NOT NULL DEFAULT 'Personas de la familia'"),
+    ("Configuracion", "ConceptoAFacturarInicializado", "INTEGER NOT NULL DEFAULT 0"),
     ("Ausencia", "IdReservaAislada", "INTEGER REFERENCES ReservaAislada(IdReservaAislada)"),
     ("Ausencia", "HoraInicio", "REAL"),
     ("Ausencia", "HoraFin", "REAL"),
@@ -1098,6 +1099,43 @@ def _fijar_periodo_a_listar_anterior_para_todos(conn: sqlite3.Connection) -> Non
         conn.execute("UPDATE PersonaFamilia SET PeriodoAListar = 'Anterior'")
 
 
+def _fijar_concepto_a_facturar_default_para_todos(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: "Los conceptos a facturar en
+    todos los profesionales del sistema, los que ya están y los que se
+    van a agregar, tienen que tener el siguiente texto: 'Servicios
+    período {mm-yyyy}'... Para los pacientes de Celeste 'Servicios
+    período {mm-yyyy}'" — "los que se van a agregar" ya queda cubierto
+    por el DEFAULT de columna nuevo en `schema.sql`; acá se sincroniza
+    a TODO Profesional/PersonaFamilia YA cargado, sin importar su valor
+    actual (confirmado contra la base real adjuntada antes de escribir
+    esto: 205 de 206 profesionales y las 18 PersonaFamilia ya estaban
+    en `NULL`, el único con un valor puesto era un "Hola a todos" de
+    prueba, no un concepto real — se pisa igual, la clienta pidió un
+    texto único sin excepción, "tienen que tener").
+
+    A diferencia del resto de las migraciones "parejas" de este módulo
+    (`_fijar_periodo_a_listar_anterior_para_todos`), ESTA corre UNA
+    SOLA VEZ (gatillada por `Configuracion.ConceptoAFacturarInicializado`,
+    ver su comentario en `schema.sql`) — la clienta documentó
+    explícitamente que de acá en más va a personalizar el concepto
+    caso por caso, y esa personalización tiene que sobrevivir al
+    próximo arranque del sistema; un UPDATE incondicional en cada
+    arranque (el criterio que sí tiene sentido para `PeriodoAListar`,
+    que todavía nadie pidió variar por fila) se la pisaría de vuelta."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Configuracion'").fetchone():
+        return  # base vieja, todavía sin esta tabla — nada que marcar ni que migrar
+    ya_inicializado = conn.execute(
+        "SELECT ConceptoAFacturarInicializado FROM Configuracion WHERE IdConfiguracion = 1"
+    ).fetchone()
+    if ya_inicializado is None or ya_inicializado["ConceptoAFacturarInicializado"]:
+        return
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Profesional'").fetchone():
+        conn.execute("UPDATE Profesional SET ConceptoAFacturar = ?", (CONCEPTO_A_FACTURAR_DEFAULT,))
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'").fetchone():
+        conn.execute("UPDATE PersonaFamilia SET ConceptoAFacturar = ?", (CONCEPTO_A_FACTURAR_DEFAULT,))
+    conn.execute("UPDATE Configuracion SET ConceptoAFacturarInicializado = 1 WHERE IdConfiguracion = 1")
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1143,4 +1181,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _clasificar_categoria_persona_familia(conn)
     _agregar_relacion_miembro_de_la_familia(conn)
     _fijar_periodo_a_listar_anterior_para_todos(conn)
+    _fijar_concepto_a_facturar_default_para_todos(conn)
     conn.commit()

@@ -38,7 +38,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -676,6 +676,19 @@ class _PanelIngresoDatos(QWidget):
         self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tabla.itemSelectionChanged.connect(self._seleccionar_fila)
+        # Pedido explícito de la clienta: "Al pinchar en la tabla que
+        # sea ordenable" — click en un encabezado de columna ordena
+        # (Qt ya lo resuelve solo con esto, sin conectar nada a mano);
+        # `actualizar()` apaga/prende esto alrededor del repoblado
+        # (patrón estándar de Qt: si queda prendido mientras se llena
+        # fila por fila, reordena a mitad de carga y mezcla filas a
+        # medio llenar) y guarda el índice ORIGINAL de cada fila como
+        # `Qt.ItemDataRole.UserRole` en la celda de Fecha — necesario
+        # porque, ordenada la tabla, la posición visual de una fila ya
+        # no coincide con su posición en `self._registros`
+        # (`_seleccionar_fila`/`_aplicar_filtros` resuelven por ese
+        # índice guardado, no por la posición visual).
+        self.tabla.setSortingEnabled(True)
         # Pedido explícito de la clienta: aprovechar el ancho disponible
         # de la pantalla — "Nombre completo"/"Titular cuenta receptora"
         # (las columnas de texto más variable) se estiran, el resto
@@ -869,6 +882,14 @@ class _PanelIngresoDatos(QWidget):
         obtener_repositorio(self.conn, "RegistroFacturacionMensual").crear(Estado="Pendiente", **valores)
         self._sincronizar_datos_con_origen(valores)
         self._limpiar_formulario()
+        # Pedido explícito de la clienta: "Si ingreso un concepto con un
+        # filtro activo, al terminar de ingresarlo quiero que resetee a
+        # su estado original a todos los filtros en los cuales había
+        # seleccionado algo" — a diferencia de Fecha/Titular cuenta
+        # receptora (que sí retienen su valor, pedido explícito de otra
+        # ronda), los filtros de visualización vuelven siempre a su
+        # estado inicial después de Crear.
+        self._resetear_filtros()
         self.actualizar()
         QMessageBox.information(self, "Ingreso de datos", "Registro creado con éxito.")
         # Pedido explícito de la clienta: "Cuando creo un registro
@@ -904,7 +925,13 @@ class _PanelIngresoDatos(QWidget):
         filas_sel = self.tabla.selectionModel().selectedRows()
         if not filas_sel:
             return
-        registro = self._registros[filas_sel[0].row()]
+        # Con la tabla ordenable (click en encabezado), la posición
+        # VISUAL de la fila ya no coincide con su posición en
+        # `self._registros` — se resuelve por el índice original
+        # guardado como `UserRole` en la celda de Fecha al poblar
+        # (`actualizar()`), no por `filas_sel[0].row()` directo.
+        indice_original = self.tabla.item(filas_sel[0].row(), self._COL_FECHA).data(Qt.ItemDataRole.UserRole)
+        registro = self._registros[indice_original]
         self._id_seleccionado = registro["IdRegistroFacturacion"]
         self._origen_precargado = None
         self.campo_fecha.setDate(QDate.fromString(registro["Fecha"], "yyyy-MM-dd"))
@@ -926,10 +953,21 @@ class _PanelIngresoDatos(QWidget):
             obtener_repositorio(self.conn, "RegistroFacturacionMensual").listar(),
             key=lambda r: clave_orden_facturacion(r["Fecha"], r["TitularCuentaReceptora"], r["CUIT"]),
         )
+        # Apagado mientras se puebla (patrón estándar de Qt): si queda
+        # prendido durante el loop, reordena a mitad de carga, mezclando
+        # columnas de filas todavía incompletas.
+        self.tabla.setSortingEnabled(False)
         self.tabla.setRowCount(0)
         self.tabla.setRowCount(len(self._registros))
         for fila_idx, registro in enumerate(self._registros):
-            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(_fmt_fecha_corta(registro["Fecha"])))
+            item_fecha = item_centrado(_fmt_fecha_corta(registro["Fecha"]))
+            # Índice ORIGINAL de esta fila en `self._registros` — con la
+            # tabla ordenable, la posición visual después de un click en
+            # un encabezado ya no coincide con este índice; `_seleccionar_
+            # fila`/`_aplicar_filtros` lo leen de acá para saber a qué
+            # registro real corresponde cada fila visual.
+            item_fecha.setData(Qt.ItemDataRole.UserRole, fila_idx)
+            self.tabla.setItem(fila_idx, self._COL_FECHA, item_fecha)
             self.tabla.setItem(fila_idx, self._COL_NOMBRE, QTableWidgetItem(registro["NombreCompleto"]))
             self.tabla.setItem(fila_idx, self._COL_CUIT, QTableWidgetItem(registro["CUIT"] or ""))
             self.tabla.setItem(
@@ -941,6 +979,7 @@ class _PanelIngresoDatos(QWidget):
             )
             self.tabla.setItem(fila_idx, self._COL_IMPORTE, item_monto(registro["Importe"]))
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(registro["Estado"]))
+        self.tabla.setSortingEnabled(True)
         self._repoblar_filtro_periodo()
         self._aplicar_filtros()
 
@@ -970,7 +1009,13 @@ class _PanelIngresoDatos(QWidget):
         cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
         periodo = self.filtro_periodo.currentData()
         titular = self.filtro_titular.currentData()
-        for fila_idx, registro in enumerate(self._registros):
+        # Recorre las filas VISUALES (0..rowCount), no `self._registros`
+        # en su orden natural — con la tabla ordenable, después de un
+        # click en un encabezado ya no coinciden (ver el comentario de
+        # `setSortingEnabled` más arriba).
+        for fila_idx in range(self.tabla.rowCount()):
+            indice_original = self.tabla.item(fila_idx, self._COL_FECHA).data(Qt.ItemDataRole.UserRole)
+            registro = self._registros[indice_original]
             coincide_nombre = nombre in _normalizar_busqueda(registro["NombreCompleto"] or "")
             coincide_cuit = cuit in (registro["CUIT"] or "").replace("-", "")
             coincide_periodo = periodo is _TODOS_LOS_PERIODOS or (registro["Fecha"] or "")[:7] == periodo
@@ -979,15 +1024,22 @@ class _PanelIngresoDatos(QWidget):
                 fila_idx, not (coincide_nombre and coincide_cuit and coincide_periodo and coincide_titular),
             )
 
-    def reiniciar(self) -> None:
-        """F5: vuelve los cuatro filtros a vacío/"Todos" y el foco al
-        principio de la cadena — mismo criterio que el resto del
-        sistema (CLAUDE.md, "F5... reinicia desde cero")."""
+    def _resetear_filtros(self) -> None:
         self.filtro_nombre.clear()
         self.filtro_cuit.clear()
         self.filtro_periodo.setCurrentIndex(0)
         self.filtro_titular.setCurrentIndex(0)
-        self._aplicar_filtros()
+
+    def reiniciar(self) -> None:
+        """F5: vuelve los cuatro filtros a vacío/"Todos", el orden de
+        la tabla al original (pedido explícito de la clienta: "con F5
+        que devuelva todo a su estado original" — si se había
+        ordenado por click en un encabezado) y el foco al principio de
+        la cadena — mismo criterio que el resto del sistema (CLAUDE.md,
+        "F5... reinicia desde cero")."""
+        self._resetear_filtros()
+        self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self.actualizar()
         self.combo_busqueda.setFocus()
 
 
@@ -1144,6 +1196,16 @@ class _PanelListadoPorPeriodo(QWidget):
         self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tabla.itemSelectionChanged.connect(self._al_cambiar_seleccion)
+        # Pedido explícito de la clienta: "Al pinchar en la tabla que
+        # sea ordenable" — mismo mecanismo y mismo motivo que "Ingreso
+        # de datos"/"Transferencias recibidas" (ver su comentario):
+        # `actualizar()` apaga/prende esto alrededor del repoblado y
+        # guarda el índice ORIGINAL de cada fila como `UserRole` en la
+        # celda de Fecha, porque acá además hay seis columnas de
+        # botones por fila (`_armar_botones_fila`, que ya capturan su
+        # propia `FilaFacturacion` por clausura — no dependen del
+        # índice de fila y no se ven afectadas por el reordenamiento).
+        self.tabla.setSortingEnabled(True)
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
@@ -1155,14 +1217,18 @@ class _PanelListadoPorPeriodo(QWidget):
         )
 
     def reiniciar(self) -> None:
-        """F5: vuelve los filtros a período actual/Todos/vacío — mismo
-        criterio que el resto del sistema (CLAUDE.md, "F5... reinicia
-        desde cero, distinto de showEvent")."""
+        """F5: vuelve los filtros a período actual/Todos/vacío, y el
+        orden de la tabla al original (pedido explícito de la clienta:
+        "con F5 que devuelva todo a su estado original" — si se había
+        ordenado por click en un encabezado) — mismo criterio que el
+        resto del sistema (CLAUDE.md, "F5... reinicia desde cero,
+        distinto de showEvent")."""
         self.filtro_nombre.clear()
         self.filtro_cuit.clear()
         self.combo_periodo.setCurrentIndex(0)
         self.combo_titular.setCurrentIndex(0)
         self.check_mostrar_anteriores.setChecked(False)
+        self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self.actualizar()
 
     def _periodo_elegido(self) -> str:
@@ -1180,10 +1246,21 @@ class _PanelListadoPorPeriodo(QWidget):
             incluir_anteriores=self.check_mostrar_anteriores.isChecked(),
         )
 
+        # Apagado mientras se puebla, mismo motivo que "Ingreso de
+        # datos" (ver su comentario de `setSortingEnabled`).
+        self.tabla.setSortingEnabled(False)
         self.tabla.setRowCount(0)
         self.tabla.setRowCount(len(self._filas))
         for fila_idx, fila in enumerate(self._filas):
-            self.tabla.setItem(fila_idx, self._COL_FECHA, item_centrado(_fmt_fecha_corta(fila.fecha)))
+            item_fecha = item_centrado(_fmt_fecha_corta(fila.fecha))
+            # Índice ORIGINAL de esta fila en `self._filas` — con la
+            # tabla ordenable, la posición visual después de un click
+            # en un encabezado ya no coincide; `_al_cambiar_seleccion`/
+            # `_aplicar_filtros` lo leen de acá (los botones de cada
+            # fila, en cambio, ya capturan su propia `FilaFacturacion`
+            # por clausura en `_armar_botones_fila` y no lo necesitan).
+            item_fecha.setData(Qt.ItemDataRole.UserRole, fila_idx)
+            self.tabla.setItem(fila_idx, self._COL_FECHA, item_fecha)
             self.tabla.setItem(fila_idx, self._COL_NOMBRE, QTableWidgetItem(fila.nombre_completo))
             self.tabla.setItem(fila_idx, self._COL_CUIT, QTableWidgetItem(fila.cuit or ""))
             self.tabla.setItem(
@@ -1214,6 +1291,7 @@ class _PanelListadoPorPeriodo(QWidget):
                     # nada: ya se dimensionan a su propio texto fijo).
                     if item.text():
                         item.setToolTip(item.text())
+        self.tabla.setSortingEnabled(True)
         self._aplicar_filtros()
 
     def _aplicar_filtros(self) -> None:
@@ -1224,7 +1302,13 @@ class _PanelListadoPorPeriodo(QWidget):
         propia fila, filtrada o no)."""
         nombre = _normalizar_busqueda(self.filtro_nombre.text().strip())
         cuit = self.filtro_cuit.text().strip().replace("-", "").replace(" ", "")
-        for fila_idx, fila in enumerate(self._filas):
+        # Recorre las filas VISUALES, no `self._filas` en su orden
+        # natural — con la tabla ordenable, después de un click en un
+        # encabezado ya no coinciden (ver el comentario de
+        # `setSortingEnabled` en la construcción de la tabla).
+        for fila_idx in range(self.tabla.rowCount()):
+            indice_original = self.tabla.item(fila_idx, self._COL_FECHA).data(Qt.ItemDataRole.UserRole)
+            fila = self._filas[indice_original]
             coincide_nombre = nombre in _normalizar_busqueda(fila.nombre_completo or "")
             coincide_cuit = cuit in (fila.cuit or "").replace("-", "")
             self.tabla.setRowHidden(fila_idx, not (coincide_nombre and coincide_cuit))
@@ -1240,8 +1324,11 @@ class _PanelListadoPorPeriodo(QWidget):
         if not filas_sel:
             self._fila_seleccionada = None
         else:
-            indice = filas_sel[0].row()
-            self._fila_seleccionada = self._filas[indice] if indice < len(self._filas) else None
+            # Mismo criterio que `_aplicar_filtros`: la posición visual
+            # ya no coincide con `self._filas` después de un sort por
+            # encabezado — se resuelve por el índice original guardado.
+            indice_original = self.tabla.item(filas_sel[0].row(), self._COL_FECHA).data(Qt.ItemDataRole.UserRole)
+            self._fila_seleccionada = self._filas[indice_original] if indice_original < len(self._filas) else None
         puede_duplicar = (
             self._fila_seleccionada is not None and self._fila_seleccionada.tipo == "manual"
             and not isinstance(self._fila_seleccionada.id, list)

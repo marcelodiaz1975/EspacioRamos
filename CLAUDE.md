@@ -3252,3 +3252,174 @@ Capturas de pantalla (Qt offscreen) de las dos solapas confirmando el
 tooltip con el texto completo y el buscador en blanco tras crear un
 registro.
 
+## Facturación mensual: renombre de catálogo, concepto/período por defecto parejos, diálogos sin scroll, tablas ordenables
+
+Pedidos explícitos de la clienta, adjuntando otra BD real:
+
+> "Solapa catálogo 'Personas de la familia': Cambiale el nombre a
+> 'Familia y personas relacionadas'. Agregar una relación, 'Persona
+> vinculada con la familia', aplica a este catálogo unicamente."
+>
+> "Solapas 'Profesionales' y catálogos de personas en general: Los
+> conceptos a facturar en todos los profesionales del sistema, los que
+> ya están y los que se van a agregar, tienen que tener el siguiente
+> texto: 'Servicios período {mm-yyyy}'. Para los pacientes de Celeste
+> 'Servicios período {mm-yyyy}'. El check de 'Incluir dentro del
+> listado de facturación' tiene que estar desltidado para todas las
+> personas. El período a listar por defecto tiene que ser el anterior
+> para todas las personas... Luego obviamente voy haciendo los cambios
+> puntuales caso por caso, pero la regla general tienen que ser estas
+> que te estoy detallando."
+>
+> "Catálogos del Formulario 'Base de datos' sección 'Módulo personal y
+> familiar': Ampliar los cuadros de diálogo para que salgan enteros sin
+> necesidad de escrolear... como por ejemplo el de 'Obras sociales,
+> prepagas y equipos terapéuticos'."
+>
+> "Solapa 'Transferencias recibidas': Si ingreso un concepto con un
+> filtro activo, al terminar de ingresarlo quiero que resetee a su
+> estado original a todos los filtros en los cuales había seleccionado
+> algo. Al pinchar en la tabla que sea ordenable y con F5 que devuelva
+> todo a su estado original."
+>
+> "Solapa 'Facturas para emitir': Al pinchar en la tabla que sea
+> ordenable y con F5 que devuelva todo a su estado original."
+>
+> "Casos testigos para revisar en el formulario de facturación: Laura
+> Garrido acumula $173.000... pero tiene transferencias por un total
+> de $273.000... Micaela Casagrande acumula $52.780... pero tiene
+> transferencias por un total de $95.004... Abril Rodriguez y Vanina
+> Orsino tienen dos y tres transferencias cada una... pero en esos
+> casos acumula bien el importe."
+
+**Catálogo renombrado + relación nueva exclusiva**: `pantalla_personas_
+de_la_familia` (`app/gui/pantallas/catalogos.py`) cambia `titulo` a
+"Familia y personas relacionadas" (solo texto visible — la `Categoria`
+interna en `PersonaFamilia` sigue "Personas de la familia", mismo
+criterio de siempre) y suma "Persona vinculada con la familia" a sus
+`relaciones=(...)` restringidas, junto a "Miembro de la familia" (que
+sigue siendo la que cae por default en un alta nueva — `_opciones_
+relacion_restringida` preserva el orden pasado). El literal de la
+etiqueta de la solapa en `base_datos_personal.py` (`addTab(...)`, no
+deriva de `titulo`) se actualiza por separado. La relación nueva se
+suma a `seed.py` (`LISTAS_EDITABLES["RelacionFacturacionMensual"]`) —
+mismo mecanismo genérico ya existente (`_precargar_listas_control_
+pagos`) que la sincroniza a una base ya sembrada, sin ninguna migración
+nueva.
+
+**Concepto/Incluir listado/Período a listar parejos para todos**:
+`CONCEPTO_A_FACTURAR_DEFAULT = "Servicios período {mm-yyyy}"`
+(`app/negocio/facturacion_mensual.py`, constante compartida) pasa a ser
+el DEFAULT de esquema de `Profesional.ConceptoAFacturar`/
+`PersonaFamilia.ConceptoAFacturar` (`schema.sql`, cubre "los que se van
+a agregar") y `PeriodoAListar` pasa a tener default `'Anterior'` en el
+mismo esquema (antes solo se fijaba por migración, nunca en una fila
+nueva creada después). `IncluirListadoFacturacion` ya tenía default `0`
+desde siempre — confirmado contra la BD real adjuntada que sigue en
+`0` para los 206 profesionales + 18 personas, sin necesitar ninguna
+migración nueva.
+
+Para los YA cargados, migración nueva `_fijar_concepto_a_facturar_
+default_para_todos` (`app/db/migraciones.py`) fuerza el texto parejo
+sin importar el valor actual (confirmado contra la BD real: pisa
+incluso un "Hola a todos" de prueba que tenía un profesional). **A
+diferencia de `_fijar_periodo_a_listar_anterior_para_todos`** (que se
+re-aplica sin problema en cada arranque, porque todavía nadie pidió
+variar `PeriodoAListar` por fila), esta migración corre **UNA SOLA
+VEZ**: la clienta documentó explícitamente que de acá en más va a
+personalizar el concepto caso por caso, y esa personalización tiene
+que sobrevivir a que cierre y vuelva a abrir el sistema — un `UPDATE`
+incondicional en cada arranque se la pisaría de vuelta la próxima vez.
+Se gatilla con un flag nuevo, `Configuracion.ConceptoAFacturarInicializado`
+(booleano, mismo patrón de "marca de una sola vez" que ya usan otras
+columnas singleton de `Configuracion`) — confirmado con un script que
+simula dos arranques seguidos: el primero carga el texto parejo, una
+personalización hecha a mano entre medio sobrevive intacta al segundo.
+
+**Diálogos de catálogo sin necesidad de escrolear**: `_DialogoRegistro`
+(`app/gui/crud_generico.py`) calculaba el alto con `60 + 40 *
+len(campos)` (techo fijo 640px) — una estimación pareja por campo que
+no contaba filas extra (ej. la del botón de variables de "Concepto a
+facturar") ni que cada tipo de campo mide distinto. Mismo criterio que
+ya tenía el ancho (`formulario.sizeHint().width()`): ahora el alto se
+calcula contra `formulario.sizeHint().height()` real + el alto de los
+botones, con techo en el alto DISPONIBLE DE LA PANTALLA (`QGuiApplication.
+primaryScreen()`, ya resuelto antes para la posición) en vez de un
+número fijo — un catálogo con muchos campos (ej. "Obras sociales,
+prepagas y equipos terapéuticos", 11 campos) ya no queda cortado adentro
+del `QScrollArea` que ya existía.
+
+**"Transferencias recibidas"/"Facturas para emitir": tablas
+ordenables, F5 resetea todo**: `self.tabla.setSortingEnabled(True)` en
+las dos tablas — Qt resuelve solo el click-para-ordenar en el
+encabezado, sin conectar nada a mano. Apagado/prendido alrededor del
+repoblado de `actualizar()` (patrón estándar de Qt: si queda prendido
+mientras se puebla fila por fila, reordena a mitad de carga y mezcla
+columnas de filas todavía incompletas). **Bug evitado a propósito**: con
+la tabla ordenada por click, la posición VISUAL de una fila ya no
+coincide con su posición en `self._registros`/`self._filas` —
+`_seleccionar_fila`/`_al_cambiar_seleccion`/`_aplicar_filtros` (las
+tres funciones que antes asumían esa correspondencia 1 a 1) se
+corrigen para resolver cada fila por un índice ORIGINAL guardado como
+`Qt.ItemDataRole.UserRole` en la celda de Fecha al poblar, en vez de
+por la posición de la fila en la tabla. Confirmado con un script
+aislado que los `QPushButton` por fila de "Facturas para emitir"
+(`setCellWidget`, seis columnas) sí siguen a su fila bajo el
+`sortItems()`/`setSortingEnabled` nativo de esta versión de PySide6 —
+sin eso confirmado, un botón podría terminar actuando sobre la fila
+visual equivocada después de ordenar (los botones en sí ya estaban a
+salvo: `_armar_botones_fila` los arma con una clausura sobre la propia
+`FilaFacturacion`, no sobre un índice).
+
+F5 (`reiniciar()`) de las dos solapas suma `self.tabla.horizontalHeader
+().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)` antes de
+repoblar — confirmado con un script aislado que, sin esto, Qt
+"recuerda" la columna ordenada entre un repoblado y el siguiente
+(`setSortingEnabled(False)`→`True` con el indicador todavía puesto
+vuelve a ordenar solo); con el indicador en -1, el repoblado siguiente
+queda en el orden natural (`clave_orden_facturacion`) sin que nada lo
+pise.
+
+**"Transferencias recibidas": filtros se resetean tras Crear**: además
+del buscador (ya resuelto en la ronda anterior), ahora `_crear()`
+también limpia los cuatro filtros de visualización (Nombre/CUIT/
+Período/Cuenta receptora) — nuevo helper compartido `_resetear_
+filtros()`, reusado también por `reiniciar()` (F5) para no duplicar
+las cuatro líneas.
+
+**Casos testigo (Laura Garrido/Micaela Casagrande/Abril Rodriguez/
+Vanina Orsino)**: investigado antes de tocar nada — armado un script
+aislado que llama a `listar_facturacion` contra una COPIA de la BD
+real adjuntada, con el período real de sus movimientos (2026-11): los
+cuatro casos YA suman correctamente ($273.000/$95.004/$160.377/
+$14.107, exactamente los montos totales que dio la clienta) con el
+código tal cual estaba, sin ningún cambio. `_acumular_manuales` agrupa
+por `(CUIT, Estado)` desde la ronda en que se implementó el acumulado
+— los cuatro casos tienen el mismo CUIT y mismo Estado ("Pendiente")
+en sus dos/tres movimientos, así que se suman sin problema. **No se
+encontró ningún bug que reproducir** — se agrega un test de regresión
+permanente con los mismos montos reales (`test_casos_testigo_
+acumulado_contra_bd_real`) como resguardo contra que esto se rompa en
+el futuro, y se le informa a la clienta que lo más probable es que
+haya visto esto en una versión anterior del sistema, antes de que
+llegaran las correcciones de rondas previas.
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (acumulado con los
+montos reales de los cuatro casos testigo); `tests/test_gui_
+facturacion_mensual.py` (combo de Relación con las dos opciones de
+"Familia y personas relacionadas", ordenar por encabezado + selección
+correcta tras ordenar + F5 resetea el orden, en las dos solapas;
+filtros se resetean tras Crear); `tests/test_crud_generico.py`
+(diálogo con muchos campos no necesita escrolear); `tests/test_
+migraciones.py` (relación nueva en base ya sembrada, concepto parejo
+para todos incluyendo uno con valor previo, no pisa una personalización
+posterior, sin tabla Configuracion no rompe); `tests/test_catalogos.py`/
+`tests/test_gui_base_datos_personal.py` (literales actualizados al
+catálogo renombrado). pyflakes limpio en los nueve archivos de `app/`
+tocados y los seis de `tests/`. Migración de concepto a facturar
+probada contra una copia de la BD real adjuntada antes de darla por
+buena. Capturas de pantalla (Qt offscreen) del catálogo renombrado con
+las dos relaciones y del diálogo de "Obras sociales..." entero sin
+scroll. Suite completa: sin regresiones nuevas más allá de los fallos
+ya documentados del sandbox/contenedor.
+

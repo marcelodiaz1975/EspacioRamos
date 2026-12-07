@@ -292,7 +292,7 @@ LISTAS_EDITABLES = {
         "Profesional del espacio", "Paciente de Celeste",
         "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
-        "Miembro de la familia",
+        "Miembro de la familia", "Persona vinculada con la familia",
     ],
 }
 

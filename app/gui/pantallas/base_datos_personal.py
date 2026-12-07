@@ -42,7 +42,7 @@ class PantallaBaseDatosPersonal(QWidget):
         self.panel_rodados = catalogos.pantalla_rodados(conn, anidado=True)
         self.pestanas.addTab(self.panel_rodados, "Rodados")
         self.panel_personas_de_la_familia = catalogos.pantalla_personas_de_la_familia(conn, anidado=True)
-        self.pestanas.addTab(self.panel_personas_de_la_familia, "Personas de la familia")
+        self.pestanas.addTab(self.panel_personas_de_la_familia, "Familia y personas relacionadas")
         self.panel_pacientes_de_celeste = catalogos.pantalla_pacientes_de_celeste(conn, anidado=True)
         self.pestanas.addTab(self.panel_pacientes_de_celeste, "Pacientes de Celeste")
         self.panel_empresas_y_comercios = catalogos.pantalla_empresas_y_comercios(conn, anidado=True)

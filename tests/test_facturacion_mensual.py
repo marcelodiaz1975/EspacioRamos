@@ -794,6 +794,57 @@ def test_deshacer_el_viejo_lo_reacumula_con_la_nueva_transferencia_pendiente(con
     assert isinstance(filas[0].id, list) and len(filas[0].id) == 2
 
 
+# -------------------------------------------------- casos testigo (BD real adjuntada)
+
+def test_casos_testigo_acumulado_contra_bd_real(conn):
+    """Pedido explícito de la clienta, con cuatro casos reales de su
+    propia base como "casos testigo para revisar" (sin pedir un fix
+    puntual — "podes revisar"): confirmado armando un script aislado
+    contra una copia de su BD real adjuntada que `listar_facturacion`
+    YA suma correctamente los cuatro, sin ningún cambio de código — se
+    deja este test con los mismos montos reales como resguardo
+    permanente contra una regresión futura en el acumulado."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+
+    repo.crear(
+        Fecha=f"{periodo}-30", NombreCompleto="Lic. Laura Garrido", CUIT="23-24855637-4",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=173000,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-30", NombreCompleto="Lic. Laura Garrido", CUIT="23-24855637-4",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=100000,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-02", NombreCompleto="Lic. Micaela Casagrande", CUIT="27-38613762-0",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=52780,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-30", NombreCompleto="Lic. Micaela Casagrande", CUIT="27-38613762-0",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=42224,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-02", NombreCompleto="Lic. Abril Rodriguez Rivero", CUIT="27-43049591-2",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=100240,
+    )
+    repo.crear(
+        Fecha=f"{periodo}-30", NombreCompleto="Lic. Abril Rodriguez Rivero", CUIT="27-43049591-2",
+        Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=60137,
+    )
+    for fecha, importe in ((f"{periodo}-02", 4500), (f"{periodo}-04", 4329), (f"{periodo}-30", 5278)):
+        repo.crear(
+            Fecha=fecha, NombreCompleto="Lic. Vanina Orsino", CUIT="27-35136426-8",
+            Relacion="Profesional del espacio", TitularCuentaReceptora="Celeste - CA Banco Macro", Importe=importe,
+        )
+
+    filas = {f.nombre_completo: f for f in listar_facturacion(conn, periodo)}
+
+    assert filas["Lic. Laura Garrido"].importe == 273000
+    assert filas["Lic. Micaela Casagrande"].importe == 95004
+    assert filas["Lic. Abril Rodriguez Rivero"].importe == 160377
+    assert filas["Lic. Vanina Orsino"].importe == 14107
+
+
 # ------------------------------------------------------------------- categoria_desde_relacion
 
 def test_categoria_desde_relacion_paciente_de_celeste():

@@ -191,9 +191,17 @@ CREATE TABLE IF NOT EXISTS Profesional (
     -- `ConceptoAFacturar` (texto libre, puede tener la variable
     -- "{mm-yyyy}") quedan habilitados — ver `app.negocio.facturacion_
     -- mensual.generar_instancias_facturacion`.
+    -- Pedido explícito de la clienta: "Los conceptos a facturar en
+    -- todos los profesionales del sistema, los que ya están y los que
+    -- se van a agregar, tienen que tener el siguiente texto: 'Servicios
+    -- período {mm-yyyy}'... El período a listar por defecto tiene que
+    -- ser el anterior para todas las personas" — DEFAULT acá cubre
+    -- TODO profesional nuevo de acá en más; una migración (`app/db/
+    -- migraciones.py`) sincroniza los dos valores para los ya
+    -- cargados antes de esta ronda.
     IncluirListadoFacturacion INTEGER NOT NULL DEFAULT 0,
-    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')),
-    ConceptoAFacturar TEXT,
+    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')) DEFAULT 'Anterior',
+    ConceptoAFacturar TEXT DEFAULT 'Servicios período {mm-yyyy}',
     CampoLibre1 TEXT,
     CampoLibre2 TEXT,
     CampoLibre3 TEXT
@@ -930,7 +938,21 @@ CREATE TABLE IF NOT EXISTS Configuracion (
     -- Administrador a la vez — nunca se pide en el uso normal del sistema.
     MinutosInactividadBloqueo INTEGER NOT NULL DEFAULT 15,
     ContrasenaMaestraHash TEXT,
-    ContrasenaMaestraSalt TEXT
+    ContrasenaMaestraSalt TEXT,
+    -- Facturación mensual: marca que la migración "{Servicios período
+    -- {mm-yyyy}} para todo Profesional/PersonaFamilia ya existente" (ver
+    -- `app/db/migraciones.py::_fijar_concepto_a_facturar_default_para_
+    -- todos`) ya corrió una vez — a diferencia de otras migraciones de
+    -- este módulo (ej. `PeriodoAListar='Anterior'`, que se re-aplica en
+    -- cada arranque sin problema porque nadie tiene pedido cambiarlo
+    -- por fila todavía), ésta SÍ tiene que dejar de tocar la columna
+    -- después de la primera vez: la clienta documentó explícitamente
+    -- que después de esta carga pareja va a ir customizando el
+    -- concepto caso por caso ("Luego obviamente voy haciendo los
+    -- cambios puntuales caso por caso") y esas personalizaciones
+    -- tienen que sobrevivir al próximo arranque del sistema, no
+    -- pisarse de vuelta por el valor parejo de esta ronda.
+    ConceptoAFacturarInicializado INTEGER NOT NULL DEFAULT 0
 );
 
 -- 3.31 NivelAcceso (Seguridad: catálogo de niveles de acceso — Orden define el
@@ -1062,9 +1084,14 @@ CREATE TABLE IF NOT EXISTS PersonaFamilia (
     -- una obra social, etc.) — se elige una vez por registro, no se
     -- vuelve a pedir cada período.
     Relacion TEXT,
+    -- Mismo pedido/criterio que el `IncluirListadoFacturacion`/
+    -- `PeriodoAListar`/`ConceptoAFacturar` de Profesional, arriba —
+    -- default válido también para los Pacientes de Celeste/Empresas y
+    -- comercios/Obras sociales y prepagas/Familia y personas
+    -- relacionadas que comparten esta misma tabla.
     IncluirListadoFacturacion INTEGER NOT NULL DEFAULT 0,
-    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')),
-    ConceptoAFacturar TEXT,
+    PeriodoAListar TEXT CHECK (PeriodoAListar IS NULL OR PeriodoAListar IN ('Actual', 'Anterior')) DEFAULT 'Anterior',
+    ConceptoAFacturar TEXT DEFAULT 'Servicios período {mm-yyyy}',
     -- Control de pagos (pedido explícito de la clienta): no toda
     -- PersonaFamilia tiene que poder recibir una Afectación de "Persona"
     -- en un Concepto — solo Marcelo/Celeste (las dos originales de este

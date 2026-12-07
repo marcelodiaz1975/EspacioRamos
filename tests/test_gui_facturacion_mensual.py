@@ -986,6 +986,73 @@ def test_tabla_de_ingreso_de_datos_queda_ordenada_por_fecha_titular_cuit(qtbot, 
     assert nombres == ["Reciente A", "Reciente B", "Viejo"]
 
 
+def test_tabla_de_ingreso_de_datos_es_ordenable_por_encabezado(qtbot, conn):
+    """Pedido explícito de la clienta: "Al pinchar en la tabla que sea
+    ordenable" — click en el encabezado de "Nombre completo" ordena
+    alfabéticamente, y seleccionar una fila después de ordenar sigue
+    trayendo el registro CORRECTO al formulario (no el de su posición
+    original, que ya no coincide con la visual)."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-05", NombreCompleto="Zulema", CUIT="20111111112", Importe=100)
+    repo.crear(Fecha="2026-11-06", NombreCompleto="Ana", CUIT="20222222223", Importe=200)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    panel.tabla.sortItems(panel._COL_NOMBRE, Qt.SortOrder.AscendingOrder)
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Ana", "Zulema"]
+
+    panel.tabla.selectRow(0)
+    assert panel.campo_nombre.text() == "Ana"
+    assert panel.campo_cuit.text() == "20222222223"
+
+
+def test_f5_en_ingreso_de_datos_resetea_tambien_el_orden_de_la_tabla(qtbot, conn):
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-11-05", NombreCompleto="Zulema", Importe=100)
+    repo.crear(Fecha="2026-11-20", NombreCompleto="Ana", Importe=200)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.tabla.sortItems(panel._COL_NOMBRE, Qt.SortOrder.AscendingOrder)
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
+
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    # Vuelve al orden natural (Fecha más reciente arriba): "Ana" (20)
+    # antes que "Zulema" (05), por fecha, no por el sort alfabético
+    # que se había aplicado.
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
+    assert panel.tabla.item(1, panel._COL_NOMBRE).text() == "Zulema"
+    assert panel.tabla.horizontalHeader().sortIndicatorSection() == -1
+
+
+def test_crear_con_filtros_activos_los_resetea_al_terminar(qtbot, conn):
+    """Pedido explícito de la clienta: "Si ingreso un concepto con un
+    filtro activo, al terminar de ingresarlo quiero que resetee a su
+    estado original a todos los filtros en los cuales había
+    seleccionado algo"."""
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-05", NombreCompleto="Alguien Ya Cargado", Importe=100,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.filtro_nombre.setText("algo que no matchea")
+    panel.filtro_cuit.setText("20111111112")
+
+    panel.campo_nombre.setText("Juan Pérez")
+    panel.spin_importe.setValue(1000)
+    panel._crear()
+
+    assert panel.filtro_nombre.text() == ""
+    assert panel.filtro_cuit.text() == ""
+    assert panel.filtro_periodo.currentIndex() == 0
+    assert panel.filtro_titular.currentIndex() == 0
+
+
 def test_eliminar_borra_el_registro_seleccionado(qtbot, conn):
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
@@ -1215,6 +1282,50 @@ def test_seleccionar_una_fila_entera_habilita_duplicar_registro(qtbot, conn):
     panel.tabla.selectRow(0)
 
     assert panel.boton_duplicar.isEnabled() is True
+
+
+def test_tabla_de_facturas_para_emitir_es_ordenable_por_encabezado(qtbot, conn):
+    """Pedido explícito de la clienta: "Al pinchar en la tabla que sea
+    ordenable" — después de ordenar por "Nombre completo", seleccionar
+    la fila trae el registro CORRECTO (los botones por fila, que ya
+    capturan su propia `FilaFacturacion` por clausura, también siguen
+    actuando sobre el registro correcto)."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Zulema", CUIT="20111111112", Importe=100)
+    repo.crear(Fecha=f"{periodo}-06", NombreCompleto="Ana", CUIT="20222222223", Importe=200)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel.tabla.sortItems(panel._COL_NOMBRE, Qt.SortOrder.AscendingOrder)
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Ana", "Zulema"]
+
+    panel.tabla.selectRow(0)
+    assert panel._fila_seleccionada.nombre_completo == "Ana"
+
+
+def test_f5_en_facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla(qtbot, conn):
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Zulema", Importe=100)
+    repo.crear(Fecha=f"{periodo}-20", NombreCompleto="Ana", Importe=200)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+    panel.tabla.sortItems(panel._COL_NOMBRE, Qt.SortOrder.AscendingOrder)
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
+
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.reiniciar()
+
+    # Orden natural (Fecha más reciente arriba): "Ana" (20) antes que
+    # "Zulema" (05), no el orden alfabético que se había aplicado.
+    assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
+    assert panel.tabla.item(1, panel._COL_NOMBRE).text() == "Zulema"
+    assert panel.tabla.horizontalHeader().sortIndicatorSection() == -1
 
 
 def test_duplicar_registro_deshabilitado_para_fila_automatica(qtbot, conn):

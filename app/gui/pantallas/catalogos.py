@@ -710,10 +710,20 @@ def pantalla_personas_de_la_familia(conn: sqlite3.Connection, *, anidado: bool =
     'Celeste' vamos a dejarlo como 'Personas de la familia'" + (ronda
     posterior) "Agregame una relación, 'Miembro de la familia' para
     poder asignarle a Celeste y a Marcelo, y al cargar en esa solapa
-    que sea la única relación seteada por defecto"."""
+    que sea la única relación seteada por defecto". Ronda posterior:
+    renombrado a "Familia y personas relacionadas" (solo el título
+    visible — la `Categoria` interna en `PersonaFamilia` se deja
+    "Personas de la familia" sin tocar, mismo criterio que cualquier
+    renombre de este sistema) + segunda relación propia, "Persona
+    vinculada con la familia" ("Agregar una relación... aplica a este
+    catálogo unicamente") — las dos relaciones de esta pantalla caen
+    al default "Personas de la familia" en `categoria_desde_relacion`
+    (`app/negocio/facturacion_mensual.py`), así que no hizo falta
+    sumar la nueva a `CATEGORIAS_POR_RELACION`."""
     return _pantalla_persona_familia(
-        conn, categoria="Personas de la familia", titulo="Personas de la familia",
-        etiqueta_buscar="Buscar persona", relaciones=("Miembro de la familia",), anidado=anidado,
+        conn, categoria="Personas de la familia", titulo="Familia y personas relacionadas",
+        etiqueta_buscar="Buscar persona",
+        relaciones=("Miembro de la familia", "Persona vinculada con la familia"), anidado=anidado,
     )
 
 

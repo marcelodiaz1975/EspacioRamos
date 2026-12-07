@@ -39,6 +39,18 @@ from app.repositorio.registro import obtener_repositorio
 
 ESTADOS_FACTURACION = ("Pendiente", "Facturado", "Archivado")
 
+# Pedido explícito de la clienta: "Los conceptos a facturar en todos
+# los profesionales del sistema, los que ya están y los que se van a
+# agregar, tienen que tener el siguiente texto: 'Servicios período
+# {mm-yyyy}'" (+ "Para los pacientes de Celeste 'Servicios período
+# {mm-yyyy}'", mismo texto) — también el DEFAULT de esquema de
+# `Profesional.ConceptoAFacturar`/`PersonaFamilia.ConceptoAFacturar`
+# (`app/db/schema.sql`) y lo que usa la migración que sincroniza a los
+# ya cargados (`app/db/migraciones.py::_fijar_concepto_a_facturar_
+# default_para_todos`) — una sola constante para no repetir el literal
+# en los tres lugares.
+CONCEPTO_A_FACTURAR_DEFAULT = "Servicios período {mm-yyyy}"
+
 # (nombre de tabla, nombre de columna Id) por tipo de origen de una
 # InstanciaFacturacionMensual — mismo criterio que `_CAMPO_DB_POR_TIPO`
 # de Control de pagos para resolver en vivo contra la tabla real.

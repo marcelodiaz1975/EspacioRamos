@@ -1001,14 +1001,20 @@ def _opciones_relacion(pantalla, conn) -> list[str]:
     return [v for v, _ in campo.opciones(conn)]
 
 
-def test_personas_de_la_familia_relacion_restringida_a_miembro_de_la_familia(qtbot, conn):
+def test_personas_de_la_familia_relacion_restringida_a_miembro_y_persona_vinculada(qtbot, conn):
     """Pedido explícito de la clienta: "Agregame una relación, 'Miembro
     de la familia' para poder asignarle a Celeste y a Marcelo, y al
     cargar en esa solapa que sea la unica relación seteada por defecto
-    para evitar errores en el ingreso"."""
+    para evitar errores en el ingreso" + (ronda posterior, catálogo ya
+    renombrado a "Familia y personas relacionadas") "Agregar una
+    relación, 'Persona vinculada con la familia', aplica a este
+    catálogo unicamente" — el combo ahora ofrece las dos, pero una
+    fila nueva sigue cayendo en la primera ("Miembro de la familia",
+    mismo default de siempre: `_opciones_relacion_restringida`
+    preserva el orden pasado)."""
     pantalla = catalogos.pantalla_personas_de_la_familia(conn)
     qtbot.addWidget(pantalla)
-    assert _opciones_relacion(pantalla, conn) == ["Miembro de la familia"]
+    assert _opciones_relacion(pantalla, conn) == ["Miembro de la familia", "Persona vinculada con la familia"]
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
     qtbot.addWidget(dialogo)
     assert dialogo._entradas["Relacion"].currentText() == "Miembro de la familia"

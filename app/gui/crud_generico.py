@@ -1001,7 +1001,24 @@ class _DialogoRegistro(QDialog):
         # terminar con un diálogo absurdamente ancho por un solo campo
         # larguísimo (ahí ya pasa a envolver en dos líneas, como antes).
         ancho = max(480, min(formulario.sizeHint().width() + 32, 900))
-        alto = min(60 + 40 * len(campos), 640)
+        # Alto dinámico: pedido explícito de la clienta ("Ampliar los
+        # cuadros de diálogo para que salgan enteros sin necesidad de
+        # escrolear... hay algunos que se abren asi, como por ejemplo
+        # el de 'Obras sociales, prepagas y equipos terapéuticos'") —
+        # `60 + 40 * len(campos)` con techo fijo en 640px era una
+        # estimación pareja por campo que no contaba ni filas extra
+        # (ej. la fila del botón de variables de "Concepto a
+        # facturar") ni que cada tipo de campo mide distinto (un combo/
+        # booleano no es igual a un QLineEdit) — un catálogo con
+        # bastantes campos quedaba cortado adentro del `QScrollArea` ya
+        # existente. Mismo criterio que el ancho, de acá arriba: se
+        # calcula contra el alto REAL que pide el formulario ya armado
+        # (`sizeHint()`) más el de los botones, con un techo contra el
+        # alto disponible de LA PANTALLA (no un número fijo) para no
+        # terminar más alto que el propio monitor.
+        pantalla = QGuiApplication.primaryScreen()
+        alto_maximo_pantalla = pantalla.availableGeometry().height() - 80 if pantalla is not None else 640
+        alto = min(formulario.sizeHint().height() + botones.sizeHint().height() + 40, max(alto_maximo_pantalla, 300))
         # multiplicador_ancho/multiplicador_alto (pedido puntual, Mensajes
         # predefinidos: "el doble de ancho y de alto que el que se abre
         # ahora", y después "reducí el alto... un 30%" sin tocar el
@@ -1018,7 +1035,7 @@ class _DialogoRegistro(QDialog):
             # la pantalla principal, centrada en X y bien arriba en Y en
             # vez de centrada en Y (que la dejaría más abajo de lo que
             # pidió la clienta, "para que se vea completo al abrir").
-            pantalla = QGuiApplication.primaryScreen()
+            # `pantalla` ya se resolvió arriba, para el techo del alto.
             if pantalla is not None:
                 geometria = pantalla.availableGeometry()
                 x = geometria.x() + max(0, (geometria.width() - self.width()) // 2)

@@ -114,6 +114,26 @@ def test_dialogo_registro_numero_valido_se_acepta(qtbot, conn):
     assert dialogo.valores()["SaldoCuentaActual"] == 123.45
 
 
+def test_dialogo_registro_con_muchos_campos_no_necesita_escrolear(qtbot, conn):
+    """Pedido explícito de la clienta: "Ampliar los cuadros de diálogo
+    para que salgan enteros sin necesidad de escrolear, de todos los
+    catálogos del formulario, hay algunos que se abren asi, como por
+    ejemplo el de 'Obras sociales, prepagas y equipos terapéuticos'" —
+    el alto fijo viejo (`60 + 40 * len(campos)`, techo en 640px) no
+    contaba filas extra (ej. la de un botón de variables) ni que cada
+    tipo de campo mide distinto; ahora se calcula contra el alto REAL
+    del formulario ya armado, con techo en el alto disponible de la
+    pantalla en vez de un número fijo. Simula un catálogo con bastantes
+    campos (como el real, que tiene 11) para confirmar que el
+    `QScrollArea` interno ya no tiene nada que escrolear."""
+    campos = [Campo(f"Campo{i}", f"Campo {i}") for i in range(11)]
+    dialogo = _DialogoRegistro(conn, campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    dialogo.show()
+    scroll = dialogo.findChild(QScrollArea)
+    assert scroll.verticalScrollBar().maximum() == 0
+
+
 def test_pantalla_crud_eliminar_sin_seleccion_no_falla(qtbot, conn):
     pantalla = PantallaCRUD(conn, "Edificio", "Edificios", _campos_edificio())
     qtbot.addWidget(pantalla)
