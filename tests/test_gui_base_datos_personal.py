@@ -29,20 +29,21 @@ def test_titulo_de_pantalla_es_jerarquia_1(qtbot, conn):
     assert titulo.text() == "BASE DE DATOS"
 
 
-def test_tiene_formato_solapa_con_las_seis_pestanas_en_orden(qtbot, conn):
+def test_tiene_formato_solapa_con_las_siete_pestanas_en_orden(qtbot, conn):
     """Reestructuración de formularios (ver CLAUDE.md): los catálogos
     livianos de Afectación que antes vivían como solapas de "Control de
     pagos" se mudan acá, debajo de "Vista rápida y configuración"
     dentro de "Módulo personal y familiar". "Personas" se dividió
-    después en cuatro solapas (pedido explícito de la clienta, ver
-    CLAUDE.md "Nuevos catálogos de Facturación mensual")."""
+    después en varias solapas (pedido explícito de la clienta, ver
+    CLAUDE.md "Nuevos catálogos de Facturación mensual") — "Inquilinos"
+    sumada en una ronda posterior, al final."""
     pantalla = PantallaBaseDatosPersonal(conn)
     qtbot.addWidget(pantalla)
     solapas = pantalla.findChild(QTabWidget)
     assert solapas is not None
     assert [solapas.tabText(i) for i in range(solapas.count())] == [
         "Inmuebles personales", "Rodados", "Familia y personas relacionadas", "Pacientes de Celeste",
-        "Empresas y comercios", "Obras sociales, prepagas y equipos terapéuticos",
+        "Empresas y comercios", "Obras sociales, prepagas y equipos terapéuticos", "Inquilinos",
     ]
 
 
@@ -52,7 +53,7 @@ def test_catalogos_anidados_de_afectacion_funcionan(qtbot, conn):
     paneles = (
         pantalla.panel_inmuebles_personales, pantalla.panel_rodados, pantalla.panel_personas_de_la_familia,
         pantalla.panel_pacientes_de_celeste, pantalla.panel_empresas_y_comercios,
-        pantalla.panel_obras_sociales_y_prepagas,
+        pantalla.panel_obras_sociales_y_prepagas, pantalla.panel_inquilinos,
     )
     for panel in paneles:
         assert panel.objectName() == "panelSolapa"
@@ -62,7 +63,7 @@ def test_catalogos_anidados_de_afectacion_funcionan(qtbot, conn):
 
 
 def test_cada_catalogo_de_persona_familia_solo_ve_y_crea_su_propia_categoria(qtbot, conn, monkeypatch):
-    """Las cuatro solapas comparten la MISMA tabla (`PersonaFamilia`,
+    """Las solapas comparten la MISMA tabla (`PersonaFamilia`,
     discriminada por `Categoria`, ver `PantallaCRUD.filtro_fijo`) —
     cada una tiene que ver y crear solo lo suyo, sin que la clienta
     tenga que elegir la categoría a mano."""
@@ -75,6 +76,7 @@ def test_cada_catalogo_de_persona_familia_solo_ve_y_crea_su_propia_categoria(qtb
         (pantalla.panel_pacientes_de_celeste, "Pacientes de Celeste"),
         (pantalla.panel_empresas_y_comercios, "Empresas y comercios"),
         (pantalla.panel_obras_sociales_y_prepagas, "Obras sociales y prepagas"),
+        (pantalla.panel_inquilinos, "Inquilinos"),
     )
 
     for panel, categoria in paneles_y_categorias:
@@ -86,7 +88,7 @@ def test_cada_catalogo_de_persona_familia_solo_ve_y_crea_su_propia_categoria(qtb
         panel._nuevo()
 
     repo = obtener_repositorio(conn, "PersonaFamilia")
-    assert len(repo.listar()) == 4  # las cuatro, sin mezclarse entre pantallas
+    assert len(repo.listar()) == 5  # las cinco, sin mezclarse entre pantallas
     for panel, categoria in paneles_y_categorias:
         panel.actualizar()
         assert panel.tabla_widget.rowCount() == 1

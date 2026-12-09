@@ -51,6 +51,17 @@ ESTADOS_FACTURACION = ("Pendiente", "Facturado", "Archivado")
 # en los tres lugares.
 CONCEPTO_A_FACTURAR_DEFAULT = "Servicios período {mm-yyyy}"
 
+# Pedido explícito de la clienta, ronda posterior: "Catálogo 'Pacientes
+# de Celeste' — En el concepto prefijado que quede 'Servicios
+# profesionales período {mm-yyyy}'" — default propio de esa categoría
+# en vez del general (`CONCEPTO_A_FACTURAR_DEFAULT`), usado por el
+# pre-llenado del diálogo de catálogo (`app/gui/pantallas/catalogos.py`),
+# por "Agregar a la base"/"Editar de la base" (`_DialogoPersonaRapida`,
+# solo al crear) y por la migración que lo sincroniza a lo ya cargado
+# (`_fijar_concepto_pacientes_de_celeste`, `app/db/migraciones.py`) — ver
+# `concepto_default_desde_categoria` acá abajo.
+CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE = "Servicios profesionales período {mm-yyyy}"
+
 # (nombre de tabla, nombre de columna Id) por tipo de origen de una
 # InstanciaFacturacionMensual — mismo criterio que `_CAMPO_DB_POR_TIPO`
 # de Control de pagos para resolver en vivo contra la tabla real.
@@ -70,6 +81,11 @@ CATEGORIAS_POR_RELACION = {
     "Comercio vinculado": "Empresas y comercios",
     "Obra social vinculada a Celeste": "Obras sociales y prepagas",
     "Prepaga vinculada a Celeste": "Obras sociales y prepagas",
+    # Pedido explícito de la clienta (Base de datos, nueva solapa
+    # "Inquilinos"): "La relación que se tiene que agregar es
+    # 'Inquilino', y para cargar a esa BD sería la única opción válida
+    # disponible."
+    "Inquilino": "Inquilinos",
 }
 
 
@@ -87,6 +103,19 @@ def categoria_desde_relacion(relacion: str | None) -> str:
     "Personas de la familia", que es justamente lo correcto para ese
     caso."""
     return CATEGORIAS_POR_RELACION.get(relacion or "", "Personas de la familia")
+
+
+def concepto_default_desde_categoria(categoria: str) -> str:
+    """Qué texto de "Concepto a facturar" le corresponde por default a una
+    `PersonaFamilia` recién creada, según su `Categoria` (ver
+    `categoria_desde_relacion` acá arriba) — "Pacientes de Celeste" tiene
+    el suyo propio (pedido explícito de la clienta); cualquier otra
+    categoría cae al general (`CONCEPTO_A_FACTURAR_DEFAULT`, el mismo que
+    ya rige para `Profesional` y para el resto de los catálogos de
+    `PersonaFamilia`)."""
+    if categoria == "Pacientes de Celeste":
+        return CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE
+    return CONCEPTO_A_FACTURAR_DEFAULT
 
 
 def texto_concepto_facturar(plantilla: str | None, periodo: str) -> str:

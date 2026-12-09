@@ -942,6 +942,19 @@ def test_fecha_especial_sin_regeneracion_no_muestra_cartel_de_regeneracion(qtbot
     assert not any("se regeneraron" in a[-1].lower() for a in avisos)
 
 
+# ------------------------------- Inmuebles personales: lista editable TipoInmueble
+
+def test_inmuebles_personales_tipo_inmueble_ofrece_los_tres_valores_sembrados(qtbot, conn):
+    """Pedido explícito de la clienta: "Base de datos 'Inmuebles
+    personales' — En la lista para marcar el tipo de inmueble poneme
+    'Vivienda', 'Local comercial', 'Otro'" — el `Campo` del combo ya
+    existía; solo faltaba sembrar esta lista (`app/db/seed.py`)."""
+    pantalla = catalogos.pantalla_inmuebles_personales(conn)
+    qtbot.addWidget(pantalla)
+    campo = next(c for c in pantalla.campos if c.nombre == "TipoInmueble")
+    assert [v for v, _ in campo.opciones(conn)] == ["Vivienda", "Local comercial", "Otro"]
+
+
 # ------------------------------- Personas (PersonaFamilia): Facturación mensual
 
 def test_personas_tiene_los_campos_de_facturacion_y_cuit(qtbot, conn):
@@ -1027,6 +1040,72 @@ def test_pacientes_de_celeste_relacion_restringida_a_paciente_de_celeste(qtbot, 
     dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
     qtbot.addWidget(dialogo)
     assert dialogo._entradas["Relacion"].currentText() == "Paciente de Celeste"
+
+
+def test_inquilinos_relacion_restringida_a_inquilino(qtbot, conn):
+    """Pedido explícito de la clienta: "La relación que se tiene que
+    agregar es 'Inquilino', y para cargar a esa BD sería la única
+    opción válida disponible."."""
+    pantalla = catalogos.pantalla_inquilinos(conn)
+    qtbot.addWidget(pantalla)
+    assert _opciones_relacion(pantalla, conn) == ["Inquilino"]
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    assert dialogo._entradas["Relacion"].currentText() == "Inquilino"
+
+
+def test_pacientes_de_celeste_concepto_prefijado_en_un_alta_nueva(qtbot, conn):
+    """Pedido explícito de la clienta: "Catálogo 'Pacientes de Celeste'
+    — En el concepto prefijado que quede 'Servicios profesionales
+    período {mm-yyyy}'" — un alta nueva ya lo trae precargado (sin
+    necesidad de tildar "Incluír..." para verlo: el campo está
+    deshabilitado pero ya muestra el texto)."""
+    pantalla = catalogos.pantalla_pacientes_de_celeste(conn)
+    qtbot.addWidget(pantalla)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    pantalla.al_abrir_dialogo(dialogo)
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == "Servicios profesionales período {mm-yyyy}"
+
+
+def test_pacientes_de_celeste_concepto_no_pisa_uno_ya_editado_al_reabrir(qtbot, conn):
+    """El pre-llenado solo tiene que actuar sobre un campo en blanco —
+    si la clienta ya borró el texto prefijado y escribió otra cosa (o
+    el diálogo se reabre con ese valor, ej. tras un error de
+    validación), no se lo pisa de vuelta."""
+    pantalla = catalogos.pantalla_pacientes_de_celeste(conn)
+    qtbot.addWidget(pantalla)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    dialogo._entradas["ConceptoAFacturar"].setPlainText("Un texto distinto")
+    pantalla.al_abrir_dialogo(dialogo)
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == "Un texto distinto"
+
+
+def test_pacientes_de_celeste_concepto_no_se_precarga_al_editar_uno_existente(qtbot, conn):
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente de Celeste", Relacion="Paciente de Celeste", Categoria="Pacientes de Celeste",
+        ConceptoAFacturar="",
+    )
+    pantalla = catalogos.pantalla_pacientes_de_celeste(conn)
+    qtbot.addWidget(pantalla)
+    registro = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Editar registro", registro=registro)
+    qtbot.addWidget(dialogo)
+    pantalla.al_abrir_dialogo(dialogo)
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == ""
+
+
+def test_otros_catalogos_de_persona_familia_no_precargan_el_concepto_de_pacientes(qtbot, conn):
+    """`concepto_default` es propio de "Pacientes de Celeste" — el resto
+    de los catálogos de `PersonaFamilia` sigue sin ningún pre-llenado
+    (cae al DEFAULT general de columna, no al de esta categoría)."""
+    pantalla = catalogos.pantalla_personas_de_la_familia(conn)
+    qtbot.addWidget(pantalla)
+    dialogo = _DialogoRegistro(conn, pantalla.campos, "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    pantalla.al_abrir_dialogo(dialogo)
+    assert dialogo._entradas["ConceptoAFacturar"].toPlainText() == ""
 
 
 def test_empresas_y_comercios_relacion_restringida_a_las_dos_relaciones_propias(qtbot, conn):

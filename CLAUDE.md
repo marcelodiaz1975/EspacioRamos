@@ -3469,3 +3469,115 @@ solapa se refleja al volver). pyflakes limpio. Confirmado además con un
 script aislado fuera de pytest, reproduciendo el caso real paso a paso.
 Suite de `test_gui_facturacion_mensual.py`: 88 passed.
 
+## Ronda nueva (BD adjuntada + PDF modelo "IT Expert SRL"): tres ajustes rápidos ya cerrados
+
+Pedido explícito de la clienta, un solo mensaje largo con varios pedidos
+grandes (BD real + PDF de referencia adjuntados) — de los ~10 ítems del
+mensaje, estos tres quedan cerrados en esta ronda (bajo riesgo, sin
+ambigüedad); el resto (rediseño completo de color/orden/estado
+"Invalido" de "Facturas para emitir", y las tres solapas nuevas de
+casos especiales de Facturación mensual — "Myrian Castro"/
+"Inquilinos"/"Rendición IT Expert SRL" — con cálculos reales de
+facturación/impuestos) necesita preguntas de aclaración a la clienta
+antes de implementarse (pendiente, ver más abajo).
+
+**1. "Catálogo 'Pacientes de Celeste' — En el concepto prefijado que
+quede 'Servicios profesionales período {mm-yyyy}'":** texto propio de
+esta categoría (`CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE`,
+`app/negocio/facturacion_mensual.py`) en vez del general
+(`CONCEPTO_A_FACTURAR_DEFAULT`). Investigado antes de escribir nada:
+el DEFAULT de columna de `schema.sql` NUNCA se aplica al crear desde el
+diálogo completo del catálogo (`_DialogoRegistro.valores()` siempre
+manda el valor actual de cada campo, aunque esté en blanco), así que
+hizo falta un pre-llenado explícito (`_pantalla_persona_familia` suma
+un parámetro `concepto_default`, compuesto con `habilitar_segun_
+incluir_listado` vía un `al_abrir_dialogo` propio) que solo actúa en un
+alta nueva (`dialogo.registro is None`) y solo si el campo está en
+blanco — nunca pisa un concepto ya cargado/editado. "Agregar a la
+base"/"Editar de la base" (`_DialogoPersonaRapida`) tenía el mismo
+gap por otra vía (nunca mandaba `ConceptoAFacturar` en absoluto): se
+agrega SOLO al crear (`self._persona is None`), nunca al editar.
+Migración nueva `_fijar_concepto_pacientes_de_celeste` sincroniza a lo
+ya cargado — a diferencia de `_fijar_concepto_a_facturar_default_para_
+todos` (que necesita un flag de "una sola vez" en `Configuracion`),
+esta no lo necesita: el `WHERE` pisa específicamente el texto GENERAL
+viejo, así que una vez corregida (por esta migración o a mano por la
+clienta) deja de encontrarla para siempre.
+
+**2. "Base de datos 'Inmuebles personales' — En la lista para marcar
+el tipo de inmueble poneme 'Vivienda', 'Local comercial', 'Otro'":** el
+`Campo` del combo (`pantalla_inmuebles_personales`) ya existía con
+`tipo="combo"`/`combo_editable=True` — solo faltaba sembrar la lista
+("TipoInmueble" nunca tuvo valores en `seed.py` ni en la base real
+adjuntada, confirmado por consulta directa; los dos valores ya
+cargados a mano por la clienta, "Vivienda"/"Local comercial", quedan
+intactos). **Bug encontrado al implementar esto:** `_precargar_listas_
+control_pagos` (el mecanismo que sincroniza una lista nueva a una base
+YA en uso) no es genérico sobre TODO `LISTAS_EDITABLES` como asumía la
+documentación de una ronda anterior — itera una tupla FIJA de 3 tipos
+("CategoriaControlPagos"/"MedioPagoControlPagos"/
+"RelacionFacturacionMensual"); se le suma "TipoInmueble" a esa tupla
+(y, en el punto 3, ahí mismo ya estaba "RelacionFacturacionMensual",
+así que "Inquilino" no necesitó este fix).
+
+**3. "Base de datos, nueva solapa 'Inquilinos' — Agregame una solapa
+al final de la BD... La relación que se tiene que agregar es
+'Inquilino', y para cargar a esa BD sería la única opción válida
+disponible":** `pantalla_inquilinos` nueva (`catalogos.py`), mismo
+patrón que los otros cuatro catálogos de `PersonaFamilia`
+(`_pantalla_persona_familia` con `categoria="Inquilinos"`,
+`relaciones=("Inquilino",)`) — se agrega como última solapa de
+`base_datos_personal.py`. `CATEGORIAS_POR_RELACION` suma `"Inquilino":
+"Inquilinos"` (`app/negocio/facturacion_mensual.py`) — esto extiende
+gratis, sin ningún código nuevo, la migración ya generalizada
+`_clasificar_categoria_persona_familia` (que itera ese dict) para que
+una `PersonaFamilia` con esa Relación cargada de cualquier forma
+anterior se reclasifique sola.
+
+Tests nuevos: `tests/test_catalogos.py` (7: pre-llenado de concepto en
+alta nueva/no pisa uno editado/no se precarga al editar/otros catálogos
+no lo heredan, combo TipoInmueble con los tres valores sembrados,
+Relación restringida a "Inquilino"); `tests/test_gui_facturacion_
+mensual.py` (2: "Agregar a la base" setea el concepto según categoría,
+"Editar de la base" no lo pisa); `tests/test_migraciones.py` (6: fija/
+no pisa personalización/no toca otras categorías/sin tabla no rompe —
+concepto Pacientes de Celeste; agrega TipoInmueble a base ya sembrada;
+clasifica Inquilinos por relación) + 2 tests preexistentes actualizados
+(conjunto completo de valores de "RelacionFacturacionMensual", ahora
+con "Inquilino"); `tests/test_gui_base_datos_personal.py` (7 solapas en
+vez de 6, catálogo nuevo solo ve/crea su propia categoría). pyflakes
+limpio en los nueve archivos de `app/` tocados y los cuatro de
+`tests/`. Capturas de pantalla (Qt offscreen) confirmando la solapa
+"Inquilinos" nueva y el pre-llenado de "Concepto a facturar" en
+"Pacientes de Celeste". Suite de `test_catalogos.py`/`test_gui_base_
+datos_personal.py`/`test_migraciones.py`/`test_facturacion_mensual.py`/
+`test_gui_facturacion_mensual.py`/`test_control_pagos.py`/`test_gui_
+control_pagos.py`: 393 passed.
+
+Pendiente de esta misma ronda, a confirmar con la clienta antes de
+implementar (ver el resto del mensaje original, reproducido completo
+en el historial de la conversación — demasiado extenso para citarlo
+acá entero):
+- "Facturas para emitir": rediseño completo de color (5 niveles por
+  Condición fiscal: rojo Responsable Inscripto/naranja Exento/amarillo
+  Monotributo/verde Consumidor Final, dentro del grupo "pendiente") +
+  orden (período, después ese nivel) + un botón "X" nuevo entre
+  "Archivar" y "Deshacer" que manda a un estado nuevo "Invalido" y
+  acumula el importe en una fila sintética "Total para CF" (violeta,
+  entre los pendientes y los grises) + una regla de visibilidad de los
+  grises atada al período filtrado que llegó redactada de forma
+  ambigua y necesita confirmarse antes de tocar código, para no
+  esconder u mostrar mal información real de facturación ya cargada.
+- Tres solapas nuevas de Facturación mensual para casos de facturación
+  individualizados ("Myrian Castro", "Inquilinos", "Rendición IT
+  Expert SRL" — con el PDF modelo adjuntado ya verificado a mano,
+  aritmética confirmada exacta contra sus propios totales impresos)
+  — cada una con cálculos reales de plata/impuestos (conteo de lunes de
+  un mes, tarifas por consultorio con un descuento del 18% para esta
+  profesional puntual, reconciliación de IVA/percepciones/retenciones
+  para la rendición a un familiar) que hace falta precisar con la
+  clienta antes de escribir ninguna fórmula — en particular, de dónde
+  sale "el valor hora regular del mes anterior del consultorio 4 de la
+  unidad del EP 'K'" (no se encontró ninguna tabla de tarifas por
+  consultorio en el esquema todavía).
+

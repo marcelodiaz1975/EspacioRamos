@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QTextEdit, QVBoxLayou
 
 from app.gui.crud_generico import Campo, PantallaCRUD, campos_libres
 from app.gui.widgets.campos_facturacion_mensual import campos_incluir_listado_facturacion, habilitar_segun_incluir_listado
+from app.negocio.facturacion_mensual import CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE
 from app.gui.widgets.procesando import Procesando
 from app.negocio.archivos_generados import (
     nombre_carpeta_consultorio,
@@ -650,9 +651,28 @@ def _opciones_relacion_restringida(*valores: str):
     return _opciones
 
 
+def _precargar_concepto_default(dialogo, texto: str) -> None:
+    """Composición con `habilitar_segun_incluir_listado` (se llama
+    siempre DESPUÉS de esa, desde `_pantalla_persona_familia` acá abajo):
+    pre-llena "Concepto a facturar" con `texto` SOLO en un alta nueva
+    (`dialogo.registro is None`) y SOLO si el campo está en blanco —
+    nunca pisa lo que ya haya cargado o editado la clienta en un
+    registro existente. Hace falta este pre-llenado explícito porque
+    `_DialogoRegistro.valores()` (`crud_generico.py`) siempre manda el
+    valor actual del widget al crear, así que el DEFAULT de columna de
+    `schema.sql` nunca llega a aplicarse vía este diálogo completo (a
+    diferencia de "Agregar a la base", que sí lo deja al DEFAULT salvo
+    que se le pida lo contrario — ver `_DialogoPersonaRapida.guardar`)."""
+    if dialogo.registro is not None:
+        return
+    campo_concepto = dialogo._entradas["ConceptoAFacturar"]
+    if not campo_concepto.toPlainText().strip():
+        campo_concepto.setPlainText(texto)
+
+
 def _pantalla_persona_familia(
     conn: sqlite3.Connection, *, categoria: str, titulo: str, etiqueta_buscar: str,
-    relaciones: tuple[str, ...], anidado: bool = False,
+    relaciones: tuple[str, ...], anidado: bool = False, concepto_default: str | None = None,
 ) -> PantallaCRUD:
     """Pedido explícito de la clienta: "Me gustaría dividir el catalogo
     de personas en dos para que quede mas claro y prolijo el tema de la
@@ -669,7 +689,12 @@ def _pantalla_persona_familia(
     mensual/Control de pagos que opera sobre `PersonaFamilia` sigue
     funcionando igual para las cuatro, sin duplicarla. `relaciones`
     restringe el combo "Relación" a las que tienen sentido en esta
-    pantalla puntual (ver `_opciones_relacion_restringida`)."""
+    pantalla puntual (ver `_opciones_relacion_restringida`).
+    `concepto_default`, si se pasa, pre-llena "Concepto a facturar" con
+    ese texto en cada alta nueva de esta pantalla puntual (ver
+    `_precargar_concepto_default`) — sin esto, una nueva entrada cae al
+    DEFAULT general de columna (`CONCEPTO_A_FACTURAR_DEFAULT`), que es
+    lo correcto para todas las pantallas salvo "Pacientes de Celeste"."""
     campos = [
         Campo("Nombre", "Nombre", requerido=True),
         # Facturación mensual (pedido explícito de la clienta): "esa BD
@@ -698,9 +723,15 @@ def _pantalla_persona_familia(
         Campo("DisponibleParaAfectacion", "Disponible para afectación", tipo="booleano"),
         *campos_libres(conn),
     ]
+
+    def _al_abrir_dialogo(dialogo) -> None:
+        habilitar_segun_incluir_listado(dialogo)
+        if concepto_default is not None:
+            _precargar_concepto_default(dialogo, concepto_default)
+
     return PantallaCRUD(
         conn, "PersonaFamilia", titulo, campos, anidado=anidado, columna_prioritaria="Nombre",
-        al_abrir_dialogo=habilitar_segun_incluir_listado, etiqueta_buscar=etiqueta_buscar,
+        al_abrir_dialogo=_al_abrir_dialogo, etiqueta_buscar=etiqueta_buscar,
         filtro_fijo={"Categoria": categoria},
     )
 
@@ -731,10 +762,14 @@ def pantalla_pacientes_de_celeste(conn: sqlite3.Connection, *, anidado: bool = F
     """Pedido explícito de la clienta: "adonde están los pacientes de
     Celeste otro catálogo que diga 'Pacientes de Celeste'" + (ronda
     posterior) "que sea 'Pacientes de Celeste' la unica relación
-    seteada por defecto"."""
+    seteada por defecto" + (ronda posterior) "En el concepto prefijado
+    que quede 'Servicios profesionales período {mm-yyyy}'" — texto
+    propio de esta categoría en vez del general (`concepto_default`,
+    ver `_pantalla_persona_familia`)."""
     return _pantalla_persona_familia(
         conn, categoria="Pacientes de Celeste", titulo="Pacientes de Celeste",
         etiqueta_buscar="Buscar paciente", relaciones=("Paciente de Celeste",), anidado=anidado,
+        concepto_default=CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE,
     )
 
 
@@ -773,4 +808,20 @@ def pantalla_obras_sociales_y_prepagas(conn: sqlite3.Connection, *, anidado: boo
         conn, categoria="Obras sociales y prepagas", titulo="Obras sociales, prepagas y equipos terapéuticos",
         etiqueta_buscar="Buscar obra social, prepaga o equipo terapéutico",
         relaciones=("Obra social vinculada a Celeste", "Prepaga vinculada a Celeste"), anidado=anidado,
+    )
+
+
+def pantalla_inquilinos(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:
+    """Pedido explícito de la clienta: "Base de datos, nueva solapa
+    'Inquilinos' — Agregame una solapa al final de la BD que diga
+    'Inquilinos', mismo formato que el de personas de la familia, la
+    quiero para agendar a los inquilinos de inmuebles que estén en la
+    BD correspondientes... La relación que se tiene que agregar es
+    'Inquilino', y para cargar a esa BD sería la única opción válida
+    disponible." — mismo patrón que los otros cuatro catálogos de
+    `PersonaFamilia` (ver `_pantalla_persona_familia`), con una sola
+    Relación restringida (igual que "Pacientes de Celeste")."""
+    return _pantalla_persona_familia(
+        conn, categoria="Inquilinos", titulo="Inquilinos",
+        etiqueta_buscar="Buscar inquilino", relaciones=("Inquilino",), anidado=anidado,
     )

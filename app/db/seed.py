@@ -263,6 +263,12 @@ LISTAS_EDITABLES = {
                        "Mantenimiento limpieza", "Mantenimiento y administrativo"],
     "TipoLlave": ["Unidad", "Edificio", "No especificada"],
     "MotivoAusencia": ["Motivos personales", "Vacaciones fuera de cupo"],
+    # Pedido explícito de la clienta (catálogo "Inmuebles personales",
+    # módulo extendido ME1): "En la lista para marcar el tipo de inmueble
+    # poneme 'Vivienda', 'Local comercial', 'Otro'" — el `Campo` del
+    # combo ya existía (`app/gui/pantallas/catalogos.py::pantalla_
+    # inmuebles_personales`), solo faltaba sembrar esta lista.
+    "TipoInmueble": ["Vivienda", "Local comercial", "Otro"],
     # Módulo extendido ME1 ("Control de pagos") — precargadas a pedido
     # explícito de la clienta, orden tal cual se las pasó.
     "CategoriaControlPagos": [
@@ -288,11 +294,15 @@ LISTAS_EDITABLES = {
     # Pedido explícito de la clienta, al agregar la Relación "para poder
     # asignarle a Celeste y a Marcelo" en "Personas de la familia":
     # "Miembro de la familia".
+    # Pedido explícito de la clienta, al agregar la solapa "Inquilinos":
+    # "La relación que se tiene que agregar es 'Inquilino', y para
+    # cargar a esa BD sería la única opción válida disponible."
     "RelacionFacturacionMensual": [
         "Profesional del espacio", "Paciente de Celeste",
         "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste",
         "Miembro de la familia", "Persona vinculada con la familia",
+        "Inquilino",
     ],
 }
 

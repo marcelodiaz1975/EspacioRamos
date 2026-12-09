@@ -19,7 +19,11 @@ import sqlite3
 from datetime import datetime
 
 from app.negocio.dias import periodo_actual
-from app.negocio.facturacion_mensual import CATEGORIAS_POR_RELACION, CONCEPTO_A_FACTURAR_DEFAULT
+from app.negocio.facturacion_mensual import (
+    CATEGORIAS_POR_RELACION,
+    CONCEPTO_A_FACTURAR_DEFAULT,
+    CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE,
+)
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 
@@ -845,9 +849,10 @@ def _renombrar_relacion_paciente_de_celeste(conn: sqlite3.Connection) -> None:
 
 def _precargar_listas_control_pagos(conn: sqlite3.Connection) -> None:
     """Módulo extendido ME1 ("Control de pagos"/"Facturación mensual"):
-    las categorías/medios de pago/relaciones que pasó la clienta para
-    precargar (`app.db.seed.LISTAS_EDITABLES["CategoriaControlPagos"/
-    "MedioPagoControlPagos"/"RelacionFacturacionMensual"]`) no llegan a
+    las categorías/medios de pago/relaciones/tipos de inmueble que pasó
+    la clienta para precargar (`app.db.seed.LISTAS_EDITABLES
+    ["CategoriaControlPagos"/"MedioPagoControlPagos"/
+    "RelacionFacturacionMensual"/"TipoInmueble"]`) no llegan a
     una base YA en uso vía
     `sembrar_listas_editables` (que solo corre con la tabla entera
     vacía) — acá se insertan uno por uno, el valor que falte, en vez de
@@ -879,7 +884,9 @@ def _precargar_listas_control_pagos(conn: sqlite3.Connection) -> None:
     # mantener el mismo estilo del resto del archivo.
     from app.db.seed import LISTAS_EDITABLES
 
-    for tipo_lista in ("CategoriaControlPagos", "MedioPagoControlPagos", "RelacionFacturacionMensual"):
+    for tipo_lista in (
+        "CategoriaControlPagos", "MedioPagoControlPagos", "RelacionFacturacionMensual", "TipoInmueble",
+    ):
         valores = LISTAS_EDITABLES[tipo_lista]
         existentes = {
             f["Valor"] for f in conn.execute(
@@ -1136,6 +1143,36 @@ def _fijar_concepto_a_facturar_default_para_todos(conn: sqlite3.Connection) -> N
     conn.execute("UPDATE Configuracion SET ConceptoAFacturarInicializado = 1 WHERE IdConfiguracion = 1")
 
 
+def _fijar_concepto_pacientes_de_celeste(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: "Catálogo 'Pacientes de Celeste'
+    — En el concepto prefijado que quede 'Servicios profesionales
+    período {mm-yyyy}'" — "los que se van a agregar" ya queda cubierto
+    por el pre-llenado del diálogo de catálogo (`_precargar_concepto_
+    default`, `app/gui/pantallas/catalogos.py`) y por `_DialogoPersona
+    Rapida.guardar` (ambos usan `concepto_default_desde_categoria`);
+    acá se sincroniza a quien YA haya quedado con el texto GENERAL
+    (`CONCEPTO_A_FACTURAR_DEFAULT`) en esta categoría puntual — ya sea
+    porque `_fijar_concepto_a_facturar_default_para_todos` (acá arriba)
+    ya lo dejó así, o porque nació con el DEFAULT de columna antes de
+    que existiera este texto propio.
+
+    A diferencia de esa otra migración, ESTA no necesita ningún flag de
+    "una sola vez" en `Configuracion`: el `WHERE` pisa específicamente
+    el texto GENERAL viejo, no "cualquier valor actual" — una vez que
+    una fila ya tiene el texto propio de Pacientes de Celeste (puesto
+    por esta misma migración, o porque la clienta lo escribió a mano),
+    el valor ya NO es igual al texto general, así que el UPDATE deja de
+    encontrarla para siempre; nunca le pisa una personalización
+    posterior a otro texto distinto."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PersonaFamilia'").fetchone():
+        return
+    conn.execute(
+        "UPDATE PersonaFamilia SET ConceptoAFacturar = ? "
+        "WHERE Categoria = 'Pacientes de Celeste' AND ConceptoAFacturar = ?",
+        (CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE, CONCEPTO_A_FACTURAR_DEFAULT),
+    )
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1182,4 +1219,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _agregar_relacion_miembro_de_la_familia(conn)
     _fijar_periodo_a_listar_anterior_para_todos(conn)
     _fijar_concepto_a_facturar_default_para_todos(conn)
+    _fijar_concepto_pacientes_de_celeste(conn)
     conn.commit()

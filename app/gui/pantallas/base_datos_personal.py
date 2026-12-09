@@ -8,10 +8,11 @@ de `app.gui.pantallas.control_pagos` para qué quedó ahí: "Carga y
 control" e "Historial" nomás). Vive debajo de "Vista rápida y
 configuración" dentro de "Módulo personal y familiar".
 
-"Personas" se dividió después en cuatro solapas (pedido explícito de
+"Personas" se dividió después en varias solapas (pedido explícito de
 la clienta, ver CLAUDE.md "Nuevos catálogos de Facturación mensual"):
 "Personas de la familia"/"Pacientes de Celeste"/"Empresas y
-comercios"/"Obras sociales y prepagas", las cuatro sobre la MISMA tabla
+comercios"/"Obras sociales y prepagas"/"Inquilinos" (esta última
+sumada en una ronda posterior), todas sobre la MISMA tabla
 `PersonaFamilia` discriminada por `Categoria` (ver `catalogos.
 _pantalla_persona_familia`).
 
@@ -51,5 +52,9 @@ class PantallaBaseDatosPersonal(QWidget):
         self.pestanas.addTab(
             self.panel_obras_sociales_y_prepagas, "Obras sociales, prepagas y equipos terapéuticos",
         )
+        # Pedido explícito de la clienta: "Agregame una solapa al final
+        # de la BD que diga 'Inquilinos'".
+        self.panel_inquilinos = catalogos.pantalla_inquilinos(conn, anidado=True)
+        self.pestanas.addTab(self.panel_inquilinos, "Inquilinos")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)

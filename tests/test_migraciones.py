@@ -934,12 +934,35 @@ def test_aplicar_migraciones_agrega_relacion_facturacion_mensual_a_base_ya_sembr
     # relaciones_nuevas_a_base_ya_sembrada, mismo mecanismo genérico) +
     # "Miembro de la familia" (ronda de "Personas de la familia") +
     # "Persona vinculada con la familia" (ronda de "Familia y personas
-    # relacionadas").
+    # relacionadas") + "Inquilino" (ronda de la solapa "Inquilinos").
     assert valores == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
-        "Persona vinculada con la familia",
+        "Persona vinculada con la familia", "Inquilino",
     }
+    conn.close()
+
+
+def test_aplicar_migraciones_agrega_tipo_inmueble_a_base_ya_sembrada(tmp_path):
+    """Pedido explícito de la clienta: "Base de datos 'Inmuebles
+    personales' — En la lista para marcar el tipo de inmueble poneme
+    'Vivienda', 'Local comercial', 'Otro'" — mismo criterio que
+    "RelacionFacturacionMensual" acá arriba: una base YA en uso recibe
+    también esta lista nueva."""
+    conn = init_database(tmp_path / "vieja.db")
+    conn.execute(
+        "INSERT INTO ListasEditables (TipoLista, Valor, Activo, Orden) VALUES ('CondicionFiscal', 'Monotributo', 1, 0)"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'TipoInmueble'"
+        ).fetchall()
+    }
+    assert valores == {"Vivienda", "Local comercial", "Otro"}
     conn.close()
 
 
@@ -1330,7 +1353,7 @@ def test_aplicar_migraciones_renombra_relacion_paciente_de_celeste_en_base_vieja
     assert valores_lista == {
         "Profesional del espacio", "Paciente de Celeste", "Empresa vinculada", "Comercio vinculado",
         "Obra social vinculada a Celeste", "Prepaga vinculada a Celeste", "Miembro de la familia",
-        "Persona vinculada con la familia",
+        "Persona vinculada con la familia", "Inquilino",
     }
     persona = conn.execute("SELECT Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_persona,)).fetchone()
     assert persona["Relacion"] == "Paciente de Celeste"
@@ -1528,6 +1551,28 @@ def test_aplicar_migraciones_clasifica_las_otras_tres_categorias_por_relacion(tm
     assert categorias[id_comercio] == "Empresas y comercios"
     assert categorias[id_obra_social] == "Obras sociales y prepagas"
     assert categorias[id_prepaga] == "Obras sociales y prepagas"
+    conn.close()
+
+
+def test_aplicar_migraciones_clasifica_inquilinos_por_relacion(tmp_path):
+    """Pedido explícito de la clienta (Base de datos, nueva solapa
+    "Inquilinos"): "La relación que se tiene que agregar es
+    'Inquilino'" — sumar `"Inquilino": "Inquilinos"` a `CATEGORIAS_
+    POR_RELACION` (`app/negocio/facturacion_mensual.py`) extiende esta
+    migración, ya generalizada, sin ningún código nuevo acá."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_inquilino = conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Relacion) VALUES ('Guanco Leonardo Nicolás', 'Inquilino')"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    categoria = conn.execute(
+        "SELECT Categoria FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_inquilino,),
+    ).fetchone()["Categoria"]
+    assert categoria == "Inquilinos"
     conn.close()
 
 
@@ -1785,4 +1830,88 @@ def test_aplicar_migraciones_sin_tabla_configuracion_no_rompe_el_concepto_a_fact
     aplicar_migraciones(conn)  # no debe lanzar ninguna excepción
 
     assert conn.execute("SELECT ConceptoAFacturar FROM Profesional").fetchone()["ConceptoAFacturar"] is None
+    conn.close()
+
+
+# ------------------------- ConceptoAFacturar propio de "Pacientes de Celeste"
+
+def test_aplicar_migraciones_fija_concepto_propio_de_pacientes_de_celeste(tmp_path):
+    """Pedido explícito de la clienta: "Catálogo 'Pacientes de Celeste'
+    — En el concepto prefijado que quede 'Servicios profesionales
+    período {mm-yyyy}'" — una PersonaFamilia de esa categoría que haya
+    quedado con el texto GENERAL (`_fijar_concepto_a_facturar_default_
+    para_todos`, que corre antes y no distingue por categoría) se
+    corrige al texto propio."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_paciente = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente de prueba", Relacion="Paciente de Celeste", Categoria="Pacientes de Celeste",
+    )
+    id_otro = obtener_repositorio(conn, "PersonaFamilia").crear(Nombre="Alguien de la familia")
+
+    aplicar_migraciones(conn)
+
+    paciente = obtener_repositorio(conn, "PersonaFamilia").obtener(id_paciente)
+    assert paciente["ConceptoAFacturar"] == "Servicios profesionales período {mm-yyyy}"
+    otro = obtener_repositorio(conn, "PersonaFamilia").obtener(id_otro)
+    assert otro["ConceptoAFacturar"] == "Servicios período {mm-yyyy}"
+    conn.close()
+
+
+def test_aplicar_migraciones_no_pisa_una_personalizacion_de_pacientes_de_celeste(tmp_path):
+    """A diferencia de `_fijar_concepto_a_facturar_default_para_todos`
+    (que necesita un flag de "una sola vez" en `Configuracion`), esta
+    migración no toca una fila que ya dejó de tener el texto GENERAL —
+    sea porque esta misma migración ya la corrigió en un arranque
+    anterior, sea porque la clienta la personalizó a otro texto
+    distinto — así que no hace falta ningún flag nuevo."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_paciente = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente de prueba", Relacion="Paciente de Celeste", Categoria="Pacientes de Celeste",
+    )
+
+    aplicar_migraciones(conn)  # primer arranque: queda con el texto propio
+    obtener_repositorio(conn, "PersonaFamilia").actualizar(
+        id_paciente, ConceptoAFacturar="Un concepto personalizado para este paciente",
+    )
+    aplicar_migraciones(conn)  # segundo arranque: ya no debe tocar nada
+
+    paciente = obtener_repositorio(conn, "PersonaFamilia").obtener(id_paciente)
+    assert paciente["ConceptoAFacturar"] == "Un concepto personalizado para este paciente"
+    conn.close()
+
+
+def test_aplicar_migraciones_concepto_pacientes_de_celeste_no_toca_otras_categorias(tmp_path):
+    """El `WHERE` pisa solo `Categoria = 'Pacientes de Celeste'` — una
+    PersonaFamilia de otra categoría que por lo que sea comparta el
+    texto general se deja sin tocar."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_empresa = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Empresa de prueba", Relacion="Empresa vinculada", Categoria="Empresas y comercios",
+    )
+
+    aplicar_migraciones(conn)
+
+    empresa = obtener_repositorio(conn, "PersonaFamilia").obtener(id_empresa)
+    assert empresa["ConceptoAFacturar"] == "Servicios período {mm-yyyy}"
+    conn.close()
+
+
+def test_aplicar_migraciones_sin_tabla_persona_familia_no_rompe_concepto_pacientes_de_celeste(tmp_path):
+    """Mismo criterio de robustez que el resto de las migraciones de
+    este módulo contra una base MUY vieja sin la tabla `PersonaFamilia`
+    todavía."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE Profesional (IdProfesional INTEGER PRIMARY KEY, CategoriaProfesional TEXT, "
+        "Apellido TEXT, ConceptoAFacturar TEXT)"
+    )
+    conn.execute("INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('R', 'Alguien')")
+    conn.commit()
+
+    aplicar_migraciones(conn)  # no debe lanzar ninguna excepción
+
     conn.close()

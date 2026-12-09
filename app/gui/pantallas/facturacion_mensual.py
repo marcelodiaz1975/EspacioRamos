@@ -78,6 +78,7 @@ from app.negocio.facturacion_mensual import (
     campos_editables_facturacion,
     categoria_desde_relacion,
     clave_orden_facturacion,
+    concepto_default_desde_categoria,
     cuit_sin_guiones,
     deshacer,
     duplicar_registro_manual,
@@ -252,19 +253,30 @@ class _DialogoPersonaRapida(QDialog):
         elegida en este mismo diálogo — se aplica tanto al crear como al
         editar (un "Editar de la base" que corrige la Relación de un
         registro ya mal categorizado lo recategoriza de rebote, sin
-        pedir nada extra)."""
+        pedir nada extra).
+
+        `ConceptoAFacturar` solo se fuerza al CREAR (self._persona is
+        None) — un "Editar de la base" nunca lo toca, para no pisar un
+        concepto ya cargado/personalizado a mano desde "Ingreso de
+        datos"/la ficha del catálogo. Sin esto, una PersonaFamilia nueva
+        creada desde acá (a diferencia de la creada desde el diálogo
+        completo del catálogo) caía siempre al DEFAULT general de
+        columna sin importar la Categoria elegida — ver
+        `concepto_default_desde_categoria`."""
         relacion = self.combo_relacion.currentText().strip() or None
+        categoria = categoria_desde_relacion(relacion)
         valores = {
             "Nombre": self.campo_nombre.text().strip(),
             "CUIT": normalizar_cuit(self.campo_cuit.text().strip()) or None,
             "CondicionFiscal": self.combo_condicion_fiscal.currentText().strip() or None,
             "Relacion": relacion,
-            "Categoria": categoria_desde_relacion(relacion),
+            "Categoria": categoria,
         }
         repo = obtener_repositorio(self.conn, "PersonaFamilia")
         if self._persona is not None:
             repo.actualizar(self._persona["IdPersonaFamilia"], **valores)
             return self._persona["IdPersonaFamilia"]
+        valores["ConceptoAFacturar"] = concepto_default_desde_categoria(categoria)
         return repo.crear(**valores)
 
 

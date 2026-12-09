@@ -258,6 +258,66 @@ def test_agregar_a_base_categoriza_segun_la_relacion_elegida(qtbot, conn, monkey
         assert persona["Categoria"] == categoria_esperada, relacion
 
 
+def test_agregar_a_base_setea_el_concepto_default_segun_la_categoria(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Catálogo 'Pacientes de Celeste'
+    — En el concepto prefijado que quede 'Servicios profesionales
+    período {mm-yyyy}'" — "Agregar a la base" nunca mandaba
+    `ConceptoAFacturar` al crear, así que una PersonaFamilia nueva caía
+    siempre al DEFAULT general sin importar la Relación elegida."""
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    casos = [
+        ("Paciente de Celeste", "Servicios profesionales período {mm-yyyy}"),
+        ("Miembro de la familia", "Servicios período {mm-yyyy}"),
+    ]
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+
+    for i, (relacion, concepto_esperado) in enumerate(casos):
+        nombre = f"Persona de concepto {i}"
+
+        def _exec_falso(self, nombre=nombre, relacion=relacion):
+            self.campo_nombre.setText(nombre)
+            self.combo_relacion.setCurrentText(relacion)
+            return self.DialogCode.Accepted
+
+        monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+        panel._agregar_a_base()
+
+        personas = obtener_repositorio(conn, "PersonaFamilia").listar()
+        persona = next(p for p in personas if p["Nombre"] == nombre)
+        assert persona["ConceptoAFacturar"] == concepto_esperado, relacion
+
+
+def test_editar_de_base_no_pisa_el_concepto_ya_cargado(qtbot, conn, monkeypatch):
+    """A diferencia de "Agregar a la base", "Editar de la base" nunca
+    tiene que tocar `ConceptoAFacturar` — solo al crear se fuerza el
+    default por categoría, para no pisar un concepto ya personalizado
+    a mano desde "Ingreso de datos"/el catálogo."""
+    id_persona = obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Paciente con concepto propio", CUIT="27240693998", Relacion="Paciente de Celeste",
+        Categoria="Pacientes de Celeste", ConceptoAFacturar="Un concepto ya personalizado",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = panel.combo_busqueda.findText("Paciente con concepto propio - CUIT 27240693998")
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoPersonaRapida
+
+    def _exec_falso(self):
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoPersonaRapida, "exec", _exec_falso)
+    panel._editar_de_base()
+
+    persona = obtener_repositorio(conn, "PersonaFamilia").obtener(id_persona)
+    assert persona["ConceptoAFacturar"] == "Un concepto ya personalizado"
+
+
 def test_editar_de_base_recategoriza_al_corregir_la_relacion(qtbot, conn, monkeypatch):
     """Mismo bug que arriba, pero corrigiendo una PersonaFamilia YA
     cargada (mal categorizada) desde "Editar de la base" — el fix
