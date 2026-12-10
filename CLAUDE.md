@@ -3998,3 +3998,156 @@ documentados del sandbox/contenedor, ninguno nuevo).
 Pendiente de esta misma ronda: la última solapa nueva de Facturación
 mensual ("Rendición IT Expert SRL"), todavía sin empezar.
 
+## Facturación mensual: nueva solapa "Rendición IT Expert SRL"
+
+Pedido explícito de la clienta (misma tanda de casos especiales de
+facturación que "Myrian Castro"/"Inquilinos" — ver esas secciones para
+la cita completa del mensaje):
+
+> "Tengo un familiar que tiene una empresa, a la cual le hago facturas
+> y también compro cosas a nombre de la empresa de él. Por cada
+> factura propia que le genero el me reintegra el 3,5% del total
+> facturado, y de las facturas de terceros detalladas el me devuelve
+> el IVA y las distintas percepciones y retenciones que se le generan
+> en cada factura. Te adjunto un PDF en la cual te muestro como hacía
+> la cuenta para darle a este familiar con la planilla que tenía
+> antes. Quiero generar algo similar, algo que me haga la cuenta, que
+> me permita imprimirla en un archivo PDF y que a su vez me permita ir
+> subiendo información y cargar comprobantes si es necesario para que
+> queden guardados, esto de las facturas de terceros. De las facturas
+> propias, yo tendría que setear los importes que quiero facturar, la
+> cantidad de facturas que quiero hacer y los conceptos que quiero
+> incluír en cada uno... Los conceptos que sean editables y los montos
+> a facturar también. Luego de las facturas a terceros que en el
+> cuadro de diálogo me ofrezca la opción de cargar el comprobante por
+> si quiero guardarlo. Me gustaría si se puede que haya algún cuadro
+> de previsualización de los comprobantes subidos si es que entra en
+> la pantalla y no rompe la estética."
+
+El PDF adjuntado ("Modelo_IT_Expert_SRL.pdf") se leyó directo (no solo
+de memoria del hilo de la conversación) antes de escribir una sola
+línea de código — es el modelo exacto a replicar: dos tablas
+("FACTURAS DE MARCELO A ARIEL"/"FACTURAS POR COMPRAS VARIAS HECHAS POR
+MARCELO", mismas 10 columnas en las dos: Fecha/Comprobante/Emisor/
+Total facturado/IVA/Percepción IVA/Perc. IB Pcia/Perc. IB CABA/Costo
+envíos/Otros impuestos) + un "RESUMEN GENERAL" de cinco líneas más un
+subtotal en negrita.
+
+**A diferencia de Myrian Castro/Inquilinos, esta solapa NO genera nada
+en "Facturas para emitir"** — es una herramienta de rendición de
+cuentas aparte (reconciliación de lo que el familiar tiene que
+devolverle), con su propio PDF ("Exportar a PDF") y comprobantes
+subidos por archivo.
+
+**Esquema** (sin migración — tablas nuevas, mismo criterio que las
+otras dos solapas de esta ronda): `ConfiguracionRendicionITExpert`
+(singleton, un solo número configurable: el % de reintegro, default
+3,5) + `FacturaPropiaITExpert` (Fecha/Comprobante/Emisor/Concepto/
+Importe, todo editable) + `FacturaTerceroITExpert` (mismas 10 columnas
+del modelo). A diferencia de Inquilinos (que sí necesita "dar de baja"
+permanente porque sus configuraciones alimentan facturas ya generadas
+en otra tabla), acá "Eliminar factura" borra de verdad — nada más
+depende de estas filas.
+
+**Módulo nuevo** `app/negocio/rendicion_it_expert.py`: CRUD simple de
+las dos tablas (`agregar_factura_propia`/`editar_factura_propia`/
+`eliminar_factura_propia` + sus tres gemelas para terceros) +
+`calcular_resumen(conn, periodo)` — arma el "RESUMEN GENERAL" exacto
+del modelo: `Porcentaje facturas Marcelo (%) × suma(Importe de
+facturas propias)`, y las sumas de IVA/Percepción IVA/Perc. IB Pcia/
+Perc. IB CABA de las facturas de terceros, más el subtotal de las
+cinco. "Costo envíos"/"Otros impuestos" se guardan por fila y entran en
+la fila de totales de su propia tabla, pero el modelo NO los suma en
+"Resumen general" — se respeta esa misma exclusión acá.
+
+**Verificado a mano contra el modelo real** (`tests/test_rendicion_
+it_expert.py::test_calcular_resumen_contra_el_modelo_adjuntado_por_la_
+clienta`, cargando las 2 facturas propias + 13 facturas de terceros
+EXACTAS del PDF adjuntado): todos los totales coinciden exactamente
+con los suyos — **salvo el subtotal final**: su PDF imprime
+"$ 949.770,00", pero la suma EXACTA de sus propias cinco líneas
+(141.750,00 + 704.820,59 + 0,00 + 95.299,38 + 7.900,28) da
+"$ 949.770,25" — un desvío de $0,25 que ya existía en su planilla
+vieja (probablemente un redondeo manual al tipear el subtotal a mano
+en algún momento), no un bug de este cálculo. Se documenta acá en vez
+de "ajustar" el resultado para que coincida con el número viejo —
+`calcular_resumen` suma lo que de verdad hay que sumarle.
+
+**Diseño tomado sin preguntar** (latitud explícita de la clienta: "vos
+lo acomodás..."): fechas sin ceros a la izquierda en el PDF ("30/11/
+2026", calcado literal del modelo) pero `dd-mm-yyyy` en la pantalla
+(formato estándar del sistema, CLAUDE.md); el "Comprobante" (número de
+factura real) es texto libre que la clienta tipea después de emitir la
+factura real por fuera del sistema, no se auto-genera.
+
+**Pantalla** (`_PanelRendicionITExpert`, nueva solapa "Rendición IT
+Expert SRL" en `PantallaFacturacionMensual`, al final, después de
+"Inquilinos"): combo de Período (Actual/Anterior, default "Anterior" al
+construirse — mismo criterio que las otras dos solapas) + dos tablas
+con Agregar/Editar/Eliminar (diálogos `_DialogoFacturaPropiaITExpert`/
+`_DialogoFacturaTerceroITExpert`) + botón "Subir comprobante" (actúa
+sobre la fila de terceros seleccionada, `QFileDialog.getOpenFileName`,
+mismo patrón que "Subir comprobante o factura" de "Facturas para
+emitir") + un cuadro de previsualización al costado de la tabla de
+terceros (imagen si el comprobante es una imagen, nombre de archivo si
+no — reusa `es_imagen` de `app.negocio.imagenes`, sin la maquinaria
+completa de Vista previa de "Gestor de archivos", solo lo necesario) +
+el resumen general (cinco líneas + subtotal en negrita, % editable que
+se persiste solo al cambiarlo) + "Exportar a PDF". A diferencia de
+Myrian Castro/Inquilinos (donde cambiar el período NUNCA dispara nada
+solo, para no pisar un cálculo en curso), acá cambiar el período SÍ
+recarga las dos tablas de ese período — no hay ningún estado "editado
+sin guardar" que perder (Agregar/Editar persisten de inmediato, mismo
+criterio que Inquilinos), así que no hay ninguna tensión con "mantener
+lo editado".
+
+**Bug real encontrado y corregido durante esta misma ronda** (vía el
+script de verificación manual, no reportado por la clienta): el cuadro
+de previsualización solo se actualizaba dentro de `actualizar()`
+(repoblado completo de la tabla), pero cambiar la fila seleccionada a
+mano (`itemSelectionChanged`) no lo tocaba — y, peor, `actualizar()`
+reconstruye la tabla entera (`setRowCount(0)` + reinsertar), lo que
+pierde la selección vigente, así que subir un comprobante y volver a
+mirar la pantalla SIEMPRE mostraba "Seleccioná una factura..." en vez
+del archivo recién subido. Fix de dos partes: `_al_cambiar_seleccion_
+tercero` ahora llama a `_actualizar_preview()` (se actualiza con
+cualquier cambio de selección, no solo al repoblar), y `_subir_
+comprobante` reselecciona la misma fila después de `actualizar()`
+(`_reseleccionar_tercero`, por Id — nunca por posición, que puede
+cambiar).
+
+Tests nuevos: `tests/test_rendicion_it_expert.py` (12: configuración
+singleton, CRUD de las dos tablas en sus tres casos cada una,
+`calcular_resumen` contra el caso real completo del modelo adjuntado
+—incluida la verificación del desvío de $0,25 documentada arriba—, el
+% configurado se usa en el cálculo, sin datos da todo cero);
+`tests/test_pdf_rendicion_it_expert.py` (4: nombre de archivo, PDF
+vacío válido, datos del modelo real presentes en el texto del PDF,
+sobrescribe el anterior); `tests/test_gui_rendicion_it_expert.py` (15:
+quinta solapa al final, período default "Anterior", tablas vacías
+deshabilitan Editar/Eliminar, Agregar/Editar/Eliminar en las dos
+tablas, resumen general recalculado contra el modelo real, cambiar el
+% se persiste, Subir comprobante marca la fila y la reselecciona,
+Exportar a PDF con y sin carpeta base configurada, cambiar de período
+recarga las tablas, `showEvent` sin tocar el período). pyflakes limpio
+en los seis archivos de `app/` tocados (`app/db/schema.sql`,
+`app/negocio/archivos_generados.py`, `app/negocio/rendicion_it_
+expert.py`, `app/pdf/rendicion_it_expert_pdf.py`,
+`app/gui/pantallas/facturacion_mensual.py`) y los tres archivos de
+test. Capturas de pantalla (Qt offscreen) confirmando el formulario
+completo con los datos reales del modelo (2 facturas propias, 13
+facturas de terceros, resumen general correcto), el PDF generado
+visualmente idéntico al modelo salvo el desvío de $0,25 ya documentado,
+y la previsualización de un comprobante subido (imagen de prueba)
+funcionando tras el fix de selección. Suite de `test_rendicion_it_
+expert.py`/`test_pdf_rendicion_it_expert.py`/`test_gui_rendicion_it_
+expert.py`/`test_facturacion_inquilinos.py`/`test_gui_inquilinos.py`/
+`test_facturacion_myrian_castro.py`/`test_gui_myrian_castro.py`/
+`test_gui_facturacion_mensual.py`/`test_facturacion_mensual.py`/
+`test_dias.py`/`test_pdf_facturacion_mensual.py`/`test_archivos_
+generados.py`: 373 passed.
+
+Con esto quedan completas las tres solapas nuevas de casos especiales
+de Facturación mensual (Myrian Castro/Inquilinos/Rendición IT Expert
+SRL) pedidas en la misma ronda grande.
+

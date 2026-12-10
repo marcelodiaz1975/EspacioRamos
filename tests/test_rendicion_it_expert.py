@@ -1,0 +1,198 @@
+import pytest
+
+from app.db.init_db import init_database
+from app.db.seed import sembrar_valores_por_defecto
+from app.negocio.rendicion_it_expert import (
+    agregar_factura_propia,
+    agregar_factura_tercero,
+    calcular_resumen,
+    editar_factura_propia,
+    editar_factura_tercero,
+    eliminar_factura_propia,
+    eliminar_factura_tercero,
+    guardar_configuracion,
+    listar_facturas_propias,
+    listar_facturas_terceros,
+    obtener_configuracion,
+)
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(connection)
+    yield connection
+    connection.close()
+
+
+# ------------------------------------------------------------------- configuración
+
+
+def test_obtener_configuracion_trae_el_default_de_esquema(conn):
+    config = obtener_configuracion(conn)
+    assert config["PorcentajeReintegro"] == 3.5
+
+
+def test_guardar_configuracion_persiste_el_cambio(conn):
+    guardar_configuracion(conn, PorcentajeReintegro=5.0)
+    assert obtener_configuracion(conn)["PorcentajeReintegro"] == 5.0
+
+
+# ------------------------------------------------------------------- facturas propias
+
+
+def test_agregar_factura_propia_y_listar(conn):
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-30", comprobante="00005-00000534", emisor="Marcelo Díaz",
+        concepto="Servicios informáticos", importe=2900000.00,
+    )
+    filas = listar_facturas_propias(conn, "2026-11")
+    assert len(filas) == 1
+    assert filas[0]["Comprobante"] == "00005-00000534"
+    assert filas[0]["Importe"] == 2900000.00
+
+
+def test_editar_factura_propia_persiste_los_cambios(conn):
+    id_factura = agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-30", comprobante="x", emisor="y", concepto="z", importe=100,
+    )
+    editar_factura_propia(
+        conn, id_factura, fecha="2026-11-29", comprobante="00005-00000999", emisor="Marcelo Díaz",
+        concepto="nuevo concepto", importe=500,
+    )
+    fila = listar_facturas_propias(conn, "2026-11")[0]
+    assert fila["Comprobante"] == "00005-00000999"
+    assert fila["Importe"] == 500
+
+
+def test_eliminar_factura_propia_la_borra(conn):
+    id_factura = agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-30", comprobante="x", emisor="y", concepto="z", importe=100,
+    )
+    eliminar_factura_propia(conn, id_factura)
+    assert listar_facturas_propias(conn, "2026-11") == []
+
+
+def test_facturas_propias_de_otro_periodo_no_se_mezclan(conn):
+    agregar_factura_propia(conn, "2026-10", fecha="2026-10-31", comprobante="a", emisor="x", concepto="c", importe=1)
+    agregar_factura_propia(conn, "2026-11", fecha="2026-11-30", comprobante="b", emisor="x", concepto="c", importe=2)
+    assert len(listar_facturas_propias(conn, "2026-11")) == 1
+
+
+# ------------------------------------------------------------------- facturas de terceros
+
+
+def test_agregar_factura_tercero_y_listar(conn):
+    agregar_factura_tercero(
+        conn, "2026-11", fecha="2026-10-31", comprobante="00020-00071053", emisor="DisByte",
+        total_facturado=120979.65, iva=20538.18, percepcion_iva=0, perc_ib_pcia=2445.02, perc_ib_caba=195.60,
+        costo_envios=0, otros_impuestos=0,
+    )
+    filas = listar_facturas_terceros(conn, "2026-11")
+    assert len(filas) == 1
+    assert filas[0]["Emisor"] == "DisByte"
+    assert filas[0]["IVA"] == 20538.18
+    assert filas[0]["PercIBPcia"] == 2445.02
+
+
+def test_editar_factura_tercero_persiste_los_cambios(conn):
+    id_factura = agregar_factura_tercero(
+        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", total_facturado=1, iva=0,
+        percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
+    )
+    editar_factura_tercero(
+        conn, id_factura, fecha="2026-11-01", comprobante="nuevo", emisor="Solbris SRL", total_facturado=1000,
+        iva=200, percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
+    )
+    fila = listar_facturas_terceros(conn, "2026-11")[0]
+    assert fila["Emisor"] == "Solbris SRL"
+    assert fila["TotalFacturado"] == 1000
+    assert fila["IVA"] == 200
+
+
+def test_eliminar_factura_tercero_la_borra(conn):
+    id_factura = agregar_factura_tercero(
+        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", total_facturado=1, iva=0,
+        percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
+    )
+    eliminar_factura_tercero(conn, id_factura)
+    assert listar_facturas_terceros(conn, "2026-11") == []
+
+
+# ------------------------------------------------------------------- calcular_resumen (caso real contra el modelo adjuntado)
+
+
+_FACTURAS_PROPIAS_MODELO = [
+    ("2026-11-30", "00005-00000534", "Marcelo Díaz", 2900000.00),
+    ("2026-11-30", "00005-00000535", "Marcelo Díaz", 1150000.00),
+]
+
+_FACTURAS_TERCEROS_MODELO = [
+    ("2026-10-31", "00020-00071053", "DisByte", 120979.65, 20538.18, 0, 2445.02, 195.60, 0, 0),
+    ("2026-09-28", "00014-00222987", "Bidcom SRL", 98898.00, 9397.55, 0, 0, 0, 0, 0),
+    ("2026-10-02", "00003-00119970", "Newton Station SRL", 3485553.33, 329632.45, 0, 76823.78, 6145.90, 0, 0),
+    ("2026-11-14", "00102-00006638", "Solbris SRL", 67999.60, 11801.58, 0, 0, 0, 0, 0),
+    ("2026-10-24", "00102-00006473", "Solbris SRL", 96999.80, 16834.68, 0, 0, 0, 0, 0),
+    ("2026-08-08", "00102-00005853", "Solbris SRL", 157199.56, 27282.56, 0, 0, 0, 0, 0),
+    ("2026-11-06", "00004-00011667", "Casa Leo", 29093.85, 5049.35, 0, 0, 0, 0, 0),
+    ("2026-11-21", "00102-00006717", "Solbris SRL", 54699.94, 9493.38, 0, 0, 0, 0, 0),
+    ("2026-09-21", "00012-00038037", "La Rotonda", 165000.00, 28636.36, 0, 0, 0, 0, 0),
+    ("2026-10-05", "00008-00055571", "Degacor", 167455.04, 29014.49, 0, 0, 276.33, 0, 0),
+    ("2026-11-25", "00004-00003757", "Dzero", 79960.00, 13877.36, 0, 0, 0, 0, 0),
+    ("2026-10-06", "00004-00010801", "Que sillas", 793193.02, 134656.86, 0, 16030.58, 1282.45, 0, 0),
+    ("2026-10-05", "00005-00054488", "Fumi-Line", 395300.01, 68605.79, 0, 0, 0, 0, 0),
+]
+
+
+def _cargar_caso_real_del_modelo(conn):
+    for fecha, comprobante, emisor, importe in _FACTURAS_PROPIAS_MODELO:
+        agregar_factura_propia(
+            conn, "2026-11", fecha=fecha, comprobante=comprobante, emisor=emisor, concepto="", importe=importe,
+        )
+    for fecha, comprobante, emisor, total, iva, periva, pib_pcia, pib_caba, ce, oi in _FACTURAS_TERCEROS_MODELO:
+        agregar_factura_tercero(
+            conn, "2026-11", fecha=fecha, comprobante=comprobante, emisor=emisor, total_facturado=total, iva=iva,
+            percepcion_iva=periva, perc_ib_pcia=pib_pcia, perc_ib_caba=pib_caba, costo_envios=ce,
+            otros_impuestos=oi,
+        )
+
+
+def test_calcular_resumen_contra_el_modelo_adjuntado_por_la_clienta(conn):
+    """Verificado a mano contra el PDF modelo que adjuntó la clienta
+    ("RESUMEN NOVIEMBRE 2026") antes de escribir el módulo — todos los
+    totales coinciden exactamente con los suyos, salvo el subtotal
+    final: su propio PDF imprime "$ 949.770,00", pero la suma exacta de
+    las cinco líneas de arriba (verificada acá, línea por línea) da
+    "$ 949.770,25" — un desvío de $0,25 que ya existía en su planilla
+    vieja (probablemente un redondeo manual al tipear el subtotal), no
+    un bug de este cálculo. Se deja constancia acá en vez de "ajustar"
+    el resultado para que coincida con el PDF viejo."""
+    _cargar_caso_real_del_modelo(conn)
+    resumen = calcular_resumen(conn, "2026-11")
+
+    assert resumen.total_facturas_propias == pytest.approx(4050000.00)
+    assert resumen.monto_reintegro_propias == pytest.approx(141750.00)
+    assert resumen.total_iva == pytest.approx(704820.59)
+    assert resumen.total_percepcion_iva == pytest.approx(0.00)
+    assert resumen.total_perc_ib_pcia == pytest.approx(95299.38)
+    assert resumen.total_perc_ib_caba == pytest.approx(7900.28)
+    assert resumen.total_facturado_terceros == pytest.approx(5712331.80)
+    assert resumen.total_costo_envios == pytest.approx(0.00)
+    assert resumen.total_otros_impuestos == pytest.approx(0.00)
+    # Suma exacta de las cinco líneas — confirmado el desvío de $0,25
+    # contra el PDF viejo de la clienta, ver el docstring de arriba.
+    assert resumen.subtotal == pytest.approx(949770.25)
+
+
+def test_calcular_resumen_usa_el_porcentaje_configurado(conn):
+    guardar_configuracion(conn, PorcentajeReintegro=10.0)
+    agregar_factura_propia(conn, "2026-11", fecha="2026-11-30", comprobante="x", emisor="y", concepto="z", importe=1000)
+    resumen = calcular_resumen(conn, "2026-11")
+    assert resumen.monto_reintegro_propias == pytest.approx(100.0)
+
+
+def test_calcular_resumen_sin_datos_da_todo_cero(conn):
+    resumen = calcular_resumen(conn, "2026-11")
+    assert resumen.total_facturas_propias == 0
+    assert resumen.monto_reintegro_propias == 0
+    assert resumen.subtotal == 0

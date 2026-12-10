@@ -1,0 +1,199 @@
+"""Facturación mensual: caso especial "Rendición IT Expert SRL". Pedido
+explícito de la clienta (ver CLAUDE.md, "Facturación mensual: nueva
+solapa 'Rendición IT Expert SRL'" para la cita completa):
+
+> "Tengo un familiar que tiene una empresa, a la cual le hago facturas y
+> también compro cosas a nombre de la empresa de él. Por cada factura
+> propia que le genero el me reintegra el 3,5% del total facturado, y de
+> las facturas de terceros detalladas el me devuelve el IVA y las
+> distintas percepciones y retenciones que se le generan en cada
+> factura... De las facturas propias, yo tendría que setear los
+> importes que quiero facturar, la cantidad de facturas que quiero hacer
+> y los conceptos que quiero incluír en cada uno... Los conceptos que
+> sean editables y los montos a facturar también."
+
+Replica el modelo en PDF que adjuntó la clienta (verificado a mano,
+aritmética exacta contra sus propios totales impresos): dos tablas
+("FACTURAS DE MARCELO A ARIEL" — facturas propias emitidas al
+familiar/empresa; "FACTURAS POR COMPRAS VARIAS HECHAS POR MARCELO" —
+compras de terceros a nombre de la empresa) + un "RESUMEN GENERAL" de
+cinco líneas más un subtotal:
+
+1. Porcentaje facturas Marcelo (el % configurado) × Total facturado de
+   la tabla de facturas propias.
+2. Total IVA en compras varias en general.
+3. Total percepciones de IVA en compras varias en general.
+4. Total percepciones de IB Provincia en compras varias en general.
+5. Total percepciones de IB CABA en compras varias en general.
+Subtotal = suma de las cinco líneas anteriores.
+
+A diferencia de Myrian Castro/Inquilinos, esta solapa NO genera nada en
+"Facturas para emitir" — es una herramienta de rendición de cuentas
+aparte, con su propio PDF ("Exportar a PDF") y la posibilidad de subir
+un comprobante por cada factura de terceros (ver
+`app.negocio.archivos_generados.subir_comprobante_tercero_it_expert`).
+"Costo envíos"/"Otros impuestos" son columnas del modelo (siempre en
+$0,00 en el PDF de referencia) que se guardan por fila pero NO entran
+en el "Resumen general" — el modelo adjuntado no las suma ahí, solo en
+el total de su propia tabla."""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+
+def obtener_configuracion(conn: sqlite3.Connection) -> sqlite3.Row:
+    conn.execute(
+        "INSERT OR IGNORE INTO ConfiguracionRendicionITExpert (IdConfiguracionRendicionITExpert) VALUES (1)"
+    )
+    conn.commit()
+    return conn.execute(
+        "SELECT * FROM ConfiguracionRendicionITExpert WHERE IdConfiguracionRendicionITExpert = 1"
+    ).fetchone()
+
+
+def guardar_configuracion(conn: sqlite3.Connection, **cambios) -> None:
+    obtener_configuracion(conn)
+    columnas = ", ".join(f"{columna} = ?" for columna in cambios)
+    conn.execute(
+        f"UPDATE ConfiguracionRendicionITExpert SET {columnas} WHERE IdConfiguracionRendicionITExpert = 1",  # noqa: S608
+        tuple(cambios.values()),
+    )
+    conn.commit()
+
+
+# ------------------------------------------------------------------- Facturas propias ("FACTURAS DE MARCELO A ARIEL")
+
+
+def listar_facturas_propias(conn: sqlite3.Connection, periodo: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM FacturaPropiaITExpert WHERE Periodo = ? ORDER BY Fecha, IdFacturaPropiaITExpert",
+        (periodo,),
+    ).fetchall()
+
+
+def agregar_factura_propia(
+    conn: sqlite3.Connection, periodo: str, *, fecha: str | None, comprobante: str | None,
+    emisor: str | None, concepto: str | None, importe: float,
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO FacturaPropiaITExpert (Periodo, Fecha, Comprobante, Emisor, Concepto, Importe) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (periodo, fecha, comprobante, emisor, concepto, importe),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def editar_factura_propia(
+    conn: sqlite3.Connection, id_factura: int, *, fecha: str | None, comprobante: str | None,
+    emisor: str | None, concepto: str | None, importe: float,
+) -> None:
+    conn.execute(
+        "UPDATE FacturaPropiaITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, Concepto = ?, Importe = ? "
+        "WHERE IdFacturaPropiaITExpert = ?",
+        (fecha, comprobante, emisor, concepto, importe, id_factura),
+    )
+    conn.commit()
+
+
+def eliminar_factura_propia(conn: sqlite3.Connection, id_factura: int) -> None:
+    conn.execute("DELETE FROM FacturaPropiaITExpert WHERE IdFacturaPropiaITExpert = ?", (id_factura,))
+    conn.commit()
+
+
+# ------------------------------------------------------------------- Facturas de terceros ("FACTURAS POR COMPRAS VARIAS HECHAS POR MARCELO")
+
+
+def listar_facturas_terceros(conn: sqlite3.Connection, periodo: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM FacturaTerceroITExpert WHERE Periodo = ? ORDER BY Fecha, IdFacturaTerceroITExpert",
+        (periodo,),
+    ).fetchall()
+
+
+def agregar_factura_tercero(
+    conn: sqlite3.Connection, periodo: str, *, fecha: str | None, comprobante: str | None, emisor: str | None,
+    total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float, perc_ib_caba: float,
+    costo_envios: float, otros_impuestos: float,
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO FacturaTerceroITExpert "
+        "(Periodo, Fecha, Comprobante, Emisor, TotalFacturado, IVA, PercepcionIVA, PercIBPcia, PercIBCABA, "
+        "CostoEnvios, OtrosImpuestos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            periodo, fecha, comprobante, emisor, total_facturado, iva, percepcion_iva, perc_ib_pcia, perc_ib_caba,
+            costo_envios, otros_impuestos,
+        ),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def editar_factura_tercero(
+    conn: sqlite3.Connection, id_factura: int, *, fecha: str | None, comprobante: str | None, emisor: str | None,
+    total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float, perc_ib_caba: float,
+    costo_envios: float, otros_impuestos: float,
+) -> None:
+    conn.execute(
+        "UPDATE FacturaTerceroITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, TotalFacturado = ?, IVA = ?, "
+        "PercepcionIVA = ?, PercIBPcia = ?, PercIBCABA = ?, CostoEnvios = ?, OtrosImpuestos = ? "
+        "WHERE IdFacturaTerceroITExpert = ?",
+        (
+            fecha, comprobante, emisor, total_facturado, iva, percepcion_iva, perc_ib_pcia, perc_ib_caba,
+            costo_envios, otros_impuestos, id_factura,
+        ),
+    )
+    conn.commit()
+
+
+def eliminar_factura_tercero(conn: sqlite3.Connection, id_factura: int) -> None:
+    conn.execute("DELETE FROM FacturaTerceroITExpert WHERE IdFacturaTerceroITExpert = ?", (id_factura,))
+    conn.commit()
+
+
+# ------------------------------------------------------------------- Resumen general
+
+
+@dataclass
+class ResumenITExpert:
+    total_facturas_propias: float
+    porcentaje_reintegro: float
+    monto_reintegro_propias: float
+    total_iva: float
+    total_percepcion_iva: float
+    total_perc_ib_pcia: float
+    total_perc_ib_caba: float
+    subtotal: float
+    # Totales propios de la tabla de terceros (no entran en el
+    # "Resumen general" del modelo, pero sí en la fila de totales de
+    # esa tabla en el PDF).
+    total_facturado_terceros: float
+    total_costo_envios: float
+    total_otros_impuestos: float
+
+
+def calcular_resumen(conn: sqlite3.Connection, periodo: str) -> ResumenITExpert:
+    config = obtener_configuracion(conn)
+    propias = listar_facturas_propias(conn, periodo)
+    terceros = listar_facturas_terceros(conn, periodo)
+
+    total_facturas_propias = sum(f["Importe"] for f in propias)
+    porcentaje_reintegro = config["PorcentajeReintegro"]
+    monto_reintegro_propias = total_facturas_propias * porcentaje_reintegro / 100
+
+    total_iva = sum(f["IVA"] for f in terceros)
+    total_percepcion_iva = sum(f["PercepcionIVA"] for f in terceros)
+    total_perc_ib_pcia = sum(f["PercIBPcia"] for f in terceros)
+    total_perc_ib_caba = sum(f["PercIBCABA"] for f in terceros)
+    subtotal = monto_reintegro_propias + total_iva + total_percepcion_iva + total_perc_ib_pcia + total_perc_ib_caba
+
+    return ResumenITExpert(
+        total_facturas_propias=total_facturas_propias, porcentaje_reintegro=porcentaje_reintegro,
+        monto_reintegro_propias=monto_reintegro_propias, total_iva=total_iva,
+        total_percepcion_iva=total_percepcion_iva, total_perc_ib_pcia=total_perc_ib_pcia,
+        total_perc_ib_caba=total_perc_ib_caba, subtotal=subtotal,
+        total_facturado_terceros=sum(f["TotalFacturado"] for f in terceros),
+        total_costo_envios=sum(f["CostoEnvios"] for f in terceros),
+        total_otros_impuestos=sum(f["OtrosImpuestos"] for f in terceros),
+    )

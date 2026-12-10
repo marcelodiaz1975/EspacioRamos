@@ -39,7 +39,7 @@ import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -84,7 +84,28 @@ from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
 from app.negocio.dias import fecha_actual, periodo_actual, periodo_anterior
-from app.negocio.archivos_generados import carpeta_facturacion_mensual, subir_factura_emitida
+from app.negocio.archivos_generados import (
+    carpeta_facturacion_mensual,
+    carpeta_rendicion_it_expert,
+    ruta_comprobante_tercero_it_expert,
+    subir_comprobante_tercero_it_expert,
+    subir_factura_emitida,
+)
+from app.negocio.imagenes import es_imagen
+from app.negocio.rendicion_it_expert import (
+    agregar_factura_propia,
+    agregar_factura_tercero,
+    calcular_resumen,
+    editar_factura_propia,
+    editar_factura_tercero,
+    eliminar_factura_propia,
+    eliminar_factura_tercero,
+    guardar_configuracion as guardar_configuracion_it_expert,
+    listar_facturas_propias,
+    listar_facturas_terceros,
+    obtener_configuracion as obtener_configuracion_it_expert,
+)
+from app.pdf.rendicion_it_expert_pdf import generar_pdf_rendicion_it_expert
 from app.negocio.facturacion_myrian_castro import (
     calcular_datos,
     generar_facturas,
@@ -123,6 +144,7 @@ from app.negocio.facturacion_mensual import (
     nivel_color_facturas_para_emitir,
     nombre_profesional_facturacion,
 )
+from app.negocio.formato import formatear_moneda
 from app.negocio.listas_editables import opciones_lista
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.validaciones import es_cuit_valido
@@ -209,6 +231,15 @@ def _fmt_fecha_corta(fecha_iso: str | None) -> str:
     if not fecha_iso:
         return ""
     return QDate.fromString(fecha_iso, "yyyy-MM-dd").toString("dd-MM-yyyy")
+
+
+def _subtitulo_seccion(texto: str) -> QLabel:
+    """Nivel 2 suelto (CLAUDE.md, "Jerarquía de títulos") — referencia de
+    sección dentro de una solapa que no llega a ameritar una solapa
+    propia (ej. las dos tablas de "Rendición IT Expert SRL")."""
+    etiqueta = QLabel(texto)
+    etiqueta.setObjectName("subtituloSeccion")
+    return etiqueta
 
 
 class _DialogoPersonaRapida(QDialog):
@@ -2140,6 +2171,536 @@ class _PanelInquilinos(QWidget):
         )
 
 
+class _DialogoFacturaPropiaITExpert(QDialog):
+    """"Agregar factura"/"Editar factura" de la tabla "Facturas de
+    Marcelo a Ariel" (solapa "Rendición IT Expert SRL") — Fecha/
+    Comprobante/Emisor/Concepto/Importe, todo editable ("los conceptos
+    que sean editables y los montos a facturar también"). `factura`
+    (opcional) pasa este mismo diálogo a modo edición."""
+
+    def __init__(self, conn: sqlite3.Connection, factura: sqlite3.Row | None = None, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setWindowTitle("Editar factura" if factura is not None else "Agregar factura")
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(_titulo_campo("Fecha"))
+        self.campo_fecha = _campo_fecha_transferencia(conn)
+        layout.addWidget(self.campo_fecha)
+
+        layout.addWidget(_titulo_campo("Comprobante"))
+        self.campo_comprobante = QLineEdit()
+        layout.addWidget(self.campo_comprobante)
+
+        layout.addWidget(_titulo_campo("Emisor"))
+        self.campo_emisor = QLineEdit()
+        layout.addWidget(self.campo_emisor)
+
+        layout.addWidget(_titulo_campo("Concepto"))
+        self.texto_concepto = QPlainTextEdit()
+        self.texto_concepto.setFixedHeight(70)
+        layout.addWidget(self.texto_concepto)
+
+        layout.addWidget(_titulo_campo("Importe"))
+        self.spin_importe = _SpinMonto()
+        self.spin_importe.setRange(0, 100_000_000)
+        layout.addWidget(self.spin_importe)
+
+        if factura is not None:
+            if factura["Fecha"]:
+                self.campo_fecha.setDate(QDate.fromString(factura["Fecha"], "yyyy-MM-dd"))
+            self.campo_comprobante.setText(factura["Comprobante"] or "")
+            self.campo_emisor.setText(factura["Emisor"] or "")
+            self.texto_concepto.setPlainText(factura["Concepto"] or "")
+            self.spin_importe.setValue(factura["Importe"])
+
+        botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        botones.accepted.connect(self.accept)
+        botones.rejected.connect(self.reject)
+        layout.addWidget(botones)
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.campo_fecha, self.campo_comprobante, self.campo_emisor, self.texto_concepto,
+                self.spin_importe, botones.button(QDialogButtonBox.StandardButton.Ok),
+            ],
+            parent=self,
+        )
+
+    def valores(self) -> dict:
+        return {
+            "fecha": self.campo_fecha.date().toString("yyyy-MM-dd"),
+            "comprobante": self.campo_comprobante.text().strip() or None,
+            "emisor": self.campo_emisor.text().strip() or None,
+            "concepto": self.texto_concepto.toPlainText().strip() or None,
+            "importe": self.spin_importe.value(),
+        }
+
+
+_CAMPOS_MONTO_FACTURA_TERCERO = (
+    ("spin_total_facturado", "Total facturado"), ("spin_iva", "IVA"), ("spin_percepcion_iva", "Percepción IVA"),
+    ("spin_perc_ib_pcia", "Perc. IB Pcia"), ("spin_perc_ib_caba", "Perc. IB CABA"),
+    ("spin_costo_envios", "Costo envíos"), ("spin_otros_impuestos", "Otros impuestos"),
+)
+
+
+class _DialogoFacturaTerceroITExpert(QDialog):
+    """"Agregar factura"/"Editar factura" de la tabla "Facturas por
+    compras varias hechas por Marcelo" — mismas columnas que el modelo
+    en PDF que adjuntó la clienta. `factura` (opcional) pasa este mismo
+    diálogo a modo edición."""
+
+    def __init__(self, conn: sqlite3.Connection, factura: sqlite3.Row | None = None, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setWindowTitle("Editar factura" if factura is not None else "Agregar factura")
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(_titulo_campo("Fecha"))
+        self.campo_fecha = _campo_fecha_transferencia(conn)
+        layout.addWidget(self.campo_fecha)
+
+        layout.addWidget(_titulo_campo("Comprobante"))
+        self.campo_comprobante = QLineEdit()
+        layout.addWidget(self.campo_comprobante)
+
+        layout.addWidget(_titulo_campo("Emisor"))
+        self.campo_emisor = QLineEdit()
+        layout.addWidget(self.campo_emisor)
+
+        for atributo, etiqueta in _CAMPOS_MONTO_FACTURA_TERCERO:
+            layout.addWidget(_titulo_campo(etiqueta))
+            spin = _SpinMonto()
+            spin.setRange(0, 100_000_000)
+            setattr(self, atributo, spin)
+            layout.addWidget(spin)
+
+        if factura is not None:
+            if factura["Fecha"]:
+                self.campo_fecha.setDate(QDate.fromString(factura["Fecha"], "yyyy-MM-dd"))
+            self.campo_comprobante.setText(factura["Comprobante"] or "")
+            self.campo_emisor.setText(factura["Emisor"] or "")
+            self.spin_total_facturado.setValue(factura["TotalFacturado"])
+            self.spin_iva.setValue(factura["IVA"])
+            self.spin_percepcion_iva.setValue(factura["PercepcionIVA"])
+            self.spin_perc_ib_pcia.setValue(factura["PercIBPcia"])
+            self.spin_perc_ib_caba.setValue(factura["PercIBCABA"])
+            self.spin_costo_envios.setValue(factura["CostoEnvios"])
+            self.spin_otros_impuestos.setValue(factura["OtrosImpuestos"])
+
+        botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        botones.accepted.connect(self.accept)
+        botones.rejected.connect(self.reject)
+        layout.addWidget(botones)
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.campo_fecha, self.campo_comprobante, self.campo_emisor,
+                self.spin_total_facturado, self.spin_iva, self.spin_percepcion_iva, self.spin_perc_ib_pcia,
+                self.spin_perc_ib_caba, self.spin_costo_envios, self.spin_otros_impuestos,
+                botones.button(QDialogButtonBox.StandardButton.Ok),
+            ],
+            parent=self,
+        )
+
+    def valores(self) -> dict:
+        return {
+            "fecha": self.campo_fecha.date().toString("yyyy-MM-dd"),
+            "comprobante": self.campo_comprobante.text().strip() or None,
+            "emisor": self.campo_emisor.text().strip() or None,
+            "total_facturado": self.spin_total_facturado.value(),
+            "iva": self.spin_iva.value(),
+            "percepcion_iva": self.spin_percepcion_iva.value(),
+            "perc_ib_pcia": self.spin_perc_ib_pcia.value(),
+            "perc_ib_caba": self.spin_perc_ib_caba.value(),
+            "costo_envios": self.spin_costo_envios.value(),
+            "otros_impuestos": self.spin_otros_impuestos.value(),
+        }
+
+
+class _PanelRendicionITExpert(QWidget):
+    """Pedido explícito de la clienta: "Tengo un familiar que tiene una
+    empresa... Por cada factura propia que le genero el me reintegra el
+    3,5% del total facturado, y de las facturas de terceros detalladas
+    el me devuelve el IVA y las distintas percepciones... Quiero
+    generar algo similar [al PDF adjuntado], algo que me haga la
+    cuenta, que me permita imprimirla en un archivo PDF y que a su vez
+    me permita ir subiendo información y cargar comprobantes" — ver
+    CLAUDE.md para la cita completa y la verificación del modelo
+    adjuntado. Réplica de ese modelo: dos tablas editables (Agregar/
+    Editar/Eliminar, sin "dar de baja" permanente — a diferencia de
+    Inquilinos, acá no hay nada en "Facturas para emitir" que dependa
+    de esto, así que eliminar de verdad no rompe ningún historial) +
+    un resumen general calculado solo."""
+
+    _COL_P_FECHA, _COL_P_COMPROBANTE, _COL_P_EMISOR, _COL_P_CONCEPTO, _COL_P_IMPORTE = range(5)
+    (
+        _COL_T_FECHA, _COL_T_COMPROBANTE, _COL_T_EMISOR, _COL_T_TOTAL, _COL_T_IVA, _COL_T_PERIVA,
+        _COL_T_PIBPCIA, _COL_T_PIBCABA, _COL_T_ENVIOS, _COL_T_OTROS, _COL_T_COMPROBANTE_SUBIDO,
+    ) = range(11)
+
+    def __init__(self, conn: sqlite3.Connection, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setObjectName("panelSolapa")
+        self._armar_ui()
+        self.actualizar()
+        self.combo_periodo.setCurrentIndex(1)  # "Período anterior", default al entrar (ver showEvent)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.actualizar()
+
+    def _periodo_elegido(self) -> str:
+        return self.combo_periodo.currentData() or periodo_anterior(periodo_actual(self.conn))
+
+    def _armar_ui(self) -> None:
+        layout_externo = QVBoxLayout(self)
+        layout_externo.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
+        layout = QVBoxLayout(contenido)
+
+        layout.addWidget(_titulo_campo("Período"))
+        self.combo_periodo = QComboBox()
+        self.combo_periodo.setFixedWidth(_ANCHO_CAMPO)
+        self.combo_periodo.addItem(f"Período actual ({periodo_actual(self.conn)})", periodo_actual(self.conn))
+        self.combo_periodo.addItem(
+            f"Período anterior ({periodo_anterior(periodo_actual(self.conn))})",
+            periodo_anterior(periodo_actual(self.conn)),
+        )
+        self.combo_periodo.currentIndexChanged.connect(self.actualizar)
+        layout.addWidget(self.combo_periodo)
+
+        layout.addWidget(_subtitulo_seccion("Facturas de Marcelo a Ariel"))
+        fila_botones_propias = QHBoxLayout()
+        self.boton_agregar_propia = QPushButton("Agregar factura")
+        self.boton_agregar_propia.setObjectName("botonPrimario")
+        self.boton_agregar_propia.clicked.connect(self._agregar_propia)
+        fila_botones_propias.addWidget(self.boton_agregar_propia)
+        self.boton_editar_propia = QPushButton("Editar factura")
+        self.boton_editar_propia.setObjectName("botonSecundario")
+        self.boton_editar_propia.clicked.connect(self._editar_propia)
+        fila_botones_propias.addWidget(self.boton_editar_propia)
+        self.boton_eliminar_propia = QPushButton("Eliminar factura")
+        self.boton_eliminar_propia.setObjectName("botonSecundario")
+        self.boton_eliminar_propia.clicked.connect(self._eliminar_propia)
+        fila_botones_propias.addWidget(self.boton_eliminar_propia)
+        layout.addLayout(fila_botones_propias)
+
+        self.tabla_propias = QTableWidget(0, 5)
+        self.tabla_propias.setHorizontalHeaderLabels(["Fecha", "Comprobante", "Emisor", "Concepto", "Importe"])
+        header_propias = self.tabla_propias.horizontalHeader()
+        header_propias.setSectionResizeMode(self._COL_P_CONCEPTO, QHeaderView.ResizeMode.Stretch)
+        for columna in (self._COL_P_FECHA, self._COL_P_COMPROBANTE, self._COL_P_EMISOR, self._COL_P_IMPORTE):
+            header_propias.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla_propias.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tabla_propias.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tabla_propias.itemSelectionChanged.connect(self._al_cambiar_seleccion_propia)
+        self.tabla_propias.setMinimumHeight(140)
+        layout.addWidget(self.tabla_propias)
+
+        layout.addWidget(_subtitulo_seccion("Facturas por compras varias hechas por Marcelo"))
+        fila_botones_terceros = QHBoxLayout()
+        self.boton_agregar_tercero = QPushButton("Agregar factura")
+        self.boton_agregar_tercero.setObjectName("botonPrimario")
+        self.boton_agregar_tercero.clicked.connect(self._agregar_tercero)
+        fila_botones_terceros.addWidget(self.boton_agregar_tercero)
+        self.boton_editar_tercero = QPushButton("Editar factura")
+        self.boton_editar_tercero.setObjectName("botonSecundario")
+        self.boton_editar_tercero.clicked.connect(self._editar_tercero)
+        fila_botones_terceros.addWidget(self.boton_editar_tercero)
+        self.boton_eliminar_tercero = QPushButton("Eliminar factura")
+        self.boton_eliminar_tercero.setObjectName("botonSecundario")
+        self.boton_eliminar_tercero.clicked.connect(self._eliminar_tercero)
+        fila_botones_terceros.addWidget(self.boton_eliminar_tercero)
+        self.boton_subir_comprobante = QPushButton("Subir comprobante")
+        self.boton_subir_comprobante.setObjectName("botonSecundario")
+        self.boton_subir_comprobante.clicked.connect(self._subir_comprobante)
+        fila_botones_terceros.addWidget(self.boton_subir_comprobante)
+        layout.addLayout(fila_botones_terceros)
+
+        fila_tabla_y_preview = QHBoxLayout()
+        self.tabla_terceros = QTableWidget(0, 11)
+        self.tabla_terceros.setHorizontalHeaderLabels(
+            [
+                "Fecha", "Comprobante", "Emisor", "Total facturado", "IVA", "Percepción IVA", "Perc. IB Pcia",
+                "Perc. IB CABA", "Costo envíos", "Otros impuestos", "Comprobante",
+            ],
+        )
+        header_terceros = self.tabla_terceros.horizontalHeader()
+        header_terceros.setSectionResizeMode(self._COL_T_EMISOR, QHeaderView.ResizeMode.Stretch)
+        for columna in (
+            self._COL_T_FECHA, self._COL_T_COMPROBANTE, self._COL_T_TOTAL, self._COL_T_IVA, self._COL_T_PERIVA,
+            self._COL_T_PIBPCIA, self._COL_T_PIBCABA, self._COL_T_ENVIOS, self._COL_T_OTROS,
+            self._COL_T_COMPROBANTE_SUBIDO,
+        ):
+            header_terceros.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla_terceros.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tabla_terceros.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tabla_terceros.itemSelectionChanged.connect(self._al_cambiar_seleccion_tercero)
+        self.tabla_terceros.setMinimumHeight(220)
+        fila_tabla_y_preview.addWidget(self.tabla_terceros, stretch=1)
+
+        # Pedido explícito de la clienta: "algún cuadro de previsualización
+        # de los comprobantes subidos si es que entra en la pantalla y no
+        # rompe la estética" — cuadro chico al costado, imagen si se puede
+        # o nombre de archivo si no.
+        self.etiqueta_preview = QLabel("Seleccioná una factura con comprobante para verlo acá.")
+        self.etiqueta_preview.setFixedSize(180, 180)
+        self.etiqueta_preview.setWordWrap(True)
+        self.etiqueta_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.etiqueta_preview.setStyleSheet("border: 1px solid #000000; background-color: #FFFFFF;")
+        fila_tabla_y_preview.addWidget(self.etiqueta_preview)
+        layout.addLayout(fila_tabla_y_preview)
+
+        layout.addWidget(_subtitulo_seccion("Resumen general"))
+        fila_porcentaje = QHBoxLayout()
+        fila_porcentaje.addWidget(_titulo_campo("Porcentaje facturas Marcelo"))
+        self.spin_porcentaje = QDoubleSpinBox()
+        self.spin_porcentaje.setRange(0, 100)
+        self.spin_porcentaje.setSuffix("%")
+        self.spin_porcentaje.setFixedWidth(100)
+        self.spin_porcentaje.valueChanged.connect(self._guardar_porcentaje_y_recalcular)
+        fila_porcentaje.addWidget(self.spin_porcentaje)
+        fila_porcentaje.addStretch(1)
+        layout.addLayout(fila_porcentaje)
+
+        self.etiqueta_resumen = QLabel()
+        self.etiqueta_resumen.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.etiqueta_resumen)
+
+        self.boton_exportar_pdf = QPushButton("Exportar a PDF")
+        self.boton_exportar_pdf.setObjectName("botonSecundario")
+        self.boton_exportar_pdf.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_exportar_pdf.clicked.connect(self._exportar_pdf)
+        layout.addWidget(self.boton_exportar_pdf)
+
+        layout.addStretch(1)
+        scroll.setWidget(contenido)
+        layout_externo.addWidget(scroll)
+
+        self._al_cambiar_seleccion_propia()
+        self._al_cambiar_seleccion_tercero()
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.combo_periodo, self.boton_agregar_propia, self.boton_editar_propia,
+                self.boton_eliminar_propia, self.tabla_propias, self.boton_agregar_tercero,
+                self.boton_editar_tercero, self.boton_eliminar_tercero, self.boton_subir_comprobante,
+                self.tabla_terceros, self.spin_porcentaje, self.boton_exportar_pdf,
+            ],
+            parent=self,
+        )
+
+    def actualizar(self) -> None:
+        periodo = self._periodo_elegido()
+        self._propias = listar_facturas_propias(self.conn, periodo)
+        self.tabla_propias.setRowCount(0)
+        for factura in self._propias:
+            fila = self.tabla_propias.rowCount()
+            self.tabla_propias.insertRow(fila)
+            self.tabla_propias.setItem(fila, self._COL_P_FECHA, item_centrado(_fmt_fecha_corta(factura["Fecha"])))
+            self.tabla_propias.setItem(fila, self._COL_P_COMPROBANTE, QTableWidgetItem(factura["Comprobante"] or ""))
+            self.tabla_propias.setItem(fila, self._COL_P_EMISOR, QTableWidgetItem(factura["Emisor"] or ""))
+            self.tabla_propias.setItem(fila, self._COL_P_CONCEPTO, QTableWidgetItem(factura["Concepto"] or ""))
+            self.tabla_propias.setItem(fila, self._COL_P_IMPORTE, item_monto(factura["Importe"]))
+
+        self._terceros = listar_facturas_terceros(self.conn, periodo)
+        self.tabla_terceros.setRowCount(0)
+        for factura in self._terceros:
+            fila = self.tabla_terceros.rowCount()
+            self.tabla_terceros.insertRow(fila)
+            self.tabla_terceros.setItem(fila, self._COL_T_FECHA, item_centrado(_fmt_fecha_corta(factura["Fecha"])))
+            self.tabla_terceros.setItem(
+                fila, self._COL_T_COMPROBANTE, QTableWidgetItem(factura["Comprobante"] or "")
+            )
+            self.tabla_terceros.setItem(fila, self._COL_T_EMISOR, QTableWidgetItem(factura["Emisor"] or ""))
+            self.tabla_terceros.setItem(fila, self._COL_T_TOTAL, item_monto(factura["TotalFacturado"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_IVA, item_monto(factura["IVA"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_PERIVA, item_monto(factura["PercepcionIVA"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_PIBPCIA, item_monto(factura["PercIBPcia"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_PIBCABA, item_monto(factura["PercIBCABA"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_ENVIOS, item_monto(factura["CostoEnvios"]))
+            self.tabla_terceros.setItem(fila, self._COL_T_OTROS, item_monto(factura["OtrosImpuestos"]))
+            tiene_comprobante = ruta_comprobante_tercero_it_expert(
+                self.conn, periodo, factura["IdFacturaTerceroITExpert"]
+            ) is not None
+            self.tabla_terceros.setItem(
+                fila, self._COL_T_COMPROBANTE_SUBIDO, item_centrado("Sí" if tiene_comprobante else "No")
+            )
+
+        config = obtener_configuracion_it_expert(self.conn)
+        self.spin_porcentaje.blockSignals(True)
+        self.spin_porcentaje.setValue(config["PorcentajeReintegro"])
+        self.spin_porcentaje.blockSignals(False)
+        self._recalcular_resumen()
+        self._al_cambiar_seleccion_propia()
+        self._al_cambiar_seleccion_tercero()
+
+    def _recalcular_resumen(self) -> None:
+        resumen = calcular_resumen(self.conn, self._periodo_elegido())
+        self._resumen = resumen
+        porcentaje = f"{resumen.porcentaje_reintegro:g}".replace(".", ",")
+        self.etiqueta_resumen.setText(
+            f"Porcentaje facturas Marcelo ({porcentaje}%): {formatear_moneda(resumen.monto_reintegro_propias)}<br>"
+            f"Total IVA en compras varias en general: {formatear_moneda(resumen.total_iva)}<br>"
+            "Total percepciones de IVA en compras varias en general: "
+            f"{formatear_moneda(resumen.total_percepcion_iva)}<br>"
+            "Total percepciones de IB Provincia en compras varias en general: "
+            f"{formatear_moneda(resumen.total_perc_ib_pcia)}<br>"
+            "Total percepciones de IB CABA en compras varias en general: "
+            f"{formatear_moneda(resumen.total_perc_ib_caba)}<br>"
+            f"<b>Subtotal items anteriores: {formatear_moneda(resumen.subtotal)}</b>"
+        )
+
+    def _guardar_porcentaje_y_recalcular(self) -> None:
+        guardar_configuracion_it_expert(self.conn, PorcentajeReintegro=self.spin_porcentaje.value())
+        self._recalcular_resumen()
+
+    def _factura_propia_seleccionada(self) -> sqlite3.Row | None:
+        filas = self.tabla_propias.selectionModel().selectedRows() if self.tabla_propias.selectionModel() else []
+        if not filas:
+            return None
+        return self._propias[filas[0].row()]
+
+    def _al_cambiar_seleccion_propia(self) -> None:
+        hay_seleccion = self._factura_propia_seleccionada() is not None
+        self.boton_editar_propia.setEnabled(hay_seleccion)
+        self.boton_eliminar_propia.setEnabled(hay_seleccion)
+
+    def _factura_tercero_seleccionada(self) -> sqlite3.Row | None:
+        filas = self.tabla_terceros.selectionModel().selectedRows() if self.tabla_terceros.selectionModel() else []
+        if not filas:
+            return None
+        return self._terceros[filas[0].row()]
+
+    def _al_cambiar_seleccion_tercero(self) -> None:
+        hay_seleccion = self._factura_tercero_seleccionada() is not None
+        self.boton_editar_tercero.setEnabled(hay_seleccion)
+        self.boton_eliminar_tercero.setEnabled(hay_seleccion)
+        self.boton_subir_comprobante.setEnabled(hay_seleccion)
+        self._actualizar_preview()
+
+    def _actualizar_preview(self) -> None:
+        factura = self._factura_tercero_seleccionada()
+        if factura is None:
+            self.etiqueta_preview.setPixmap(QPixmap())
+            self.etiqueta_preview.setText("Seleccioná una factura con comprobante para verlo acá.")
+            return
+        ruta = ruta_comprobante_tercero_it_expert(
+            self.conn, self._periodo_elegido(), factura["IdFacturaTerceroITExpert"]
+        )
+        if ruta is None:
+            self.etiqueta_preview.setPixmap(QPixmap())
+            self.etiqueta_preview.setText("Sin comprobante subido.")
+            return
+        if es_imagen(str(ruta)):
+            pixmap = QPixmap(str(ruta))
+            if not pixmap.isNull():
+                self.etiqueta_preview.setText("")
+                self.etiqueta_preview.setPixmap(
+                    pixmap.scaled(
+                        self.etiqueta_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                return
+        self.etiqueta_preview.setPixmap(QPixmap())
+        self.etiqueta_preview.setText(f"Comprobante:\n{ruta.name}")
+
+    def _agregar_propia(self) -> None:
+        dialogo = _DialogoFacturaPropiaITExpert(self.conn, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            agregar_factura_propia(self.conn, self._periodo_elegido(), **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Agregar factura", "Factura agregada con éxito.")
+
+    def _editar_propia(self) -> None:
+        factura = self._factura_propia_seleccionada()
+        if factura is None:
+            return
+        dialogo = _DialogoFacturaPropiaITExpert(self.conn, factura=factura, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            editar_factura_propia(self.conn, factura["IdFacturaPropiaITExpert"], **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Editar factura", "Factura editada con éxito.")
+
+    def _eliminar_propia(self) -> None:
+        factura = self._factura_propia_seleccionada()
+        if factura is None:
+            return
+        respuesta = QMessageBox.question(self, "Eliminar factura", "¿Eliminar esta factura?")
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        eliminar_factura_propia(self.conn, factura["IdFacturaPropiaITExpert"])
+        self.actualizar()
+        QMessageBox.information(self, "Eliminar factura", "Factura eliminada con éxito.")
+
+    def _agregar_tercero(self) -> None:
+        dialogo = _DialogoFacturaTerceroITExpert(self.conn, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            agregar_factura_tercero(self.conn, self._periodo_elegido(), **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Agregar factura", "Factura agregada con éxito.")
+
+    def _editar_tercero(self) -> None:
+        factura = self._factura_tercero_seleccionada()
+        if factura is None:
+            return
+        dialogo = _DialogoFacturaTerceroITExpert(self.conn, factura=factura, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            editar_factura_tercero(self.conn, factura["IdFacturaTerceroITExpert"], **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Editar factura", "Factura editada con éxito.")
+
+    def _eliminar_tercero(self) -> None:
+        factura = self._factura_tercero_seleccionada()
+        if factura is None:
+            return
+        respuesta = QMessageBox.question(self, "Eliminar factura", "¿Eliminar esta factura?")
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        eliminar_factura_tercero(self.conn, factura["IdFacturaTerceroITExpert"])
+        self.actualizar()
+        QMessageBox.information(self, "Eliminar factura", "Factura eliminada con éxito.")
+
+    def _reseleccionar_tercero(self, id_factura: int) -> None:
+        """`actualizar()` reconstruye la tabla entera (`setRowCount(0)`
+        + reinsertar), lo que pierde la selección vigente — reusado
+        después de "Subir comprobante" para que la Vista previa del
+        comprobante recién subido se vea de inmediato, sin que la
+        clienta tenga que volver a clickear la fila."""
+        for fila, factura in enumerate(self._terceros):
+            if factura["IdFacturaTerceroITExpert"] == id_factura:
+                self.tabla_terceros.selectRow(fila)
+                return
+
+    def _subir_comprobante(self) -> None:
+        factura = self._factura_tercero_seleccionada()
+        if factura is None:
+            return
+        ruta_str, _filtro = QFileDialog.getOpenFileName(self, "Subir comprobante")
+        if not ruta_str:
+            return
+        id_factura = factura["IdFacturaTerceroITExpert"]
+        subir_comprobante_tercero_it_expert(self.conn, self._periodo_elegido(), id_factura, Path(ruta_str))
+        self.actualizar()
+        self._reseleccionar_tercero(id_factura)
+        QMessageBox.information(self, "Subir comprobante", "Comprobante subido con éxito.")
+
+    def _exportar_pdf(self) -> None:
+        try:
+            directorio = carpeta_rendicion_it_expert(self.conn, self._periodo_elegido())
+        except ValueError as error:
+            QMessageBox.warning(self, "Exportar a PDF", str(error))
+            return
+        ruta = generar_pdf_rendicion_it_expert(
+            self._periodo_elegido(), self._propias, self._terceros, self._resumen, str(directorio),
+        )
+        QMessageBox.information(self, "Exportar a PDF", f"PDF generado con éxito: {ruta}")
+
+
 class PantallaFacturacionMensual(QWidget):
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -2171,6 +2732,11 @@ class PantallaFacturacionMensual(QWidget):
         # especial al final", después de Myrian Castro.
         self.panel_inquilinos = _PanelInquilinos(conn)
         self.pestanas.addTab(self.panel_inquilinos, "Inquilinos")
+        # Pedido explícito de la clienta: "Formulario 'Facturación
+        # mensual', nueva solapa 'Rendición IT Expert SRL'" — tercer y
+        # último caso especial de esta ronda, al final de todas.
+        self.panel_rendicion_it_expert = _PanelRendicionITExpert(conn)
+        self.pestanas.addTab(self.panel_rendicion_it_expert, "Rendición IT Expert SRL")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

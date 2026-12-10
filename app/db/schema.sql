@@ -1305,3 +1305,59 @@ CREATE TABLE IF NOT EXISTS InstanciaFacturacionInquilino (
     IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion),
     UNIQUE (Periodo, IdConfiguracionInquilino)
 );
+
+-- 3.44 Facturación mensual: caso especial "Rendición IT Expert SRL" —
+-- pedido explícito de la clienta: "Tengo un familiar que tiene una
+-- empresa, a la cual le hago facturas y también compro cosas a nombre
+-- de la empresa de él. Por cada factura propia que le genero el me
+-- reintegra el 3,5% del total facturado, y de las facturas de terceros
+-- detalladas el me devuelve el IVA y las distintas percepciones...".
+-- A diferencia de Myrian Castro/Inquilinos, acá NO se genera nada en
+-- "Facturas para emitir" — es una herramienta de rendición de cuentas
+-- aparte (réplica del modelo en PDF que adjuntó), con su propio PDF
+-- propio. `ConfiguracionRendicionITExpert` (singleton) guarda el único
+-- número configurable de la fórmula, el % de reintegro (default 3,5,
+-- "Porcentaje facturas Marcelo (3,5%)" del modelo).
+CREATE TABLE IF NOT EXISTS ConfiguracionRendicionITExpert (
+    IdConfiguracionRendicionITExpert INTEGER PRIMARY KEY CHECK (IdConfiguracionRendicionITExpert = 1),
+    PorcentajeReintegro REAL NOT NULL DEFAULT 3.5
+);
+
+-- 3.45 FacturaPropiaITExpert: fila de la tabla "FACTURAS DE MARCELO A
+-- ARIEL" del modelo — una factura propia emitida en el período (Fecha/
+-- Comprobante/Emisor/Concepto/Importe, todo editable, "los conceptos
+-- que sean editables y los montos a facturar también"). El Comprobante
+-- es el número de la factura real ya emitida (texto libre, no se
+-- auto-genera).
+CREATE TABLE IF NOT EXISTS FacturaPropiaITExpert (
+    IdFacturaPropiaITExpert INTEGER PRIMARY KEY AUTOINCREMENT,
+    Periodo TEXT NOT NULL,
+    Fecha TEXT,
+    Comprobante TEXT,
+    Emisor TEXT,
+    Concepto TEXT,
+    Importe REAL NOT NULL DEFAULT 0
+);
+
+-- 3.46 FacturaTerceroITExpert: fila de la tabla "FACTURAS POR COMPRAS
+-- VARIAS HECHAS POR MARCELO" del modelo — mismas columnas que el PDF
+-- de referencia adjuntado (Total facturado/IVA/Percepción IVA/Perc. IB
+-- Pcia/Perc. IB CABA/Costo envíos/Otros impuestos), todas opcionales
+-- salvo que se completen (la mayoría de las facturas reales solo usan
+-- una o dos). El comprobante subido para esta fila (si lo hay) no se
+-- persiste acá — se resuelve escaneando la carpeta por el Id de esta
+-- fila, mismo criterio que Factura maestra/Comprobantes de pago.
+CREATE TABLE IF NOT EXISTS FacturaTerceroITExpert (
+    IdFacturaTerceroITExpert INTEGER PRIMARY KEY AUTOINCREMENT,
+    Periodo TEXT NOT NULL,
+    Fecha TEXT,
+    Comprobante TEXT,
+    Emisor TEXT,
+    TotalFacturado REAL NOT NULL DEFAULT 0,
+    IVA REAL NOT NULL DEFAULT 0,
+    PercepcionIVA REAL NOT NULL DEFAULT 0,
+    PercIBPcia REAL NOT NULL DEFAULT 0,
+    PercIBCABA REAL NOT NULL DEFAULT 0,
+    CostoEnvios REAL NOT NULL DEFAULT 0,
+    OtrosImpuestos REAL NOT NULL DEFAULT 0
+);

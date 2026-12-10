@@ -37,10 +37,10 @@ def _armar_inquilino_guanco(conn):
     )
 
 
-def test_pantalla_tiene_cuatro_solapas_inquilinos_al_final(qtbot, conn):
+def test_pantalla_tiene_a_inquilinos_como_cuarta_solapa(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
+    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())][:4] == [
         "Facturas para emitir", "Transferencias recibidas", "Myrian Castro", "Inquilinos",
     ]
 
