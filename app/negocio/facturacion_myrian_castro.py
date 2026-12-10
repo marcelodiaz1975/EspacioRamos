@@ -42,7 +42,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, parsear_periodo, ultimo_dia_mes
+from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, mes_anio, parsear_periodo, ultimo_dia_mes
 from app.negocio.facturacion_mensual import nombre_profesional_facturacion
 from app.repositorio.registro import obtener_repositorio
 
@@ -52,11 +52,6 @@ CONCEPTO_1_PLANTILLA = (
 )
 CONCEPTO_2_PLANTILLA = "Servicios período {mes_anio} - saldo restante"
 TEXTO_CUADRO_INFORMATIVO_PLANTILLA = "Lo correspondiente al Dr por el período {mes_anio} es de ${cuenta}"
-
-
-def _mes_anio(periodo: str) -> str:
-    anio, mes = periodo.split("-")
-    return f"{mes}-{anio}"
 
 
 def contar_dias_semana_en_periodo(periodo: str, dia_semana: str) -> int:
@@ -147,24 +142,26 @@ def calcular_datos(conn: sqlite3.Connection, periodo: str) -> DatosMyrianCastro:
     de "Generar facturas")."""
     config = obtener_configuracion(conn)
     cantidad_dias = contar_dias_semana_en_periodo(periodo, config["DiaSemana"])
-    mes_anio = _mes_anio(periodo)
+    texto_mes_anio = mes_anio(periodo)
 
     importe_concepto1 = cantidad_dias * config["MultiplicadorConcepto1"] * config["ValorHoraFactura"]
     datos_consultorio = _datos_consultorio(conn, config["IdConsultorioReferencia"])
     texto_concepto1 = CONCEPTO_1_PLANTILLA.format(
-        direccion=datos_consultorio["direccion"], localidad=datos_consultorio["localidad"], mes_anio=mes_anio,
+        direccion=datos_consultorio["direccion"], localidad=datos_consultorio["localidad"], mes_anio=texto_mes_anio,
         horas=cantidad_dias * config["MultiplicadorConcepto1"], valor_hora=config["ValorHoraFactura"],
     )
 
     liquidado = monto_liquidado_periodo(conn, config["IdProfesional"], periodo) if config["IdProfesional"] else 0.0
     importe_concepto2 = liquidado - importe_concepto1
-    texto_concepto2 = CONCEPTO_2_PLANTILLA.format(mes_anio=mes_anio)
+    texto_concepto2 = CONCEPTO_2_PLANTILLA.format(mes_anio=texto_mes_anio)
 
     valor_con_descuento = datos_consultorio["valor_hora_regular_anterior"] * (
         1 - config["PorcentajeDescuentoCuadroInformativo"] / 100
     )
     cuenta = cantidad_dias * config["MultiplicadorCuadroInformativo"] * valor_con_descuento
-    texto_cuadro_informativo = TEXTO_CUADRO_INFORMATIVO_PLANTILLA.format(mes_anio=mes_anio, cuenta=f"{cuenta:.2f}")
+    texto_cuadro_informativo = TEXTO_CUADRO_INFORMATIVO_PLANTILLA.format(
+        mes_anio=texto_mes_anio, cuenta=f"{cuenta:.2f}",
+    )
 
     return DatosMyrianCastro(
         cantidad_dias=cantidad_dias, importe_concepto1=importe_concepto1, texto_concepto1=texto_concepto1,

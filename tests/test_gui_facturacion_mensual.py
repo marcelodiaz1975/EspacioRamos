@@ -31,12 +31,12 @@ def test_pantalla_tiene_las_solapas_en_el_orden_esperado(qtbot, conn):
     """Pedido explícito de la clienta: "Le cambiamos el nombre a
     'Facturas para emitir', y la ponemos en primer lugar en el
     formulario" + "Cambiale el nombre a la solapa, que diga
-    'Transferencias recibidas'". "Myrian Castro" se agrega después,
-    como tercera solapa (caso especial de esta ronda)."""
+    'Transferencias recibidas'". "Myrian Castro"/"Inquilinos" se agregan
+    después, casos especiales de facturación al final."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
-        "Facturas para emitir", "Transferencias recibidas", "Myrian Castro",
+        "Facturas para emitir", "Transferencias recibidas", "Myrian Castro", "Inquilinos",
     ]
 
 

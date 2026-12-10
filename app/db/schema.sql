@@ -1267,3 +1267,41 @@ CREATE TABLE IF NOT EXISTS InstanciaFacturacionMyrianCastro (
     IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion),
     UNIQUE (Periodo, NumeroConcepto)
 );
+
+-- 3.42 Facturación mensual: caso especial "Inquilinos" ("Le tengo que
+-- hacer dos facturas por mes a dos inquilinos, uno por cada local
+-- comercial que tengo cargado en el base. Se pueden agregar y sacar
+-- locales comerciales..."). A diferencia de Myrian Castro (un solo
+-- profesional fijo), acá la clienta pidió un conjunto CONFIGURABLE de
+-- locales a facturar — una fila por local, no un singleton.
+-- `ConfiguracionInquilino` guarda, por local: a qué InmueblePersonal
+-- corresponde, a qué PersonaFamilia (el inquilino, categoría
+-- "Inquilinos") se le factura, el texto del concepto (editable, "los
+-- conceptos que sean editables también"), el importe a facturar
+-- (manual — no hay fórmula para esto, a diferencia de Myrian Castro) y
+-- la Cuenta receptora de ESE local en particular ("a ambas solapas
+-- también tengo que setear la cuenta receptora").
+CREATE TABLE IF NOT EXISTS ConfiguracionInquilino (
+    IdConfiguracionInquilino INTEGER PRIMARY KEY AUTOINCREMENT,
+    IdInmueble INTEGER NOT NULL REFERENCES InmueblePersonal(IdInmueblePersonal),
+    IdPersonaFamilia INTEGER REFERENCES PersonaFamilia(IdPersonaFamilia),
+    ConceptoAFacturar TEXT,
+    Importe REAL NOT NULL DEFAULT 0,
+    CuentaReceptora TEXT,
+    -- Activo en 0 = "sacado" para siempre (pedido explícito: "se pueden
+    -- agregar y sacar locales comerciales") — mismo criterio que
+    -- `ConceptoControlPago.Activo`: deja de generar facturas nuevas pero
+    -- conserva el historial de las ya generadas.
+    Activo INTEGER NOT NULL DEFAULT 1
+);
+
+-- 3.43 InstanciaFacturacionInquilino: mismo criterio de idempotencia por
+-- período que `InstanciaFacturacionMyrianCastro`, acá por
+-- (Período, local configurado) en vez de (Período, Nº de concepto).
+CREATE TABLE IF NOT EXISTS InstanciaFacturacionInquilino (
+    IdInstancia INTEGER PRIMARY KEY AUTOINCREMENT,
+    Periodo TEXT NOT NULL,
+    IdConfiguracionInquilino INTEGER NOT NULL REFERENCES ConfiguracionInquilino(IdConfiguracionInquilino),
+    IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion),
+    UNIQUE (Periodo, IdConfiguracionInquilino)
+);

@@ -40,10 +40,10 @@ def _armar_profesional_myrian(conn):
     )
 
 
-def test_pantalla_tiene_tres_solapas_myrian_castro_al_final(qtbot, conn):
+def test_pantalla_tiene_a_myrian_castro_como_tercer_solapa(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
-    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
+    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())][:3] == [
         "Facturas para emitir", "Transferencias recibidas", "Myrian Castro",
     ]
 

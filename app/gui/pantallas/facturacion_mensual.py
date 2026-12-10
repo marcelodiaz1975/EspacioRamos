@@ -93,6 +93,17 @@ from app.negocio.facturacion_myrian_castro import (
     opciones_consultorio,
     opciones_dia_semana,
 )
+from app.negocio.facturacion_inquilinos import (
+    agregar_configuracion,
+    concepto_default as concepto_default_inquilino,
+    dar_de_baja_configuracion,
+    editar_configuracion,
+    generar_facturas as generar_facturas_inquilinos,
+    listar_configuraciones,
+    opciones_inmueble,
+    opciones_inquilino,
+    texto_concepto_resuelto,
+)
 from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
@@ -1856,6 +1867,279 @@ class _PanelMyrianCastro(QWidget):
         )
 
 
+class _DialogoConfiguracionInquilino(QDialog):
+    """"Agregar local"/"Editar local" de la solapa "Inquilinos" — un
+    local comercial (`InmueblePersonal`) vinculado a un inquilino
+    (`PersonaFamilia`, categoría "Inquilinos"), con su concepto/importe/
+    cuenta receptora propios. `configuracion` (opcional) pasa este mismo
+    diálogo a modo edición."""
+
+    def __init__(self, conn: sqlite3.Connection, configuracion=None, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self._configuracion = configuracion
+        self.setWindowTitle("Editar local" if configuracion is not None else "Agregar local")
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(_titulo_campo("Local"))
+        self.combo_inmueble = QComboBox()
+        for id_inmueble, etiqueta in opciones_inmueble(conn):
+            self.combo_inmueble.addItem(etiqueta, id_inmueble)
+        self.combo_inmueble.currentIndexChanged.connect(self._al_cambiar_inmueble)
+        layout.addWidget(self.combo_inmueble)
+
+        layout.addWidget(_titulo_campo("Inquilino"))
+        self.combo_inquilino = QComboBox()
+        self.combo_inquilino.addItem("(sin vincular)", None)
+        for id_persona, etiqueta in opciones_inquilino(conn):
+            self.combo_inquilino.addItem(etiqueta, id_persona)
+        layout.addWidget(self.combo_inquilino)
+
+        layout.addWidget(_titulo_campo("Concepto a facturar"))
+        self.texto_concepto = QPlainTextEdit()
+        self.texto_concepto.setFixedHeight(70)
+        layout.addWidget(self.texto_concepto)
+
+        layout.addWidget(_titulo_campo("Importe"))
+        self.spin_importe = _SpinMonto()
+        self.spin_importe.setRange(0, 100_000_000)
+        layout.addWidget(self.spin_importe)
+
+        layout.addWidget(_titulo_campo("Cuenta receptora"))
+        self.combo_cuenta_receptora = QComboBox()
+        self.combo_cuenta_receptora.setEditable(True)
+        for valor, etiqueta in opciones_lista("CuentaReceptora")(conn):
+            self.combo_cuenta_receptora.addItem(etiqueta, valor)
+        layout.addWidget(self.combo_cuenta_receptora)
+
+        if configuracion is not None:
+            indice = self.combo_inmueble.findData(configuracion.id_inmueble)
+            if indice >= 0:
+                self.combo_inmueble.setCurrentIndex(indice)
+            indice = self.combo_inquilino.findData(configuracion.id_persona_familia)
+            if indice >= 0:
+                self.combo_inquilino.setCurrentIndex(indice)
+            self.texto_concepto.setPlainText(configuracion.concepto_a_facturar)
+            self.spin_importe.setValue(configuracion.importe)
+            if configuracion.cuenta_receptora:
+                self.combo_cuenta_receptora.setCurrentText(configuracion.cuenta_receptora)
+        else:
+            self._al_cambiar_inmueble()
+
+        botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        botones.accepted.connect(self.accept)
+        botones.rejected.connect(self.reject)
+        layout.addWidget(botones)
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.combo_inmueble, self.combo_inquilino, self.texto_concepto, self.spin_importe,
+                self.combo_cuenta_receptora, botones.button(QDialogButtonBox.StandardButton.Ok),
+            ],
+            parent=self,
+        )
+
+    def _al_cambiar_inmueble(self) -> None:
+        """Solo precarga el concepto por defecto en un local NUEVO — en
+        edición, el texto ya editado por la clienta nunca se pisa solo
+        (mismo criterio que el resto del sistema: un combo que cambia
+        por sí solo no reescribe un campo de texto ya cargado)."""
+        if self._configuracion is not None:
+            return
+        id_inmueble = self.combo_inmueble.currentData()
+        if id_inmueble is not None:
+            self.texto_concepto.setPlainText(concepto_default_inquilino(self.conn, id_inmueble))
+
+    def valores(self) -> dict:
+        return {
+            "id_inmueble": self.combo_inmueble.currentData(),
+            "id_persona_familia": self.combo_inquilino.currentData(),
+            "concepto_a_facturar": self.texto_concepto.toPlainText(),
+            "importe": self.spin_importe.value(),
+            "cuenta_receptora": self.combo_cuenta_receptora.currentText().strip() or None,
+        }
+
+
+class _PanelInquilinos(QWidget):
+    """Pedido explícito de la clienta: "Le tengo que hacer dos facturas
+    por mes a dos inquilinos, uno por cada local comercial que tengo
+    cargado en el base. Se pueden agregar y sacar locales comerciales...
+    vos lo acomodás en base a la estética y a la organización de las
+    solapas y los diseños que venimos manejando" — ver CLAUDE.md para la
+    cita completa.
+
+    A diferencia de Myrian Castro (un solo formulario, singleton), acá
+    el conjunto de locales a facturar es configurable — tabla con
+    Agregar/Editar/Dar de baja (permanente, mismo criterio que "Dar de
+    baja concepto" de Control de pagos) en vez de un formulario único."""
+
+    _COL_LOCAL, _COL_INQUILINO, _COL_CONCEPTO, _COL_IMPORTE, _COL_CUENTA, _COL_ACTIVO = range(6)
+
+    def __init__(self, conn: sqlite3.Connection, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setObjectName("panelSolapa")
+        self._armar_ui()
+        self.actualizar()
+        self.combo_periodo.setCurrentIndex(1)  # "Período anterior", default al entrar (ver showEvent)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        """Mismo criterio que "Myrian Castro": reingresar a la solapa
+        refresca la tabla (puede haber cambiado desde otra pantalla,
+        ej. un Inmueble nuevo en "Base de datos") pero nunca toca el
+        período ya elegido ni la selección vigente."""
+        super().showEvent(event)
+        self.actualizar()
+
+    def _armar_ui(self) -> None:
+        layout_externo = QVBoxLayout(self)
+        layout_externo.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
+        layout = QVBoxLayout(contenido)
+
+        fila_botones = QHBoxLayout()
+        self.boton_agregar = QPushButton("Agregar local")
+        self.boton_agregar.setObjectName("botonPrimario")
+        self.boton_agregar.clicked.connect(self._agregar_local)
+        fila_botones.addWidget(self.boton_agregar)
+        self.boton_editar = QPushButton("Editar local")
+        self.boton_editar.setObjectName("botonSecundario")
+        self.boton_editar.clicked.connect(self._editar_local)
+        fila_botones.addWidget(self.boton_editar)
+        self.boton_dar_de_baja = QPushButton("Dar de baja local")
+        self.boton_dar_de_baja.setObjectName("botonSecundario")
+        self.boton_dar_de_baja.clicked.connect(self._dar_de_baja_local)
+        fila_botones.addWidget(self.boton_dar_de_baja)
+        layout.addLayout(fila_botones)
+
+        self.tabla = QTableWidget(0, 6)
+        self.tabla.setHorizontalHeaderLabels(
+            ["Local", "Inquilino", "Concepto a facturar", "Importe", "Cuenta receptora", "Activo"],
+        )
+        header = self.tabla.horizontalHeader()
+        header.setSectionResizeMode(self._COL_CONCEPTO, QHeaderView.ResizeMode.Stretch)
+        for columna in (self._COL_LOCAL, self._COL_INQUILINO, self._COL_IMPORTE, self._COL_CUENTA, self._COL_ACTIVO):
+            header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
+        self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.tabla.itemSelectionChanged.connect(self._al_cambiar_seleccion)
+        layout.addWidget(self.tabla)
+
+        layout.addWidget(_titulo_campo("Período"))
+        self.combo_periodo = QComboBox()
+        self.combo_periodo.setFixedWidth(_ANCHO_CAMPO)
+        self.combo_periodo.addItem(f"Período actual ({periodo_actual(self.conn)})", periodo_actual(self.conn))
+        self.combo_periodo.addItem(
+            f"Período anterior ({periodo_anterior(periodo_actual(self.conn))})",
+            periodo_anterior(periodo_actual(self.conn)),
+        )
+        self.combo_periodo.currentIndexChanged.connect(self.actualizar)
+        layout.addWidget(self.combo_periodo)
+
+        self.boton_generar_facturas = QPushButton("Generar facturas")
+        self.boton_generar_facturas.setObjectName("botonPrimario")
+        self.boton_generar_facturas.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_generar_facturas.clicked.connect(self._generar_facturas)
+        layout.addWidget(self.boton_generar_facturas)
+
+        layout.addStretch(1)
+        scroll.setWidget(contenido)
+        layout_externo.addWidget(scroll)
+
+        self._al_cambiar_seleccion()
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.boton_agregar, self.boton_editar, self.boton_dar_de_baja, self.tabla,
+                self.combo_periodo, self.boton_generar_facturas,
+            ],
+            parent=self,
+        )
+
+    def actualizar(self) -> None:
+        self._configuraciones = listar_configuraciones(self.conn)
+        self.tabla.setRowCount(0)
+        periodo = self._periodo_elegido()
+        for config in self._configuraciones:
+            fila = self.tabla.rowCount()
+            self.tabla.insertRow(fila)
+            self.tabla.setItem(fila, self._COL_LOCAL, QTableWidgetItem(config.direccion))
+            self.tabla.setItem(fila, self._COL_INQUILINO, QTableWidgetItem(config.nombre_inquilino or "(sin vincular)"))
+            # Muestra el concepto ya resuelto contra el período elegido
+            # (no la plantilla con el token "{mm-yyyy}" literal) — el
+            # tooltip conserva la plantilla cruda para referencia al
+            # editarlo desde "Editar local".
+            item_concepto = QTableWidgetItem(texto_concepto_resuelto(config, periodo))
+            item_concepto.setToolTip(config.concepto_a_facturar)
+            self.tabla.setItem(fila, self._COL_CONCEPTO, item_concepto)
+            self.tabla.setItem(fila, self._COL_IMPORTE, item_monto(config.importe))
+            self.tabla.setItem(fila, self._COL_CUENTA, QTableWidgetItem(config.cuenta_receptora or ""))
+            self.tabla.setItem(fila, self._COL_ACTIVO, item_centrado("Sí" if config.activo else "No"))
+            if not config.activo:
+                for columna in range(self.tabla.columnCount()):
+                    self.tabla.item(fila, columna).setForeground(QColor(COLOR_GRIS))
+        self._al_cambiar_seleccion()
+
+    def _configuracion_seleccionada(self):
+        filas = self.tabla.selectionModel().selectedRows() if self.tabla.selectionModel() else []
+        if not filas:
+            return None
+        return self._configuraciones[filas[0].row()]
+
+    def _al_cambiar_seleccion(self) -> None:
+        config = self._configuracion_seleccionada()
+        self.boton_editar.setEnabled(config is not None)
+        self.boton_dar_de_baja.setEnabled(config is not None and config.activo)
+
+    def _agregar_local(self) -> None:
+        dialogo = _DialogoConfiguracionInquilino(self.conn, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            agregar_configuracion(self.conn, **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Agregar local", "Local agregado con éxito.")
+
+    def _editar_local(self) -> None:
+        config = self._configuracion_seleccionada()
+        if config is None:
+            return
+        dialogo = _DialogoConfiguracionInquilino(self.conn, configuracion=config, parent=self)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            editar_configuracion(self.conn, config.id_configuracion, **dialogo.valores())
+            self.actualizar()
+            QMessageBox.information(self, "Editar local", "Local editado con éxito.")
+
+    def _dar_de_baja_local(self) -> None:
+        config = self._configuracion_seleccionada()
+        if config is None:
+            return
+        respuesta = QMessageBox.question(
+            self, "Dar de baja local",
+            f"¿Dar de baja «{config.direccion}» para siempre? No se va a volver a generar en los próximos "
+            "períodos (las facturas ya generadas no se tocan).",
+        )
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        dar_de_baja_configuracion(self.conn, config.id_configuracion)
+        self.actualizar()
+        QMessageBox.information(self, "Dar de baja local", "Local dado de baja con éxito.")
+
+    def _periodo_elegido(self) -> str:
+        return self.combo_periodo.currentData() or periodo_anterior(periodo_actual(self.conn))
+
+    def _generar_facturas(self) -> None:
+        try:
+            generar_facturas_inquilinos(self.conn, self._periodo_elegido())
+        except ValueError as error:
+            QMessageBox.warning(self, "Generar facturas", str(error))
+            return
+        QMessageBox.information(
+            self, "Generar facturas",
+            "Facturas generadas con éxito — ya están disponibles en \"Facturas para emitir\".",
+        )
+
+
 class PantallaFacturacionMensual(QWidget):
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -1882,6 +2166,11 @@ class PantallaFacturacionMensual(QWidget):
         # individualizado, al final de las solapas existentes.
         self.panel_myrian_castro = _PanelMyrianCastro(conn)
         self.pestanas.addTab(self.panel_myrian_castro, "Myrian Castro")
+        # Pedido explícito de la clienta: "Formulario 'Facturación
+        # mensual', nueva solapa 'Inquilinos'" — mismo criterio de "caso
+        # especial al final", después de Myrian Castro.
+        self.panel_inquilinos = _PanelInquilinos(conn)
+        self.pestanas.addTab(self.panel_inquilinos, "Inquilinos")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

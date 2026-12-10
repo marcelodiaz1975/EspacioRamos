@@ -3858,3 +3858,143 @@ Pendiente de esta misma ronda: las otras dos solapas nuevas de
 Facturación mensual (Inquilinos/Rendición IT Expert SRL), todavía sin
 empezar.
 
+## Facturación mensual: nueva solapa "Inquilinos"
+
+Pedido explícito de la clienta (misma tanda de casos especiales de
+facturación que "Myrian Castro" — ver esa sección para la cita
+completa del mensaje):
+
+> "Le tengo que hacer dos facturas por mes a dos inquilinos, uno por
+> cada local comercial que tengo cargado en el base. Se pueden agregar
+> y sacar locales comerciales, en este caso quiero que los dos que
+> estan cargados se los considere para el pedido. Los conceptos que
+> quiero generar son para el primer local 'Locación de inmueble de la
+> calle Venezuela 2796, CABA, período {mm-yyyy(mes anterior)}'; y para
+> el segundo local 'Locación de inmueble de la calle Thames 706, CABA,
+> {mm-yyyy(mes anterior)}'. Para el local de Venezuela tengo que
+> cargar y vincular a este inquilino en la nueva BD: GUANCO LEONARDO
+> NICOLAS, CUIT 20336078645, Responsable inscripto. Para el local de
+> Thames a este otro: MORALES HUAMAN EDGAR, CUIT 20948229251,
+> Monotributo. El valor de los montos que se trasladan a la solapa de
+> facturación se definen en esta nueva solapa. Los conceptos que sean
+> editables dentro de la misma también, lo mismo en la solapa de
+> Myrian Castro. A ambas solapas también tengo que setear la cuenta
+> receptora para que llegue la info completa a la solapa de
+> facturación."
+
+A diferencia de Myrian Castro (un solo profesional fijo, singleton),
+acá el conjunto de locales a facturar es CONFIGURABLE ("se pueden
+agregar y sacar locales comerciales") — diseño tomado con la misma
+latitud explícita de la clienta: tabla con Agregar/Editar/Dar de baja
+(permanente, mismo criterio ya establecido que "Dar de baja concepto"
+de Control de pagos — conserva el historial de facturas ya generadas,
+nunca borra la fila) en vez de un formulario único.
+
+**Esquema** (sin migración — tablas nuevas, `init_database` las crea
+solas en cualquier base ya existente, mismo criterio que
+`ConfiguracionMyrianCastro`): `ConfiguracionInquilino` (una fila por
+local — InmueblePersonal vinculado, PersonaFamilia inquilino vinculado,
+Concepto a facturar, Importe, Cuenta receptora, Activo) +
+`InstanciaFacturacionInquilino` (rastrea Período+local→
+RegistroFacturacionMensual, mismo mecanismo de idempotencia por
+período que `InstanciaFacturacionMyrianCastro`).
+
+**Módulo nuevo** `app/negocio/facturacion_inquilinos.py`:
+- `concepto_default(conn, id_inmueble)`: arma el concepto por defecto a
+  partir de Dirección/Localidad del inmueble elegido + el token
+  "{mm-yyyy}" literal (no resuelto) — reusa el mecanismo YA existente
+  de `texto_concepto_facturar` (`app/negocio/facturacion_mensual.py`,
+  el mismo que ya usan `Profesional.ConceptoAFacturar`/
+  `PersonaFamilia.ConceptoAFacturar`) en vez de inventar uno nuevo, así
+  el concepto sigue sirviendo mes a mes sin que la clienta tenga que
+  reescribirlo a mano — y queda completamente editable, "los conceptos
+  que sean editables", calcado del propio ejemplo de la clienta
+  ("Locación de inmueble de la calle {dirección}, {localidad}, período
+  {mm-yyyy}").
+- `opciones_inmueble`/`opciones_inquilino`: el segundo solo trae
+  `PersonaFamilia` de categoría "Inquilinos" (la BD nueva de la ronda
+  anterior).
+- CRUD de configuraciones (`agregar_configuracion`/
+  `editar_configuracion`/`dar_de_baja_configuracion`/
+  `listar_configuraciones`) — `listar_configuraciones` trae TODAS
+  (activas e inactivas, una dada de baja sigue a la vista en gris,
+  mismo criterio que `ConceptoControlPago.Activo`).
+- `generar_facturas(conn, periodo)`: crea/actualiza un
+  `RegistroFacturacionMensual` por cada local ACTIVO configurado
+  (idempotente por período), resolviendo Nombre/CUIT/Condición fiscal/
+  Relación EN VIVO contra la `PersonaFamilia` vinculada — mismo
+  criterio que una fila automática de la Facturación mensual general.
+  Tira `ValueError` nombrando el local si alguno activo todavía no
+  tiene inquilino vinculado (no hay nada que facturar sin eso).
+- `texto_concepto_resuelto`: concepto final con "{mm-yyyy}" ya
+  sustituido por el período — solo para previsualizar/copiar desde la
+  pantalla, nunca se persiste (mismo criterio que Myrian Castro: el
+  texto de factura vive en la pantalla, no en
+  `_concepto_desde_origen_por_cuit`).
+
+**Refactor de paso, antes de escribir este módulo**: `mes_anio(periodo)`
+nueva y pública en `app/negocio/dias.py` ("mm-yyyy" a partir de
+"AAAA-MM") — `facturacion_myrian_castro.py` tenía una `_mes_anio`
+privada idéntica desde la ronda anterior; se promueve al módulo
+compartido (ya usado ahí) para no duplicarla acá.
+
+**Pantalla** (`_PanelInquilinos`, nueva solapa "Inquilinos" en
+`PantallaFacturacionMensual`, al final, después de "Myrian Castro"):
+tabla (Local/Inquilino/Concepto a facturar/Importe/Cuenta receptora/
+Activo — una fila dada de baja se pinta en gris) + botones "Agregar
+local"/"Editar local"/"Dar de baja local" (diálogo
+`_DialogoConfiguracionInquilino`, mismo patrón que
+`_DialogoPersonaRapida` — combo de Local, combo de Inquilino, concepto
+editable con precarga automática SOLO en un local nuevo —nunca pisa un
+concepto ya editado en "Editar local"—, importe, cuenta receptora) +
+combo de Período (Actual/Anterior, default "Anterior" solo al
+construirse la pantalla, mismo criterio que Myrian Castro) + "Generar
+facturas". La columna "Concepto a facturar" de la tabla muestra el
+texto YA RESUELTO contra el período elegido (no el token "{mm-yyyy}"
+literal) con un tooltip que conserva la plantilla cruda — se refresca
+sola al cambiar de período (`combo_periodo.currentIndexChanged.
+connect(self.actualizar)`, sin romper "mantener lo editado" porque acá
+nada de la tabla es un campo que la clienta esté editando a mano en
+ese momento, solo una vista derivada).
+
+**Bug real encontrado y corregido durante esta misma ronda** (vía el
+script de verificación manual, no reportado por la clienta):
+`_DialogoConfiguracionInquilino.spin_importe` (`_SpinMonto`) se
+instanciaba sin `.setRange(...)` — el default de `QDoubleSpinBox` es
+`(0, 99.99)`, así que cualquier importe de más de $99,99 cargado se
+clampeaba en silencio a $99,99 sin ningún aviso. Confirmado con un
+script que cargaba $150.000/$120.000 y obtenía $99,99 en los dos casos
+— fix: `setRange(0, 100_000_000)`, mismo rango ya usado para
+`spin_importe` en "Transferencias recibidas" y "Facturas para emitir".
+
+Tests nuevos: `tests/test_facturacion_inquilinos.py` (14: concepto por
+defecto con dirección/localidad/token, opciones de inmueble/inquilino,
+CRUD de configuraciones en sus cuatro casos, `texto_concepto_resuelto`
+sustituye el período, `generar_facturas` en sus cinco casos —crea un
+registro por local activo, idempotente, un segundo click actualiza el
+importe cambiado, dos períodos no se mezclan, salta locales dados de
+baja, tira ValueError nombrando el local sin inquilino—);
+`tests/test_gui_inquilinos.py` (11: cuatro solapas con "Inquilinos" al
+final, período default "Anterior", tabla vacía deshabilita Editar/Dar
+de baja, precarga del concepto por defecto en el diálogo, Agregar/
+Editar/Dar de baja local actualizan la tabla, "Generar facturas" crea
+el registro y se refleja en "Facturas para emitir", sin inquilino
+vinculado avisa sin romper, cambiar de período actualiza el concepto
+resuelto en la tabla, `showEvent` refresca sin tocar el período).
+`tests/test_gui_myrian_castro.py`/`tests/test_gui_facturacion_
+mensual.py`/`tests/test_dias.py` ajustados (cuarta solapa nueva, test
+de `mes_anio`). pyflakes limpio en los siete archivos de `app/`
+tocados (`app/db/schema.sql`, `app/negocio/dias.py`,
+`app/negocio/facturacion_inquilinos.py`,
+`app/negocio/facturacion_myrian_castro.py`,
+`app/gui/pantallas/facturacion_mensual.py`) y los cinco archivos de
+test. Capturas de pantalla (Qt offscreen) confirmando los dos locales
+reales de la clienta (Venezuela 2796/Guanco Leonardo Nicolás, Thames
+706/Morales Huaman Edgar) con sus conceptos/importes/cuentas
+receptoras correctos, y los dos registros aparecidos en "Facturas para
+emitir". Suite completa (3905 passed, 10 failed — los 10 ya
+documentados del sandbox/contenedor, ninguno nuevo).
+
+Pendiente de esta misma ronda: la última solapa nueva de Facturación
+mensual ("Rendición IT Expert SRL"), todavía sin empezar.
+

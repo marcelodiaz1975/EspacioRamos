@@ -1,0 +1,243 @@
+import pytest
+from PySide6.QtWidgets import QDialog, QMessageBox
+
+from app.db.init_db import init_database
+from app.db.seed import sembrar_valores_por_defecto
+from app.gui.pantallas.facturacion_mensual import PantallaFacturacionMensual, _DialogoConfiguracionInquilino
+from app.negocio.dias import periodo_actual, periodo_anterior
+from app.repositorio.registro import obtener_repositorio
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(connection)
+    yield connection
+    connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _sin_dialogos_modales(monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+
+
+def _armar_inmueble_venezuela(conn):
+    id_localidad = obtener_repositorio(conn, "Localidad").crear(Localidad="CABA")
+    return obtener_repositorio(conn, "InmueblePersonal").crear(
+        TipoInmueble="Local comercial", Direccion="Venezuela 2796", IdLocalidad=id_localidad,
+    )
+
+
+def _armar_inquilino_guanco(conn):
+    return obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Guanco Leonardo Nicolás", Categoria="Inquilinos", CUIT="20-33607864-5",
+        CondicionFiscal="Responsable Inscripto", Relacion="Inquilino",
+    )
+
+
+def test_pantalla_tiene_cuatro_solapas_inquilinos_al_final(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
+        "Facturas para emitir", "Transferencias recibidas", "Myrian Castro", "Inquilinos",
+    ]
+
+
+def test_periodo_por_defecto_es_el_anterior(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    assert panel.combo_periodo.currentData() == periodo_anterior(periodo_actual(conn))
+
+
+def test_tabla_vacia_deshabilita_editar_y_dar_de_baja(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    assert panel.tabla.rowCount() == 0
+    assert not panel.boton_editar.isEnabled()
+    assert not panel.boton_dar_de_baja.isEnabled()
+
+
+def test_agregar_local_precarga_el_concepto_por_defecto_en_el_dialogo(qtbot, conn):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    dialogo = _DialogoConfiguracionInquilino(conn)
+    dialogo.combo_inmueble.setCurrentIndex(dialogo.combo_inmueble.findData(id_inmueble))
+    assert dialogo.texto_concepto.toPlainText() == (
+        "Locación de inmueble de la calle Venezuela 2796, CABA, período {mm-yyyy}"
+    )
+
+
+def test_agregar_local_crea_la_fila_en_la_tabla(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_inquilino = _armar_inquilino_guanco(conn)
+
+    def _exec_falso(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        self.combo_inquilino.setCurrentIndex(self.combo_inquilino.findData(id_inquilino))
+        self.spin_importe.setValue(150000)
+        self.combo_cuenta_receptora.setCurrentText("Marcelo")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+
+    panel._agregar_local()
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_LOCAL).text() == "Venezuela 2796"
+    assert panel.tabla.item(0, panel._COL_INQUILINO).text() == "Guanco Leonardo Nicolás"
+    assert panel.tabla.item(0, panel._COL_CUENTA).text() == "Marcelo"
+    assert panel.tabla.item(0, panel._COL_ACTIVO).text() == "Sí"
+
+
+def test_editar_local_actualiza_la_fila_existente(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_inquilino = _armar_inquilino_guanco(conn)
+
+    def _exec_crear(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        self.combo_inquilino.setCurrentIndex(self.combo_inquilino.findData(id_inquilino))
+        self.spin_importe.setValue(150000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_crear)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel._agregar_local()
+    panel.tabla.selectRow(0)
+
+    def _exec_editar(self):
+        self.spin_importe.setValue(175000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_editar)
+    panel._editar_local()
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_IMPORTE).text() == "$ 175.000,00"
+
+
+def test_dar_de_baja_local_lo_deja_inactivo_pero_sigue_en_la_tabla(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_inquilino = _armar_inquilino_guanco(conn)
+
+    def _exec_crear(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        self.combo_inquilino.setCurrentIndex(self.combo_inquilino.findData(id_inquilino))
+        self.spin_importe.setValue(150000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_crear)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel._agregar_local()
+    panel.tabla.selectRow(0)
+
+    panel._dar_de_baja_local()
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, panel._COL_ACTIVO).text() == "No"
+    assert not panel.boton_dar_de_baja.isEnabled()
+
+
+def test_generar_facturas_crea_un_registro_por_local_en_facturas_para_emitir(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_inquilino = _armar_inquilino_guanco(conn)
+
+    def _exec_falso(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        self.combo_inquilino.setCurrentIndex(self.combo_inquilino.findData(id_inquilino))
+        self.spin_importe.setValue(150000)
+        self.combo_cuenta_receptora.setCurrentText("Marcelo")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel._agregar_local()
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+
+    panel._generar_facturas()
+
+    filas = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert len(filas) == 1
+    assert filas[0]["NombreCompleto"] == "Guanco Leonardo Nicolás"
+    assert filas[0]["Importe"] == 150000
+
+    panel_facturas = pantalla.panel_listado_periodo
+    panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
+    nombres = {f.nombre_completo for f in panel_facturas._filas}
+    assert nombres == {"Guanco Leonardo Nicolás"}
+
+
+def test_generar_facturas_sin_inquilino_vinculado_avisa_sin_romper(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+
+    def _exec_sin_inquilino(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        self.spin_importe.setValue(100000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_sin_inquilino)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel._agregar_local()
+
+    panel._generar_facturas()  # no debe lanzar ninguna excepción
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_cambiar_periodo_actualiza_el_concepto_resuelto_en_la_tabla(qtbot, conn, monkeypatch):
+    id_inmueble = _armar_inmueble_venezuela(conn)
+
+    def _exec_falso(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel._agregar_local()
+
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    assert "período 11-2026" in panel.tabla.item(0, panel._COL_CONCEPTO).text()
+
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-12"))
+    assert "período 12-2026" in panel.tabla.item(0, panel._COL_CONCEPTO).text()
+
+
+def test_showevent_refresca_la_tabla_sin_tocar_el_periodo(qtbot, conn, monkeypatch):
+    """Mismo criterio ya establecido en el resto del sistema (Myrian
+    Castro, Placas, Transferencias recibidas): reingresar a la solapa
+    refresca lo que pudo haber cambiado desde otra pantalla, sin
+    resetear ningún filtro/selección propio."""
+    id_inmueble = _armar_inmueble_venezuela(conn)
+
+    def _exec_falso(self):
+        self.combo_inmueble.setCurrentIndex(self.combo_inmueble.findData(id_inmueble))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoConfiguracionInquilino, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+
+    panel._agregar_local()  # agregado directo en la base, la tabla en memoria todavía no lo sabe
+    panel.showEvent(None)
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.combo_periodo.currentData() == "2026-11"

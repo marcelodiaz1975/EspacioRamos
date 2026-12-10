@@ -5,7 +5,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio import dias
-from app.negocio.dias import fecha_actual, periodo_actual, periodo_operativo_actual
+from app.negocio.dias import fecha_actual, mes_anio, periodo_actual, periodo_operativo_actual
 
 
 @pytest.fixture
@@ -83,3 +83,10 @@ def test_modo_fecha_ficticia_tiene_prioridad_sobre_el_recorte(conn):
     )
 
     assert fecha_actual(conn) == date(2030, 5, 15)
+
+
+def test_mes_anio_arma_mm_guion_yyyy():
+    """Formato pedido por la clienta para los conceptos de facturación de
+    los casos especiales (Myrian Castro, Inquilinos, ...)."""
+    assert mes_anio("2026-11") == "11-2026"
+    assert mes_anio("2026-01") == "01-2026"

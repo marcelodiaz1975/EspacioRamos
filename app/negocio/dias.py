@@ -107,3 +107,11 @@ def sumar_meses(periodo: str, cantidad: int) -> str:
 
 def periodo_anterior(periodo: str) -> str:
     return sumar_meses(periodo, -1)
+
+
+def mes_anio(periodo: str) -> str:
+    """'mm-yyyy' a partir de un período 'AAAA-MM' — formato pedido por la
+    clienta para los conceptos de facturación de los casos especiales
+    (Myrian Castro, Inquilinos, ...), compartido para no duplicarlo."""
+    anio, mes = parsear_periodo(periodo)
+    return f"{mes:02d}-{anio:04d}"
