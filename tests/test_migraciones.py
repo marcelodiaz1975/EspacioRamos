@@ -966,6 +966,30 @@ def test_aplicar_migraciones_agrega_tipo_inmueble_a_base_ya_sembrada(tmp_path):
     conn.close()
 
 
+def test_aplicar_migraciones_agrega_marcelo_banco_provincia_a_base_ya_sembrada(tmp_path):
+    """Pedido explícito de la clienta: 'Agregar "Marcelo - CA Banco
+    Provincia" como cuenta receptora' — mismo criterio que
+    "RelacionFacturacionMensual"/"TipoInmueble": una base YA en uso
+    recibe el valor nuevo sin perder los que ya tenía cargados."""
+    conn = init_database(tmp_path / "vieja.db")
+    conn.execute(
+        "INSERT INTO ListasEditables (TipoLista, Valor, Activo, Orden) VALUES "
+        "('CuentaReceptora', 'Celeste - CA Banco Macro', 1, 0)"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    valores = {
+        f["Valor"] for f in conn.execute(
+            "SELECT Valor FROM ListasEditables WHERE TipoLista = 'CuentaReceptora'"
+        ).fetchall()
+    }
+    assert "Marcelo - CA Banco Provincia" in valores
+    assert "Celeste - CA Banco Macro" in valores  # lo que ya tenía cargado no se pierde
+    conn.close()
+
+
 def test_aplicar_migraciones_ignora_nivel_acceso_que_no_existe_todavia(tmp_path):
     """Una base sin la tabla NivelAcceso (de antes de la solapa Seguridad)
     no debería romper — solo salteársela."""

@@ -61,6 +61,23 @@ def test_tabla_vacia_deshabilita_editar_y_dar_de_baja(qtbot, conn):
     assert not panel.boton_dar_de_baja.isEnabled()
 
 
+def test_botones_y_columna_dicen_inmueble_no_local(qtbot, conn):
+    """Pedido explícito de la clienta: "Donde dice en los botones 'local'
+    poner 'inmueble', ya que el día de mañana podría llegar a alquilar
+    otra cosa que no sea un local, como por ejemplo una vivienda"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    assert panel.boton_agregar.text() == "Agregar inmueble"
+    assert panel.boton_editar.text() == "Editar inmueble"
+    assert panel.boton_dar_de_baja.text() == "Dar de baja inmueble"
+    etiquetas = [
+        panel.tabla.horizontalHeaderItem(i).text() for i in range(panel.tabla.columnCount())
+    ]
+    assert etiquetas[0] == "Inmueble"
+    assert "Local" not in etiquetas
+
+
 def test_agregar_local_precarga_el_concepto_por_defecto_en_el_dialogo(qtbot, conn):
     id_inmueble = _armar_inmueble_venezuela(conn)
     pantalla = PantallaFacturacionMensual(conn)
@@ -175,7 +192,12 @@ def test_generar_facturas_crea_un_registro_por_local_en_facturas_para_emitir(qtb
     assert filas[0]["Importe"] == 150000
 
     panel_facturas = pantalla.panel_listado_periodo
+    # "Facturas para emitir" ya arranca en "Período anterior" por
+    # defecto — si "2026-11" ya es ese default, `setCurrentIndex` al
+    # mismo índice no dispara `currentIndexChanged`, así que se
+    # refresca explícito.
     panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
+    panel_facturas.actualizar()
     nombres = {f.nombre_completo for f in panel_facturas._filas}
     assert nombres == {"Guanco Leonardo Nicolás"}
 

@@ -2,6 +2,7 @@ import pytest
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.negocio.avance_mes import avanzar_mes
 from app.negocio.facturacion_inquilinos import (
     agregar_configuracion,
     concepto_default,
@@ -13,6 +14,7 @@ from app.negocio.facturacion_inquilinos import (
     opciones_inquilino,
     texto_concepto_resuelto,
 )
+from app.negocio.plantillas_texto import guardar_texto_personalizado
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -60,6 +62,18 @@ def test_concepto_default_arma_el_texto_con_direccion_localidad_y_token_de_perio
     assert concepto_default(conn, id_inmueble) == (
         "Locación de inmueble de la calle Venezuela 2796, CABA, período {mm-yyyy}"
     )
+
+
+def test_concepto_default_usa_el_texto_personalizado_desde_textos_del_sistema(conn):
+    """Pedido explícito de la clienta: "Todos los textos prefijados que
+    estamos trabajando en estas solapas... que el operador los pueda
+    editar"."""
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    guardar_texto_personalizado(
+        conn, "inquilinos_concepto_default", "Alquiler de {direccion} ({localidad}) — {mm-yyyy}"
+    )
+
+    assert concepto_default(conn, id_inmueble) == "Alquiler de Venezuela 2796 (CABA) — {mm-yyyy}"
 
 
 def test_opciones_inmueble_lista_ordenado_por_direccion(conn):
@@ -211,6 +225,63 @@ def test_generar_facturas_un_segundo_click_actualiza_el_importe_cambiado(conn):
     registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
     assert len(registros) == 1
     assert registros[0]["Importe"] == 160000
+
+
+def test_generar_facturas_adopta_un_registro_huerfano_en_vez_de_duplicar(conn):
+    """Bug real reportado por la clienta, con BD real adjuntada: dos
+    `RegistroFacturacionMensual` de $406.000 para el mismo inquilino
+    (Edgar Morales Huaman) sin NINGUNA `InstanciaFacturacionInquilino`
+    que los rastree — "Facturas para emitir" los acumulaba en una sola
+    fila de $812.000. Reproduce el huérfano a mano (saltea `generar_
+    facturas` para simular el registro ya existente de una corrida
+    vieja) y confirma que un "Generar facturas" nuevo lo ADOPTA (lo
+    actualiza) en vez de sumar otro más."""
+    id_inmueble = _armar_inmueble_thames(conn)
+    id_morales = _armar_inquilino_morales(conn)
+    id_config = agregar_configuracion(
+        conn, id_inmueble=id_inmueble, id_persona_familia=id_morales,
+        concepto_a_facturar=concepto_default(conn, id_inmueble), importe=406000, cuenta_receptora="Celeste",
+    )
+    # Simula el huérfano: un registro ya cargado con los mismos datos,
+    # pero SIN su InstanciaFacturacionInquilino (como si viniera de una
+    # corrida de antes de que este rastreo existiera).
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-30", NombreCompleto="Edgar Morales Huaman", CUIT="20-94822925-1",
+        CondicionFiscal="Monotributo", Relacion="Inquilino", TitularCuentaReceptora="Celeste",
+        Importe=406000, Estado="Pendiente",
+    )
+
+    generar_facturas(conn, "2026-11")
+
+    registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert len(registros) == 1  # adoptado, no duplicado
+    assert registros[0]["Importe"] == 406000
+    instancias = conn.execute(
+        "SELECT * FROM InstanciaFacturacionInquilino WHERE IdConfiguracionInquilino = ?", (id_config,)
+    ).fetchall()
+    assert len(instancias) == 1
+
+    # Un segundo click lo sigue tratando como ya generado (no crea otro).
+    generar_facturas(conn, "2026-11")
+    assert len(obtener_repositorio(conn, "RegistroFacturacionMensual").listar()) == 1
+
+
+def test_configuraciones_sobreviven_a_un_avance_de_mes(conn):
+    """Pedido explícito de la clienta: "Todos los valores seteados se
+    conservan con el avance de mes, lo único que cambia es el período
+    seleccionado" — `avanzar_mes` nunca toca `ConfiguracionInquilino`."""
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_guanco = _armar_inquilino_guanco(conn)
+    agregar_configuracion(
+        conn, id_inmueble=id_inmueble, id_persona_familia=id_guanco,
+        concepto_a_facturar=concepto_default(conn, id_inmueble), importe=150000, cuenta_receptora="Marcelo",
+    )
+    avanzar_mes(conn, periodo_cerrado="2026-11")
+    configuraciones = listar_configuraciones(conn)
+    assert len(configuraciones) == 1
+    assert configuraciones[0].importe == 150000
+    assert configuraciones[0].cuenta_receptora == "Marcelo"
+    assert configuraciones[0].activo
 
 
 def test_generar_facturas_dos_periodos_no_se_mezclan(conn):

@@ -139,6 +139,7 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("Configuracion", "SuprimirSonidoNativoWindows", "INTEGER NOT NULL DEFAULT 0"),
     ("RegistroFacturacionMensual", "CondicionFiscal", "TEXT"),
     ("PersonaFamilia", "DisponibleParaAfectacion", "INTEGER NOT NULL DEFAULT 0"),
+    ("FacturaTerceroITExpert", "Detalle", "TEXT"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja
@@ -153,6 +154,11 @@ _COLUMNAS_ELIMINADAS: list[tuple[str, str]] = [
     # gris->rojo del Centro de mensajería que la leía (ver
     # DiasAntesFinMesRecordatorioGeneral, la que sí se usa hoy).
     ("Configuracion", "DiasAntesFinMesRecordatorioPlan"),
+    # Facturación mensual "Myrian Castro": el % de descuento del cuadro
+    # informativo dejó de ser configurable a mano, se calcula en vivo
+    # contra la liquidación real del profesional/período (pedido
+    # explícito de la clienta, ver CLAUDE.md).
+    ("ConfiguracionMyrianCastro", "PorcentajeDescuentoCuadroInformativo"),
 ]
 
 # Tablas que existían en versiones anteriores y se dieron de baja del todo
@@ -849,11 +855,11 @@ def _renombrar_relacion_paciente_de_celeste(conn: sqlite3.Connection) -> None:
 
 def _precargar_listas_control_pagos(conn: sqlite3.Connection) -> None:
     """Módulo extendido ME1 ("Control de pagos"/"Facturación mensual"):
-    las categorías/medios de pago/relaciones/tipos de inmueble que pasó
-    la clienta para precargar (`app.db.seed.LISTAS_EDITABLES
-    ["CategoriaControlPagos"/"MedioPagoControlPagos"/
-    "RelacionFacturacionMensual"/"TipoInmueble"]`) no llegan a
-    una base YA en uso vía
+    las categorías/medios de pago/relaciones/tipos de inmueble/cuentas
+    receptoras que pasó la clienta para precargar (`app.db.seed.
+    LISTAS_EDITABLES["CategoriaControlPagos"/"MedioPagoControlPagos"/
+    "RelacionFacturacionMensual"/"TipoInmueble"/"CuentaReceptora"]`) no
+    llegan a una base YA en uso vía
     `sembrar_listas_editables` (que solo corre con la tabla entera
     vacía) — acá se insertan uno por uno, el valor que falte, en vez de
     depender de que la tabla completa esté vacía. Idempotente: no
@@ -886,6 +892,7 @@ def _precargar_listas_control_pagos(conn: sqlite3.Connection) -> None:
 
     for tipo_lista in (
         "CategoriaControlPagos", "MedioPagoControlPagos", "RelacionFacturacionMensual", "TipoInmueble",
+        "CuentaReceptora",
     ):
         valores = LISTAS_EDITABLES[tipo_lista]
         existentes = {

@@ -3,6 +3,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.rendicion_it_expert import (
+    MODELOS_CONCEPTO_FACTURA_PROPIA,
     agregar_factura_propia,
     agregar_factura_tercero,
     calcular_resumen,
@@ -14,6 +15,7 @@ from app.negocio.rendicion_it_expert import (
     listar_facturas_propias,
     listar_facturas_terceros,
     obtener_configuracion,
+    opciones_emisor,
 )
 
 
@@ -36,6 +38,26 @@ def test_obtener_configuracion_trae_el_default_de_esquema(conn):
 def test_guardar_configuracion_persiste_el_cambio(conn):
     guardar_configuracion(conn, PorcentajeReintegro=5.0)
     assert obtener_configuracion(conn)["PorcentajeReintegro"] == 5.0
+
+
+def test_opciones_emisor_trae_solo_miembros_de_la_familia(conn):
+    conn.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Categoria, Relacion) VALUES "
+        "('Marcelo Díaz', 'Personas de la familia', 'Miembro de la familia'), "
+        "('Celeste', 'Personas de la familia', 'Miembro de la familia'), "
+        "('Noelia Bagnato', 'Pacientes de Celeste', 'Paciente de Celeste')"
+    )
+    conn.commit()
+    assert opciones_emisor(conn) == ["Celeste", "Marcelo Díaz"]
+
+
+def test_modelos_concepto_factura_propia_resuelven_mm_yyyy():
+    assert len(MODELOS_CONCEPTO_FACTURA_PROPIA) == 3
+    claves = set()
+    for clave, _etiqueta, plantilla in MODELOS_CONCEPTO_FACTURA_PROPIA:
+        assert "{mm-yyyy}" in plantilla
+        claves.add(clave)
+    assert len(claves) == 3  # cada modelo tiene su propia clave para "Textos del sistema"
 
 
 # ------------------------------------------------------------------- facturas propias
@@ -85,34 +107,37 @@ def test_facturas_propias_de_otro_periodo_no_se_mezclan(conn):
 def test_agregar_factura_tercero_y_listar(conn):
     agregar_factura_tercero(
         conn, "2026-11", fecha="2026-10-31", comprobante="00020-00071053", emisor="DisByte",
-        total_facturado=120979.65, iva=20538.18, percepcion_iva=0, perc_ib_pcia=2445.02, perc_ib_caba=195.60,
-        costo_envios=0, otros_impuestos=0,
+        detalle="Insumos de oficina", total_facturado=120979.65, iva=20538.18, percepcion_iva=0,
+        perc_ib_pcia=2445.02, perc_ib_caba=195.60, costo_envios=0, otros_impuestos=0,
     )
     filas = listar_facturas_terceros(conn, "2026-11")
     assert len(filas) == 1
     assert filas[0]["Emisor"] == "DisByte"
+    assert filas[0]["Detalle"] == "Insumos de oficina"
     assert filas[0]["IVA"] == 20538.18
     assert filas[0]["PercIBPcia"] == 2445.02
 
 
 def test_editar_factura_tercero_persiste_los_cambios(conn):
     id_factura = agregar_factura_tercero(
-        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", total_facturado=1, iva=0,
+        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", detalle="z", total_facturado=1, iva=0,
         percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
     )
     editar_factura_tercero(
-        conn, id_factura, fecha="2026-11-01", comprobante="nuevo", emisor="Solbris SRL", total_facturado=1000,
-        iva=200, percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
+        conn, id_factura, fecha="2026-11-01", comprobante="nuevo", emisor="Solbris SRL", detalle="Papelería",
+        total_facturado=1000, iva=200, percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0,
+        otros_impuestos=0,
     )
     fila = listar_facturas_terceros(conn, "2026-11")[0]
     assert fila["Emisor"] == "Solbris SRL"
+    assert fila["Detalle"] == "Papelería"
     assert fila["TotalFacturado"] == 1000
     assert fila["IVA"] == 200
 
 
 def test_eliminar_factura_tercero_la_borra(conn):
     id_factura = agregar_factura_tercero(
-        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", total_facturado=1, iva=0,
+        conn, "2026-11", fecha="2026-10-31", comprobante="x", emisor="y", detalle="z", total_facturado=1, iva=0,
         percepcion_iva=0, perc_ib_pcia=0, perc_ib_caba=0, costo_envios=0, otros_impuestos=0,
     )
     eliminar_factura_tercero(conn, id_factura)
@@ -151,9 +176,9 @@ def _cargar_caso_real_del_modelo(conn):
         )
     for fecha, comprobante, emisor, total, iva, periva, pib_pcia, pib_caba, ce, oi in _FACTURAS_TERCEROS_MODELO:
         agregar_factura_tercero(
-            conn, "2026-11", fecha=fecha, comprobante=comprobante, emisor=emisor, total_facturado=total, iva=iva,
-            percepcion_iva=periva, perc_ib_pcia=pib_pcia, perc_ib_caba=pib_caba, costo_envios=ce,
-            otros_impuestos=oi,
+            conn, "2026-11", fecha=fecha, comprobante=comprobante, emisor=emisor, detalle=None,
+            total_facturado=total, iva=iva, percepcion_iva=periva, perc_ib_pcia=pib_pcia, perc_ib_caba=pib_caba,
+            costo_envios=ce, otros_impuestos=oi,
         )
 
 

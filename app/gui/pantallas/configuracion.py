@@ -35,7 +35,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QLocale, QTimer
+from PySide6.QtCore import QDate, QLocale, Qt, QTimer
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -55,6 +55,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -76,8 +78,12 @@ from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.secciones_activas import (
     NOMBRE_SECCION_PROTEGIDA,
+    NOMBRE_SOLAPA_PROTEGIDA,
     asegurar_secciones_activas,
+    asegurar_solapas_activas,
     establecer_seccion_activa,
+    establecer_solapa_activa,
+    estado_solapas,
     secciones_inactivas,
 )
 from app.negocio.seguridad import cambiar_contrasena_maestra, hay_contrasena_maestra
@@ -800,70 +806,157 @@ def _regenerar_liquidaciones_si_corresponde(
         )
 
 
+_CLAVE_ITEM = Qt.ItemDataRole.UserRole
+
+
 class _PanelSeccionesActivas(QWidget):
-    """Lista de checks, uno por Seccion real del menú — pedido explícito
-    de la clienta:
+    """Árbol de checks, uno por Seccion real del menú y — al
+    desplegarla — uno más por cada solapa suya. Pedido explícito de la
+    clienta, en dos vueltas:
 
     > "Agregar una solapa mas que diga 'Secciones activas', en la misma
     > que estén enumeradas las secciones del sistema con un check en
     > cada una por defecto activado. Si lo desactivo en alguna sección
     > ese sección no se muestra mas en el sistema."
+    >
+    > "Aparte del formulario me gustaría tener el control de solapas
+    > por solapas para habilitar y deshabilitar, se se puede que al
+    > pinchar en el nombre del formulario que despligue todas las
+    > solapas que hay en el formulario y que con un check que tiene
+    > cada una poder realizar esa acción."
 
     `secciones` es la misma lista que `gui_main.construir_secciones`
     les reenvía a "Archivos y listas"/"Base de datos" para su ayuda
     contextual — ya completa para cuando el usuario llega a ver esta
-    pantalla (la fábrica de cada `Seccion` es perezosa). Actúa directo
-    sobre la base apenas se toca un check (`app.negocio.secciones_
-    activas.establecer_seccion_activa`), sin pasar por "Guardar" —
-    mismo criterio que Contraseña maestra/Sonidos de alerta. El check
-    de "Configuración general" (la Seccion que aloja esta misma solapa)
-    queda siempre tildado y deshabilitado — ver `NOMBRE_SECCION_
-    PROTEGIDA`, decisión propia para que nadie se quede sin forma de
-    volver a activar una Seccion desactivada por error."""
+    pantalla (la fábrica de cada `Seccion` es perezosa). El check de
+    Seccion actúa directo sobre la base apenas se toca (`app.negocio.
+    secciones_activas.establecer_seccion_activa`), sin pasar por
+    "Guardar" — mismo criterio que Contraseña maestra/Sonidos de
+    alerta. El de "Configuración general" (la Seccion que aloja esta
+    misma solapa) queda siempre tildado y deshabilitado — ver
+    `NOMBRE_SECCION_PROTEGIDA`, decisión propia para que nadie se quede
+    sin forma de volver a activar una Seccion desactivada por error.
+
+    Las solapas de cada Seccion NO se enumeran de antemano para las 22
+    Secciones del sistema (construir cada pantalla compuesta, muchas
+    con consultas propias a la base, solo para listar nombres de
+    pestaña sería caro e innecesario la enorme mayoría de las veces) —
+    se descubren recién la PRIMERA vez que se despliega esa fila
+    puntual (`_desplegar_seccion`, conectado a `itemExpanded`),
+    construyendo una instancia descartable de esa pantalla solo para
+    leer `QTabWidget.tabText(i)`. Cada fila arranca con un hijo
+    placeholder (sin check, marcado con la clave `("cargando",)`) para
+    que la flechita de desplegar ya aparezca antes de saber si esa
+    Seccion tiene solapas o no."""
 
     def __init__(self, conn: sqlite3.Connection, secciones: list[Seccion], parent=None):
         super().__init__(parent)
         self.setObjectName("panelSolapa")
         self.conn = conn
-        self.orden: list[QWidget] = []
+        self._secciones_por_item: dict[int, Seccion] = {}
 
         layout_externo = QVBoxLayout(self)
         layout_externo.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         contenido = QWidget()
         contenido.setObjectName("panelSolapa")
         layout = QVBoxLayout(contenido)
 
+        self.arbol = QTreeWidget()
+        self.arbol.setHeaderHidden(True)
+        self.arbol.setColumnCount(1)
+
         asegurar_secciones_activas(conn, [(s.nombre, s.categoria) for s in secciones])
         inactivas = secciones_inactivas(conn)
         for seccion in secciones:
-            check = QCheckBox(f"{seccion.categoria} — {seccion.nombre}")
+            item = QTreeWidgetItem([f"{seccion.categoria} — {seccion.nombre}"])
+            item.setData(0, _CLAVE_ITEM, ("seccion", seccion.nombre, seccion.categoria))
             if seccion.nombre == NOMBRE_SECCION_PROTEGIDA:
-                check.setChecked(True)
-                check.setEnabled(False)
-                check.setToolTip("No se puede desactivar: es la pantalla que controla este mismo check.")
+                item.setFlags(Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(0, Qt.CheckState.Checked)
+                item.setToolTip(0, "No se puede desactivar: es la pantalla que controla este mismo check.")
             else:
-                check.setChecked((seccion.nombre, seccion.categoria) not in inactivas)
-                check.toggled.connect(self._armar_handler(seccion.nombre, seccion.categoria))
-            layout.addWidget(check)
-            self.orden.append(check)
-        layout.addStretch()
+                item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                estado = Qt.CheckState.Unchecked if (seccion.nombre, seccion.categoria) in inactivas \
+                    else Qt.CheckState.Checked
+                item.setCheckState(0, estado)
+            # Placeholder: hace que la flechita de desplegar aparezca
+            # sin tener que construir la pantalla todavía.
+            placeholder = QTreeWidgetItem(["Cargando..."])
+            placeholder.setData(0, _CLAVE_ITEM, ("cargando",))
+            placeholder.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.addChild(placeholder)
+            self.arbol.addTopLevelItem(item)
+            self._secciones_por_item[id(item)] = seccion
 
-        scroll.setWidget(contenido)
-        layout_externo.addWidget(scroll)
+        self.arbol.itemExpanded.connect(self._desplegar_seccion)
+        self.arbol.itemChanged.connect(self._al_cambiar_check)
+        layout.addWidget(self.arbol)
 
+        layout_externo.addWidget(contenido)
+
+        self.orden = [self.arbol]
         self._foco = instalar_enter_avanza_foco(self.orden, parent=self)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        if self.orden:
-            self.orden[0].setFocus()
+        self.arbol.setFocus()
 
-    def _armar_handler(self, nombre: str, categoria: str):
-        return lambda activa: establecer_seccion_activa(self.conn, nombre, categoria, activa)
+    def _desplegar_seccion(self, item: QTreeWidgetItem) -> None:
+        """Primera vez que se despliega esta fila: construye una
+        instancia descartable de la pantalla real de esta Seccion solo
+        para leer los nombres de sus solapas (`QTabWidget.tabText`) y
+        reemplaza el placeholder por un check por solapa. Si ya se
+        desplegó antes (el único hijo ya NO es el placeholder), no hace
+        nada."""
+        if item.childCount() != 1 or item.child(0).data(0, _CLAVE_ITEM) != ("cargando",):
+            return
+        seccion = self._secciones_por_item[id(item)]
+        item.removeChild(item.child(0))
+
+        widget = seccion.fabrica(self.conn)
+        if widget is None:
+            pestanas = None
+        else:
+            pestanas = widget if isinstance(widget, QTabWidget) else widget.findChild(QTabWidget)
+        if pestanas is None:
+            sin_solapas = QTreeWidgetItem(["Esta pantalla no tiene solapas."])
+            sin_solapas.setData(0, _CLAVE_ITEM, ("sin_solapas",))
+            sin_solapas.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.addChild(sin_solapas)
+            return
+
+        nombres_solapa = [pestanas.tabText(i) for i in range(pestanas.count())]
+        asegurar_solapas_activas(self.conn, seccion.nombre, seccion.categoria, nombres_solapa)
+        estados = estado_solapas(self.conn, seccion.nombre, seccion.categoria)
+        self.arbol.blockSignals(True)
+        try:
+            for nombre_solapa in nombres_solapa:
+                hijo = QTreeWidgetItem([nombre_solapa])
+                hijo.setData(0, _CLAVE_ITEM, ("solapa", seccion.nombre, seccion.categoria, nombre_solapa))
+                if seccion.nombre == NOMBRE_SECCION_PROTEGIDA and nombre_solapa == NOMBRE_SOLAPA_PROTEGIDA:
+                    hijo.setFlags(Qt.ItemFlag.ItemIsUserCheckable)
+                    hijo.setCheckState(0, Qt.CheckState.Checked)
+                    hijo.setToolTip(0, "No se puede desactivar: es la solapa que controla este mismo check.")
+                else:
+                    hijo.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                    estado = Qt.CheckState.Checked if estados.get(nombre_solapa, True) else Qt.CheckState.Unchecked
+                    hijo.setCheckState(0, estado)
+                item.addChild(hijo)
+        finally:
+            self.arbol.blockSignals(False)
+
+    def _al_cambiar_check(self, item: QTreeWidgetItem, columna: int) -> None:
+        clave = item.data(0, _CLAVE_ITEM)
+        if clave is None:
+            return
+        activa = item.checkState(0) == Qt.CheckState.Checked
+        if clave[0] == "seccion":
+            _tipo, nombre, categoria = clave
+            establecer_seccion_activa(self.conn, nombre, categoria, activa)
+        elif clave[0] == "solapa":
+            _tipo, nombre, categoria, nombre_solapa = clave
+            establecer_solapa_activa(self.conn, nombre, categoria, nombre_solapa, activa)
 
 
 class ConfiguracionGeneral(QWidget):

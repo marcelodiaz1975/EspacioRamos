@@ -42,10 +42,26 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, mes_anio, parsear_periodo, ultimo_dia_mes
+from app.negocio.dias import (
+    DIAS_SEMANA, fecha_a_dia_semana, mes_anio, periodo_actual, parsear_periodo, ultimo_dia_mes,
+)
 from app.negocio.facturacion_mensual import nombre_profesional_facturacion
+from app.negocio.formato import decimales_total_liquidacion
+from app.negocio.liquidaciones import calcular_liquidacion
+from app.negocio.plantillas_texto import resolver_plantilla, sustituir_variables
 from app.repositorio.registro import obtener_repositorio
 
+# Pedido explícito de la clienta (ronda de "Textos del sistema"): "Todos
+# los textos prefijados que estamos trabajando en estas solapas si se
+# puede incluílos dentro de los textos de sistema para que el operador
+# los pueda editar en algún momento" — estas tres plantillas siguen
+# siendo el texto de FÁBRICA (y el valor que usa `calcular_datos` si
+# nadie las personalizó), pero ahora pasan por `resolver_plantilla`/
+# `sustituir_variables` (mismo mecanismo que los mensajes automáticos de
+# Mensajería) en vez de un `.format()` directo — el registro de estas
+# tres claves para la pantalla "Textos del sistema" vive en
+# `app.gui.pantallas.textos_sistema` (GUI), no acá, para no crear un
+# import circular con `app.negocio.plantillas_texto`.
 CONCEPTO_1_PLANTILLA = (
     "Servicios por módulo {direccion}, {localidad}, período {mes_anio}, por un total de "
     "{horas} horas en dicho período, a razón de ${valor_hora} cada una."
@@ -71,9 +87,18 @@ def contar_dias_semana_en_periodo(periodo: str, dia_semana: str) -> int:
 
 def obtener_configuracion(conn: sqlite3.Connection) -> sqlite3.Row:
     """Asegura que exista la única fila de configuración (con los
-    defaults de esquema) y la devuelve."""
+    defaults de esquema) y la devuelve.
+
+    Pedido explícito de la clienta: "Por defecto queda R54 Myrian Castro
+    como profesional seleccionada" — solo en el INSERT inicial (primera
+    vez que se abre la solapa en esta base), vía subconsulta; si R54 no
+    existe todavía en esta base (ej. un test que no la siembra), queda en
+    NULL como hasta ahora. Una vez guardada la configuración (aunque sea
+    sin tocar el profesional), este default no se vuelve a aplicar — es
+    un punto de partida, no algo que se imponga en cada lectura."""
     conn.execute(
-        "INSERT OR IGNORE INTO ConfiguracionMyrianCastro (IdConfiguracionMyrianCastro) VALUES (1)"
+        "INSERT OR IGNORE INTO ConfiguracionMyrianCastro (IdConfiguracionMyrianCastro, IdProfesional) "
+        "VALUES (1, (SELECT IdProfesional FROM Profesional WHERE IdCodigo = 'R54'))"
     )
     conn.commit()
     return conn.execute("SELECT * FROM ConfiguracionMyrianCastro WHERE IdConfiguracionMyrianCastro = 1").fetchone()
@@ -90,16 +115,69 @@ def guardar_configuracion(conn: sqlite3.Connection, **cambios) -> None:
 
 
 def monto_liquidado_periodo(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> float:
-    """El `MontoGenerado` de la ÚLTIMA emisión (reemitida o no) de ese
-    Profesional para ese período — mismo criterio de "la reemisión más
-    reciente manda" que ya usa el resto del sistema para decidir el
-    monto vigente de un período."""
+    """Lo que el profesional debía abonar en total por `periodo` (el
+    "Liquidación a abonar" impreso en el PDF de esa liquidación), NO el
+    `LiquidacionEmitida.MontoGenerado` de ese período — ese campo guarda
+    a propósito SOLO lo generado por el período en sí
+    (`Liquidacion.monto_generado`, ver `app.negocio.liquidaciones`),
+    excluyendo cualquier saldo arrastrado de un período anterior
+    (`Liquidacion.saldo_anterior`, que sí se suma en `Liquidacion.total`
+    pero nunca se persiste en ninguna columna).
+
+    Bug real reportado por la clienta (caso testigo R54 Myrian Castro,
+    BD real adjuntada): usar `MontoGenerado` directo daba $513.670 en vez
+    de los $514.782 reales de la liquidación de noviembre (PDF
+    adjuntado), una diferencia de exactamente $1.112 — el "Saldo
+    pendiente de la liquidación anterior" que ese PDF menciona aparte,
+    sumado adentro del total pero nunca guardado.
+
+    Ese total tampoco queda guardado en ningún lado tal cual — se
+    reconstruye a partir de `Profesional.SaldoCuentaAnterior`/
+    `SaldoCuentaActual` (que si SIGUEN acumulando lo de `periodo`, hoy
+    valen exactamente lo que se le debía por ese período) MÁS cualquier
+    pago que ya se le haya imputado a `periodo` desde entonces (que lo
+    fueron reduciendo) — revertir esos pagos devuelve el bruto original.
+    Funciona para los dos únicos períodos que ofrece esta solapa (ver
+    `_PanelMyrianCastro`, combo con solo "Actual"/"Anterior"): mientras
+    `periodo` sea el que se acaba de cerrar (o el que está en curso), el
+    campo correspondiente todavía no mezcla la deuda de NINGÚN otro
+    período por encima — si el profesional arrastrara deuda de DOS o más
+    períodos sin pagar, esta función podría sobreestimar (no es el caso
+    real de la clienta, documentado como límite conocido)."""
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    if profesional is None:
+        return 0.0
+    es_periodo_actual = periodo == periodo_actual(conn)
+    columna_saldo = "SaldoCuentaActual" if es_periodo_actual else "SaldoCuentaAnterior"
+    columna_impacto = "ImpactoSaldoActual" if es_periodo_actual else "ImpactoSaldoAnterior"
+    saldo_vigente = profesional[columna_saldo] or 0.0
     fila = conn.execute(
-        "SELECT MontoGenerado FROM LiquidacionEmitida WHERE IdProfesional = ? AND Periodo = ? "
-        "ORDER BY FechaHoraGeneracion DESC, IdLiquidacion DESC LIMIT 1",
+        f"SELECT COALESCE(SUM({columna_impacto}), 0) AS total FROM HistorialPagos "  # noqa: S608
+        "WHERE IdProfesional = ? AND PeriodoImputado = ?",
         (id_profesional, periodo),
     ).fetchone()
-    return fila["MontoGenerado"] if fila else 0.0
+    pagos_imputados = fila["total"] if fila else 0.0
+    return saldo_vigente - pagos_imputados
+
+
+def _porcentaje_descuento_vigente(conn: sqlite3.Connection, id_profesional: int | None, periodo: str) -> float:
+    """El % de descuento por cantidad de horas semanales reservadas, tal
+    cual lo calcula la liquidación REAL de ese profesional para
+    `periodo` (`Liquidacion.descuento_horas_pct`) — pedido explícito de
+    la clienta: "El porcentaje lo trae solo de la liquidación a la que
+    hace referencia el período seleccionado, eso va cambiando si hay
+    cambio en la cantidad de horas que reserva la profesional" (antes
+    era un % fijo configurable a mano en esta misma solapa, ya no). Si
+    el profesional elegido no es categoría R (sin liquidación mensual
+    propia) o no se pudo calcular por otro motivo, cae a 0 — mismo
+    criterio defensivo que `_datos_consultorio`."""
+    if not id_profesional:
+        return 0.0
+    try:
+        liquidacion = calcular_liquidacion(conn, id_profesional=id_profesional, periodo=periodo)
+    except ValueError:
+        return 0.0
+    return liquidacion.descuento_horas_pct
 
 
 def _datos_consultorio(conn: sqlite3.Connection, id_consultorio: int | None) -> dict:
@@ -146,22 +224,35 @@ def calcular_datos(conn: sqlite3.Connection, periodo: str) -> DatosMyrianCastro:
 
     importe_concepto1 = cantidad_dias * config["MultiplicadorConcepto1"] * config["ValorHoraFactura"]
     datos_consultorio = _datos_consultorio(conn, config["IdConsultorioReferencia"])
-    texto_concepto1 = CONCEPTO_1_PLANTILLA.format(
-        direccion=datos_consultorio["direccion"], localidad=datos_consultorio["localidad"], mes_anio=texto_mes_anio,
-        horas=cantidad_dias * config["MultiplicadorConcepto1"], valor_hora=config["ValorHoraFactura"],
-    )
+    plantilla_concepto1 = resolver_plantilla(conn, "myrian_castro_concepto1", CONCEPTO_1_PLANTILLA)
+    texto_concepto1 = sustituir_variables(plantilla_concepto1, {
+        "direccion": datos_consultorio["direccion"], "localidad": datos_consultorio["localidad"],
+        "mes_anio": texto_mes_anio, "horas": cantidad_dias * config["MultiplicadorConcepto1"],
+        "valor_hora": config["ValorHoraFactura"],
+    })
 
     liquidado = monto_liquidado_periodo(conn, config["IdProfesional"], periodo) if config["IdProfesional"] else 0.0
     importe_concepto2 = liquidado - importe_concepto1
-    texto_concepto2 = CONCEPTO_2_PLANTILLA.format(mes_anio=texto_mes_anio)
+    plantilla_concepto2 = resolver_plantilla(conn, "myrian_castro_concepto2", CONCEPTO_2_PLANTILLA)
+    texto_concepto2 = sustituir_variables(plantilla_concepto2, {"mes_anio": texto_mes_anio})
 
-    valor_con_descuento = datos_consultorio["valor_hora_regular_anterior"] * (
-        1 - config["PorcentajeDescuentoCuadroInformativo"] / 100
-    )
+    porcentaje_descuento = _porcentaje_descuento_vigente(conn, config["IdProfesional"], periodo)
+    valor_con_descuento = datos_consultorio["valor_hora_regular_anterior"] * (1 - porcentaje_descuento / 100)
     cuenta = cantidad_dias * config["MultiplicadorCuadroInformativo"] * valor_con_descuento
-    texto_cuadro_informativo = TEXTO_CUADRO_INFORMATIVO_PLANTILLA.format(
-        mes_anio=texto_mes_anio, cuenta=f"{cuenta:.2f}",
+    # Pedido explícito de la clienta: "que redondee el importe sin
+    # centavos de la misma manera y con el mismo criterio que se
+    # redondean las liquidaciones" — mismo criterio exacto que
+    # `Liquidacion.ajuste_redondeo` (round() a un peso entero, solo
+    # cuando `Configuracion.DecimalesTotalLiquidacion = 0`).
+    if decimales_total_liquidacion(conn) == 0:
+        cuenta = round(cuenta)
+        texto_cuenta = f"{cuenta:.0f}"
+    else:
+        texto_cuenta = f"{cuenta:.2f}"
+    plantilla_cuadro = resolver_plantilla(
+        conn, "myrian_castro_cuadro_informativo", TEXTO_CUADRO_INFORMATIVO_PLANTILLA
     )
+    texto_cuadro_informativo = sustituir_variables(plantilla_cuadro, {"mes_anio": texto_mes_anio, "cuenta": texto_cuenta})
 
     return DatosMyrianCastro(
         cantidad_dias=cantidad_dias, importe_concepto1=importe_concepto1, texto_concepto1=texto_concepto1,

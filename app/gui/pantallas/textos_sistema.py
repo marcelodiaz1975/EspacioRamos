@@ -21,10 +21,23 @@ con cuerpo armado por loops (`mensaje_detalle_reserva_aislada`,
 el cuerpo llega como una o más variables de bloque ya resueltas (ej.
 `{detalle_items}`, `{bloque_alternativas}`).
 
+Quinta vuelta (pedido explícito de la clienta, al cierre de la ronda de
+las tres solapas de casos especiales de Facturación mensual): "Todos los
+textos prefijados que estamos trabajando en estas solapas si se puede
+incluílos dentro de los textos de sistema para que el operador los
+pueda editar en algún momento" — suma una tercera sección,
+`TEXTOS_FACTURACION_MENSUAL` (acá mismo, no en `plantillas_texto`, para
+evitar un import circular: `facturacion_myrian_castro`/`facturacion_
+inquilinos`/`rendicion_it_expert` ya importan de ese módulo para
+resolver cada texto en el momento de generarlo): los tres textos de
+Myrian Castro (Concepto 1/Concepto 2/Cuadro informativo), el concepto
+por defecto de Inquilinos, y los tres modelos de concepto de Rendición
+IT Expert SRL.
+
 No usa `PantallaCRUD` (mismo criterio que Usuarios y permisos/Gestor de
 archivos): no hay alta/baja, los "slots" son un conjunto fijo que define
 el código — solo edición y "Restablecer al original". Formato: lista a
-la izquierda agrupada en dos secciones (separadores no seleccionables,
+la izquierda agrupada en secciones (separadores no seleccionables,
 mismo mecanismo que los separadores de categoría del menú lateral),
 editor grande a la derecha con la lista de variables disponibles como
 ayuda y dos botones.
@@ -53,12 +66,51 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.main_window import Seccion
+from app.negocio.facturacion_inquilinos import CONCEPTO_PLANTILLA as _CONCEPTO_INQUILINOS_DEFAULT
+from app.negocio.facturacion_myrian_castro import (
+    CONCEPTO_1_PLANTILLA as _MC_CONCEPTO_1_DEFAULT,
+    CONCEPTO_2_PLANTILLA as _MC_CONCEPTO_2_DEFAULT,
+    TEXTO_CUADRO_INFORMATIVO_PLANTILLA as _MC_CUADRO_INFORMATIVO_DEFAULT,
+)
 from app.negocio.plantillas_texto import (
     MENSAJES_EDITABLES,
+    PlantillaMensaje,
     guardar_texto_personalizado,
     obtener_texto_personalizado,
     resolver_plantilla,
 )
+from app.negocio.rendicion_it_expert import MODELOS_CONCEPTO_FACTURA_PROPIA
+
+# Pedido explícito de la clienta, al cierre de la ronda de Myrian Castro/
+# Inquilinos/Rendición IT Expert SRL: "Todos los textos prefijados que
+# estamos trabajando en estas solapas si se puede incluílos dentro de
+# los textos de sistema para que el operador los pueda editar en algún
+# momento." Se arma ACÁ (GUI), no en `app.negocio.plantillas_texto`, para
+# evitar un import circular: esos tres módulos de negocio ya importan
+# `resolver_plantilla`/`sustituir_variables` de ese módulo para resolver
+# el texto en el momento de generar cada concepto, así que ese módulo no
+# puede a su vez importarlos a ellos para armar este listado.
+TEXTOS_FACTURACION_MENSUAL: list[PlantillaMensaje] = [
+    PlantillaMensaje(
+        "myrian_castro_concepto1", "Myrian Castro — Concepto 1 (servicios por módulo)",
+        _MC_CONCEPTO_1_DEFAULT, ("direccion", "localidad", "mes_anio", "horas", "valor_hora"),
+    ),
+    PlantillaMensaje(
+        "myrian_castro_concepto2", "Myrian Castro — Concepto 2 (saldo restante)",
+        _MC_CONCEPTO_2_DEFAULT, ("mes_anio",),
+    ),
+    PlantillaMensaje(
+        "myrian_castro_cuadro_informativo", "Myrian Castro — Cuadro informativo",
+        _MC_CUADRO_INFORMATIVO_DEFAULT, ("mes_anio", "cuenta"),
+    ),
+    PlantillaMensaje(
+        "inquilinos_concepto_default", "Inquilinos — Concepto por defecto",
+        _CONCEPTO_INQUILINOS_DEFAULT, ("direccion", "localidad", "mm-yyyy"),
+    ),
+] + [
+    PlantillaMensaje(clave, f"Rendición IT Expert SRL — {etiqueta}", default, ("mm-yyyy",))
+    for clave, etiqueta, default in MODELOS_CONCEPTO_FACTURA_PROPIA
+]
 
 _ANCHO_BOTON = 200
 # Proporción pedida por la clienta: "dos tercios del ancho la primera
@@ -161,6 +213,12 @@ class _PanelTextosDelSistema(QWidget):
     def _llenar_lista(self) -> None:
         self.lista.addItem(_item_separador("MENSAJES AUTOMÁTICOS"))
         for plantilla in MENSAJES_EDITABLES:
+            item = QListWidgetItem(self._texto_item(plantilla.clave, plantilla.nombre))
+            item.setData(_CLAVE, ("mensaje", plantilla.clave, plantilla.nombre, plantilla.default, plantilla.variables))
+            self.lista.addItem(item)
+
+        self.lista.addItem(_item_separador("FACTURACIÓN MENSUAL (CASOS ESPECIALES)"))
+        for plantilla in TEXTOS_FACTURACION_MENSUAL:
             item = QListWidgetItem(self._texto_item(plantilla.clave, plantilla.nombre))
             item.setData(_CLAVE, ("mensaje", plantilla.clave, plantilla.nombre, plantilla.default, plantilla.variables))
             self.lista.addItem(item)

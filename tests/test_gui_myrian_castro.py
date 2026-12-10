@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
@@ -40,12 +40,51 @@ def _armar_profesional_myrian(conn):
     )
 
 
+def _reservar_horas_semanales(conn, id_profesional, id_consultorio, *, horas_semanales, periodo="2026-11"):
+    """Mismo helper que `tests/test_facturacion_myrian_castro.py` — un
+    solo bloque alcanza para que `obtener_porcentaje_descuento` dé el
+    tramo esperado del esquema sembrado por defecto."""
+    anio, mes = (int(p) for p in periodo.split("-"))
+    vigencia_inicio = f"{anio:04d}-{mes:02d}-01"
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio, DiaSemana="Viernes",
+        HoraInicio=8, HoraFin=8 + horas_semanales, VigenciaInicio=vigencia_inicio, FechaCarga=vigencia_inicio,
+    )
+
+
 def test_pantalla_tiene_a_myrian_castro_como_tercer_solapa(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())][:3] == [
         "Facturas para emitir", "Transferencias recibidas", "Myrian Castro",
     ]
+
+
+def test_profesional_por_defecto_es_r54_myrian_castro(qtbot, conn):
+    """Pedido explícito de la clienta: "Por defecto queda R54 Myrian
+    Castro como profesional seleccionada"."""
+    id_r54 = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", IdCodigo="R54", Tratamiento="Lic.", NombrePila="Myrian", Apellido="Castro",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    assert panel.combo_profesional.currentData() == id_r54
+
+
+def test_etiqueta_multiplicador_concepto1_es_cantidad_de_horas_por_dia(qtbot, conn):
+    """Pedido explícito de la clienta: "Agregame otro cuadro que diga
+    cantidad de horas por día a facturar... por defecto 12" — ya existía
+    como "Multiplicador del primer concepto" (mismo campo, mismo
+    default), solo cambia la etiqueta visible."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    assert panel.spin_multiplicador_concepto1.value() == 12
+    etiquetas = {label.text() for label in panel.findChildren(QLabel)}
+    assert "Cantidad de horas por día a facturar" in etiquetas
+    assert "Multiplicador del primer concepto" not in etiquetas
+    assert not any("% de descuento" in texto for texto in etiquetas)
 
 
 def test_periodo_por_defecto_es_el_anterior(qtbot, conn):
@@ -81,12 +120,15 @@ def test_configuracion_guardada_se_recarga_al_reconstruir_la_pantalla(qtbot, con
 
 
 def test_calcular_completa_los_campos_de_concepto_e_importe(qtbot, conn):
+    """Caso testigo real (ver CLAUDE.md): R54 Myrian Castro, 38hs
+    semanales reservadas (18% de descuento, mismo tramo del esquema del
+    PDF real de la clienta) — `monto_liquidado_periodo` ya no lee
+    `LiquidacionEmitida.MontoGenerado` directo, se arma a partir de
+    `Profesional.SaldoCuentaAnterior`."""
     id_profesional = _armar_profesional_myrian(conn)
     id_consultorio = _armar_consultorio_myrian(conn)
-    obtener_repositorio(conn, "LiquidacionEmitida").crear(
-        IdProfesional=id_profesional, Periodo="2026-11", MontoGenerado=642688.56,
-        FechaHoraGeneracion="2026-11-20T10:00:00",
-    )
+    _reservar_horas_semanales(conn, id_profesional, id_consultorio, horas_semanales=38)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, SaldoCuentaAnterior=642688.56)
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_myrian_castro
@@ -142,7 +184,12 @@ def test_generar_facturas_crea_los_dos_registros_en_facturas_para_emitir(qtbot, 
     # Reflejado en "Facturas para emitir" con el mismo tratamiento que
     # cualquier otro ítem manual.
     panel_facturas = pantalla.panel_listado_periodo
+    # "Facturas para emitir" ya arranca en "Período anterior" por
+    # defecto (mismo pedido de la clienta que esta misma solapa) — si
+    # "2026-11" ya es ese default, `setCurrentIndex` al mismo índice no
+    # dispara `currentIndexChanged`, así que se refresca explícito.
     panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
+    panel_facturas.actualizar()
     nombres = {f.nombre_completo for f in panel_facturas._filas}
     assert nombres == {"Lic. Myrian Castro"}
 

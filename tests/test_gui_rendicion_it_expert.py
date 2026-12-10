@@ -16,6 +16,13 @@ from app.negocio.dias import periodo_actual, periodo_anterior
 def conn(tmp_path):
     connection = init_database(tmp_path / "test.db")
     sembrar_valores_por_defecto(connection)
+    # "Marcelo Díaz" como "Miembro de la familia" — opción default de
+    # `combo_emisor` en `_DialogoFacturaPropiaITExpert`.
+    connection.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Categoria, Relacion) VALUES ('Marcelo Díaz', "
+        "'Personas de la familia', 'Miembro de la familia')"
+    )
+    connection.commit()
     yield connection
     connection.close()
 
@@ -58,7 +65,7 @@ def test_agregar_factura_propia_la_suma_a_la_tabla(qtbot, conn, monkeypatch):
     def _exec_falso(self):
         self.campo_fecha.setDate(QDate.fromString("2026-11-30", "yyyy-MM-dd"))
         self.campo_comprobante.setText("00005-00000534")
-        self.campo_emisor.setText("Marcelo Díaz")
+        self.combo_emisor.setCurrentText("Marcelo Díaz")
         self.spin_importe.setValue(2900000)
         return QDialog.DialogCode.Accepted
 
@@ -278,3 +285,143 @@ def test_showevent_refresca_sin_tocar_el_periodo(qtbot, conn):
     panel.showEvent(None)
 
     assert panel.combo_periodo.currentData() == "2026-11"
+
+
+def test_dialogo_factura_propia_nueva_default_emisor_marcelo_y_fecha_fin_de_mes(qtbot, conn):
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_emisor.currentText() == "Marcelo Díaz"
+    assert dialogo.campo_fecha.date().toString("yyyy-MM-dd") == "2026-11-30"
+
+
+def test_dialogo_factura_propia_elegir_modelo_precarga_el_texto_resuelto(qtbot, conn):
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+
+    dialogo.combo_modelo_concepto.setCurrentText("Modelo 1: adelanto a cuenta (CABA)")
+
+    assert dialogo.texto_concepto.toPlainText() == (
+        "Servicios informáticos prestados por período 11-2026, adelanto a cuenta liquidación final ( CABA )."
+    )
+
+
+def test_dialogo_factura_propia_modelo_usa_el_texto_personalizado_desde_textos_del_sistema(qtbot, conn):
+    """Pedido explícito de la clienta: "Todos los textos prefijados que
+    estamos trabajando en estas solapas... que el operador los pueda
+    editar"."""
+    from app.negocio.plantillas_texto import guardar_texto_personalizado
+
+    guardar_texto_personalizado(
+        conn, "it_expert_concepto_modelo_1", "Modelo personalizado para el período {mm-yyyy}."
+    )
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+
+    dialogo.combo_modelo_concepto.setCurrentText("Modelo 1: adelanto a cuenta (CABA)")
+
+    assert dialogo.texto_concepto.toPlainText() == "Modelo personalizado para el período 11-2026."
+
+
+def test_dialogo_factura_tercero_nueva_default_fecha_primer_dia_del_periodo(qtbot, conn):
+    dialogo = _DialogoFacturaTerceroITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+    assert dialogo.campo_fecha.date().toString("yyyy-MM-dd") == "2026-11-01"
+
+
+def test_dialogo_factura_tercero_editar_precarga_el_detalle(qtbot, conn):
+    conn.execute(
+        "INSERT INTO FacturaTerceroITExpert (Periodo, Fecha, Comprobante, Emisor, Detalle) "
+        "VALUES ('2026-11', '2026-11-05', 'x', 'DisByte', 'Insumos de oficina')"
+    )
+    conn.commit()
+    factura = conn.execute("SELECT * FROM FacturaTerceroITExpert").fetchone()
+
+    dialogo = _DialogoFacturaTerceroITExpert(conn, "2026-11", factura=factura)
+    qtbot.addWidget(dialogo)
+
+    assert dialogo.campo_detalle.text() == "Insumos de oficina"
+
+
+def test_agregar_factura_tercero_guarda_el_detalle_y_lo_muestra_en_la_tabla(qtbot, conn, monkeypatch):
+    def _exec_falso(self):
+        self.campo_emisor.setText("DisByte")
+        self.campo_detalle.setText("Insumos de oficina")
+        self.spin_total_facturado.setValue(100)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaTerceroITExpert, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+
+    panel._agregar_tercero()
+
+    assert panel.tabla_terceros.item(0, panel._COL_T_DETALLE).text() == "Insumos de oficina"
+
+
+def test_subir_comprobante_tercero_usa_periodo_detalle_y_emisor_en_el_nombre(qtbot, conn, monkeypatch, tmp_path):
+    def _exec_falso(self):
+        self.campo_emisor.setText("DisByte")
+        self.campo_detalle.setText("Insumos de oficina")
+        self.spin_total_facturado.setValue(100)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaTerceroITExpert, "exec", _exec_falso)
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
+    conn.commit()
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel._agregar_tercero()
+    panel.tabla_terceros.selectRow(0)
+
+    archivo_origen = tmp_path / "comprobante.pdf"
+    archivo_origen.write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setattr(
+        "app.gui.pantallas.facturacion_mensual.QFileDialog.getOpenFileName",
+        staticmethod(lambda *a, **k: (str(archivo_origen), "")),
+    )
+
+    panel._subir_comprobante()
+
+    archivos = list(tmp_path.rglob("*.pdf"))
+    assert [a.name for a in archivos] == ["2026-11 - Insumos de oficina - DisByte.pdf"]
+
+
+def test_preview_muestra_miniatura_de_un_pdf_subido(qtbot, conn, monkeypatch, tmp_path):
+    """Pedido explícito de la clienta: "En el cuadro de previsualización
+    no estoy pudiendo ver el contenido de un PDF que subí a modo
+    prueba, chequear." — reproduce el bug con un PDF REAL (no un stub
+    de bytes inválidos, que nunca hubiera ejercitado la rama de PyMuPDF)
+    y confirma que ahora sí carga una miniatura."""
+    from reportlab.pdfgen import canvas
+
+    def _exec_falso(self):
+        self.campo_emisor.setText("DisByte")
+        self.spin_total_facturado.setValue(100)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaTerceroITExpert, "exec", _exec_falso)
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
+    conn.commit()
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel._agregar_tercero()
+    panel.tabla_terceros.selectRow(0)
+
+    archivo_origen = tmp_path / "comprobante_real.pdf"
+    lienzo = canvas.Canvas(str(archivo_origen))
+    lienzo.drawString(100, 100, "comprobante de prueba")
+    lienzo.save()
+    monkeypatch.setattr(
+        "app.gui.pantallas.facturacion_mensual.QFileDialog.getOpenFileName",
+        staticmethod(lambda *a, **k: (str(archivo_origen), "")),
+    )
+
+    panel._subir_comprobante()
+
+    assert not panel.etiqueta_preview.pixmap().isNull()

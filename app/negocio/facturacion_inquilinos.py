@@ -45,9 +45,21 @@ from dataclasses import dataclass
 
 from app.negocio.dias import parsear_periodo, ultimo_dia_mes
 from app.negocio.facturacion_mensual import texto_concepto_facturar
+from app.negocio.plantillas_texto import resolver_plantilla, sustituir_variables
 from app.repositorio.registro import obtener_repositorio
 
-CONCEPTO_PLANTILLA = "Locación de inmueble de la calle {direccion}, {localidad}, período {{mm-yyyy}}"
+# Pedido explícito de la clienta (ronda de "Textos del sistema"): "Todos
+# los textos prefijados que estamos trabajando en estas solapas... que
+# el operador los pueda editar" — texto de FÁBRICA (y el valor que usa
+# `concepto_default` si nadie lo personalizó); el registro de la clave
+# "inquilinos_concepto_default" para la pantalla "Textos del sistema"
+# vive en `app.gui.pantallas.textos_sistema` (GUI), no acá, para no
+# crear un import circular con `app.negocio.plantillas_texto`. Ya no
+# necesita escapar "{{mm-yyyy}}" como antes (`.format()`): `sustituir_
+# variables` solo reemplaza las variables que se le pasan, así que
+# "{mm-yyyy}" queda literal sin tocar hasta que `texto_concepto_
+# facturar` lo resuelva más adelante.
+CONCEPTO_PLANTILLA = "Locación de inmueble de la calle {direccion}, {localidad}, período {mm-yyyy}"
 
 
 @dataclass
@@ -83,7 +95,8 @@ def concepto_default(conn: sqlite3.Connection, id_inmueble: int) -> str:
     """Concepto por defecto al elegir un inmueble en "Agregar local" —
     editable después, nunca se recalcula solo."""
     datos = _datos_inmueble(conn, id_inmueble)
-    return CONCEPTO_PLANTILLA.format(direccion=datos["direccion"], localidad=datos["localidad"])
+    plantilla = resolver_plantilla(conn, "inquilinos_concepto_default", CONCEPTO_PLANTILLA)
+    return sustituir_variables(plantilla, {"direccion": datos["direccion"], "localidad": datos["localidad"]})
 
 
 def opciones_inmueble(conn: sqlite3.Connection) -> list[tuple[int, str]]:
@@ -170,7 +183,26 @@ def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
     ACTIVO configurado, idempotente por período vía
     `InstanciaFacturacionInquilino`. Tira `ValueError` (nombrando el
     local) si algún local activo todavía no tiene un inquilino
-    vinculado — no hay nada que facturar sin eso."""
+    vinculado — no hay nada que facturar sin eso.
+
+    Bug real reportado por la clienta, con BD real adjuntada ("me dejó
+    en la lista unificado en un inquilino los dos importes"): un
+    `RegistroFacturacionMensual` de un inquilino puede quedar HUÉRFANO
+    (sin ninguna fila en `InstanciaFacturacionInquilino` que lo rastree
+    — confirmado contra su BD real: dos filas de $406.000 para el mismo
+    inquilino/período, tabla de instancias vacía) por algún motivo ajeno
+    a este mecanismo (ej. datos de una corrida de un build anterior a
+    que este rastreo existiera). Sin este chequeo, cada "Generar
+    facturas" siguiente no encuentra NINGUNA instancia para ese local y
+    crea OTRO registro más — "Facturas para emitir" los acumula
+    (`_acumular_manuales`, por CUIT+Estado, ver `facturacion_mensual.
+    py`) en una sola fila con el importe sumado, exactamente el síntoma
+    reportado. Antes de crear un registro nuevo, se busca primero un
+    huérfano exacto (mismo Fecha/CUIT/Relación "Inquilino", sin ninguna
+    instancia que lo rastree) y se lo ADOPTA (se actualiza y se lo
+    vincula recién ahora) en vez de sumar uno más — de acá en más,
+    "Generar facturas" nunca vuelve a duplicar/acumular el importe de un
+    mismo inquilino."""
     repo_registros = obtener_repositorio(conn, "RegistroFacturacionMensual")
     anio, mes = parsear_periodo(periodo)
     fecha = ultimo_dia_mes(anio, mes).isoformat()
@@ -179,7 +211,7 @@ def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
         if not config.activo:
             continue
         if not config.id_persona_familia:
-            raise ValueError(f"Falta vincular un inquilino al local «{config.direccion}».")
+            raise ValueError(f"Falta vincular un inquilino al inmueble «{config.direccion}».")
         persona = conn.execute(
             "SELECT Nombre, CUIT, CondicionFiscal, Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?",
             (config.id_persona_familia,),
@@ -197,13 +229,24 @@ def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
         ).fetchone()
         if existente is not None:
             repo_registros.actualizar(existente["IdRegistroFacturacion"], **valores)
+            continue
+        huerfano = conn.execute(
+            "SELECT IdRegistroFacturacion FROM RegistroFacturacionMensual "
+            "WHERE Fecha = ? AND CUIT = ? AND Relacion = 'Inquilino' "
+            "AND IdRegistroFacturacion NOT IN (SELECT IdRegistroFacturacion FROM InstanciaFacturacionInquilino) "
+            "ORDER BY IdRegistroFacturacion DESC LIMIT 1",
+            (fecha, persona["CUIT"]),
+        ).fetchone()
+        if huerfano is not None:
+            repo_registros.actualizar(huerfano["IdRegistroFacturacion"], **valores)
+            id_registro = huerfano["IdRegistroFacturacion"]
         else:
             id_registro = repo_registros.crear(**valores)
-            conn.execute(
-                "INSERT INTO InstanciaFacturacionInquilino "
-                "(Periodo, IdConfiguracionInquilino, IdRegistroFacturacion) VALUES (?, ?, ?)",
-                (periodo, config.id_configuracion, id_registro),
-            )
+        conn.execute(
+            "INSERT INTO InstanciaFacturacionInquilino "
+            "(Periodo, IdConfiguracionInquilino, IdRegistroFacturacion) VALUES (?, ?, ?)",
+            (periodo, config.id_configuracion, id_registro),
+        )
     conn.commit()
 
 

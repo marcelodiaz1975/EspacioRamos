@@ -41,9 +41,11 @@ from app.negocio.archivos_generados import (
     renombrar_carpeta_imagenes_unidad,
     renombrar_carpeta_profesional,
     resincronizar_carpetas_imagenes,
+    ruta_comprobante_tercero_it_expert,
     ruta_factura_emitida,
     ruta_factura_maestra,
     subir_comprobante_pago,
+    subir_comprobante_tercero_it_expert,
     subir_factura_emitida,
     subir_factura_maestra,
     subir_sonido_evento,
@@ -1220,6 +1222,60 @@ def test_subir_factura_emitida_reemplaza_la_anterior(conn, tmp_path):
     assert not primera.exists()
     assert segunda.suffix == ".jpg"
     assert ruta_factura_emitida(conn, "2026-11", "Juan Pérez", "20-12345678-9") == segunda
+
+
+# ---------------------------------------------------------------------- comprobantes de facturas de terceros (IT Expert)
+
+
+def test_ruta_comprobante_tercero_it_expert_sin_carpeta_base_devuelve_none(conn):
+    assert ruta_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte") is None
+
+
+def test_ruta_comprobante_tercero_it_expert_sin_nada_subido_devuelve_none(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    assert ruta_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte") is None
+
+
+def test_subir_comprobante_tercero_it_expert_y_leerlo(conn, tmp_path):
+    """Pedido explícito de la clienta: "Al subir el comprobante, que le
+    cambie el nombre al archivo, que tenga este formato 'yyyy-mm -
+    {Detalle} - {Emisor}.PDF'"."""
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "comprobante.pdf"
+    origen.write_text("x")
+
+    destino = subir_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte", origen)
+
+    assert destino.name == "2026-11 - Insumos - DisByte.pdf"
+    assert destino.parent == carpeta_modulo_personal(conn, "Rendición IT Expert SRL") / "2026" / "2026-11"
+    assert not origen.exists()
+    assert ruta_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte") == destino
+
+
+def test_subir_comprobante_tercero_it_expert_reemplaza_el_anterior(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen_1 = tmp_path / "comprobante.pdf"
+    origen_1.write_text("x")
+    primero = subir_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte", origen_1)
+
+    origen_2 = tmp_path / "comprobante.jpg"
+    origen_2.write_text("x")
+    segundo = subir_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte", origen_2)
+
+    assert not primero.exists()
+    assert segundo.suffix == ".jpg"
+    assert ruta_comprobante_tercero_it_expert(conn, "2026-11", "Insumos", "DisByte") == segundo
+
+
+def test_ruta_comprobante_tercero_it_expert_sin_detalle_usa_solo_periodo_y_emisor(conn, tmp_path):
+    _configurar_carpeta_base(conn, tmp_path)
+    origen = tmp_path / "comprobante.pdf"
+    origen.write_text("x")
+
+    destino = subir_comprobante_tercero_it_expert(conn, "2026-11", None, "DisByte", origen)
+
+    assert destino.name == "2026-11 - DisByte.pdf"
+    assert ruta_comprobante_tercero_it_expert(conn, "2026-11", None, "DisByte") == destino
 
 
 # ------------------------------------------------------------------ sonidos de alerta

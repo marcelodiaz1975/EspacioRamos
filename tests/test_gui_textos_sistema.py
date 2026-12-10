@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QMessageBox
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.gui.main_window import Seccion
-from app.gui.pantallas.textos_sistema import _PanelTextosDelSistema
+from app.gui.pantallas.textos_sistema import TEXTOS_FACTURACION_MENSUAL, _PanelTextosDelSistema
 from app.negocio.plantillas_texto import MENSAJES_EDITABLES, guardar_texto_personalizado
 from app.repositorio.registro import obtener_repositorio
 
@@ -61,6 +61,38 @@ def test_lista_incluye_los_7_mensajes_y_las_secciones(qtbot, conn):
         assert mensaje.nombre in textos
     assert "Panel de control" in textos
     assert "Reservas" in textos
+
+
+def test_lista_incluye_los_7_textos_de_facturacion_mensual(qtbot, conn):
+    """Pedido explícito de la clienta: "Todos los textos prefijados que
+    estamos trabajando en estas solapas si se puede incluílos dentro de
+    los textos de sistema" — los tres de Myrian Castro, el de
+    Inquilinos, y los tres modelos de IT Expert."""
+    pantalla = _PanelTextosDelSistema(conn, _SECCIONES)
+    qtbot.addWidget(pantalla)
+    textos = [pantalla.lista.item(i).text() for i in range(pantalla.lista.count())]
+    assert len(TEXTOS_FACTURACION_MENSUAL) == 7
+    for plantilla in TEXTOS_FACTURACION_MENSUAL:
+        assert plantilla.nombre in textos
+    assert any("FACTURACIÓN MENSUAL" in t for t in textos)
+
+
+def test_guardar_y_restablecer_un_texto_de_facturacion_mensual(qtbot, conn, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    pantalla = _PanelTextosDelSistema(conn, _SECCIONES)
+    qtbot.addWidget(pantalla)
+    item = _seleccionar_por_nombre(pantalla, "Myrian Castro — Concepto 2 (saldo restante)")
+    assert pantalla.editor.toPlainText() == TEXTOS_FACTURACION_MENSUAL[1].default
+
+    pantalla.editor.setPlainText("Texto personalizado con {mes_anio}.")
+    pantalla.boton_guardar.click()
+    assert "(personalizado)" in item.text()
+    filas = obtener_repositorio(conn, "PlantillaTexto").listar(Clave="myrian_castro_concepto2")
+    assert filas[0]["TextoPersonalizado"] == "Texto personalizado con {mes_anio}."
+
+    pantalla.boton_restablecer.click()
+    assert pantalla.editor.toPlainText() == TEXTOS_FACTURACION_MENSUAL[1].default
+    assert "(personalizado)" not in item.text()
 
 
 def test_separadores_no_son_seleccionables(qtbot, conn):

@@ -384,6 +384,90 @@ def test_editar_de_base_actualiza_la_persona_existente(qtbot, conn, monkeypatch)
     assert panel.campo_nombre.text() == "Obra Social Z (renombrada)"
 
 
+def test_editar_de_base_sobre_un_profesional_abre_dialogo_de_cuit_y_condicion_fiscal(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Quiero que si selecciono a un
+    profesional del espacio al pinchar en 'Editar de la base' abra un
+    cuadro similar a de las personas para editar únicamente CUIT y
+    condición fiscal"."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Castro", NombrePila="Myrian", CUIT="27-23594045-6",
+        CondicionFiscal="Responsable Inscripto",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = next(
+        i for i in range(panel.combo_busqueda.count())
+        if panel.combo_busqueda.itemData(i) == ("Profesional", id_profesional)
+    )
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarCuitCondicionFiscalProfesional
+
+    def _exec_falso(self):
+        assert self._profesional["IdProfesional"] == id_profesional
+        self.campo_cuit.setText("27-23594045-6")
+        self.combo_condicion_fiscal.setCurrentText("Monotributo")
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoEditarCuitCondicionFiscalProfesional, "exec", _exec_falso)
+
+    panel._editar_de_base()
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert profesional["CondicionFiscal"] == "Monotributo"
+    assert panel.campo_cuit.text() == "27-23594045-6"
+    assert panel.combo_condicion_fiscal.currentText() == "Monotributo"
+
+
+def test_editar_de_base_sobre_un_profesional_no_toca_nombre_ni_relacion(qtbot, conn, monkeypatch):
+    """A diferencia de una PersonaFamilia, el resto de la ficha de un
+    Profesional se edita desde "Profesionales", no desde acá."""
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Castro", NombrePila="Myrian", Tratamiento="Lic.",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    indice = next(
+        i for i in range(panel.combo_busqueda.count())
+        if panel.combo_busqueda.itemData(i) == ("Profesional", id_profesional)
+    )
+    panel.combo_busqueda.setCurrentIndex(indice)
+    panel._precargar_desde_busqueda(indice)
+
+    from app.gui.pantallas.facturacion_mensual import _DialogoEditarCuitCondicionFiscalProfesional
+
+    monkeypatch.setattr(
+        _DialogoEditarCuitCondicionFiscalProfesional, "exec", lambda self: self.DialogCode.Accepted
+    )
+
+    panel._editar_de_base()
+
+    profesional = obtener_repositorio(conn, "Profesional").obtener(id_profesional)
+    assert profesional["Apellido"] == "Castro"
+    assert profesional["NombrePila"] == "Myrian"
+
+
+def test_seleccionar_fila_lleva_el_nombre_al_combo_de_busqueda(qtbot, conn):
+    """Pedido explícito de la clienta: "Quiero que al pinchar en un
+    registro lleve el nombre de la persona, profesional, empresa, etc
+    al campo de búsqueda en el cual se inicia el foco en la solapa"."""
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Edgar Morales Huaman", Importe=1000,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.tabla.selectRow(0)
+
+    panel._seleccionar_fila()
+
+    assert panel.combo_busqueda.currentText() == "Edgar Morales Huaman"
+
+
 def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -750,6 +834,7 @@ def test_reingresar_a_facturas_para_emitir_refresca_el_acumulado(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel_facturas = pantalla.panel_listado_periodo
+    panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData(periodo))
     panel_facturas.actualizar()
     assert panel_facturas.tabla.item(0, panel_facturas._COL_IMPORTE).text() == "$ 173.000,00"
 
@@ -830,6 +915,7 @@ def test_listado_por_periodo_filtro_de_nombre_oculta_filas_que_no_coinciden(qtbo
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData(periodo))
     panel.actualizar()
 
     panel.filtro_nombre.setText("juan")  # sin distinguir mayúsculas/acentos
@@ -856,6 +942,7 @@ def test_listado_por_periodo_celdas_muestran_tooltip_con_el_contenido_completo(q
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData(periodo))
     panel.actualizar()
 
     assert panel.tabla.rowCount() == 1
@@ -1185,11 +1272,14 @@ def test_eliminar_borra_el_registro_seleccionado(qtbot, conn):
 
 # ----------------------------------------------------------------- Listado por período
 
-def test_combo_periodo_arranca_en_periodo_actual(qtbot, conn):
+def test_combo_periodo_arranca_en_periodo_anterior(qtbot, conn):
+    """Pedido explícito de la clienta: "Quiero que por defecto el
+    período seleccionado sea el anterior" — mismo criterio que el
+    resto de las solapas de este formulario."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
-    assert panel.combo_periodo.currentData() == periodo_actual(conn)
+    assert panel.combo_periodo.currentData() == periodo_anterior(periodo_actual(conn))
 
 
 def test_filtro_periodo_anterior_muestra_registros_de_ese_periodo(qtbot, conn):
@@ -1201,22 +1291,24 @@ def test_filtro_periodo_anterior_muestra_registros_de_ese_periodo(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
 
-    assert panel.tabla.rowCount() == 0
-
-    panel.combo_periodo.setCurrentIndex(1)
-
+    # Default ya es "Período anterior" (ver test de arriba), así que el
+    # registro cargado en ese período ya se ve sin tocar nada.
     assert panel.tabla.rowCount() == 1
     assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Juan Pérez"
 
+    panel.combo_periodo.setCurrentIndex(0)  # "Período actual"
+
+    assert panel.tabla.rowCount() == 0
+
 
 def test_filtro_titular_oculta_las_filas_automaticas(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", TitularCuentaReceptora="Celeste - CA Banco Macro",
         Importe=1000, Estado="Pendiente",
     )
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1232,7 +1324,7 @@ def test_filtro_titular_oculta_las_filas_automaticas(qtbot, conn):
 
 
 def test_boton_facturado_cambia_estado(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
     )
@@ -1247,7 +1339,7 @@ def test_boton_facturado_cambia_estado(qtbot, conn):
 
 
 def test_boton_archivar_pide_motivo_y_lo_guarda(qtbot, conn, monkeypatch):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
     )
@@ -1264,7 +1356,7 @@ def test_boton_archivar_pide_motivo_y_lo_guarda(qtbot, conn, monkeypatch):
 
 
 def test_boton_archivar_cancelado_no_cambia_nada(qtbot, conn, monkeypatch):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
     )
@@ -1279,7 +1371,7 @@ def test_boton_archivar_cancelado_no_cambia_nada(qtbot, conn, monkeypatch):
 
 
 def test_boton_deshacer_vuelve_a_pendiente(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Facturado",
     )
@@ -1292,6 +1384,48 @@ def test_boton_deshacer_vuelve_a_pendiente(qtbot, conn):
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Pendiente"
 
 
+def test_boton_deshacer_pendiente_generado_por_myrian_castro_lo_elimina(qtbot, conn):
+    """Pedido explícito de la clienta: "Deshacer"... "deshace cuando se
+    pone el ítem en la lista" — sobre una fila Pendiente generada por
+    Myrian Castro, el botón queda HABILITADO (a diferencia de una
+    Pendiente común) y, confirmado, elimina el registro del todo."""
+    periodo = periodo_anterior(periodo_actual(conn))
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-28", NombreCompleto="Lic. Myrian Castro", Importe=60000, Estado="Pendiente",
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES (?, 1, ?)",
+        (periodo, id_registro),
+    )
+    conn.commit()
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    fila = next(f for f in panel._filas if f.nombre_completo == "Lic. Myrian Castro")
+    assert fila.estado == "Pendiente"
+
+    panel._deshacer(fila)
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro) is None
+
+
+def test_boton_deshacer_pendiente_comun_queda_deshabilitado(qtbot, conn):
+    """Una Pendiente manual común (nunca generada por Myrian Castro/
+    Inquilinos) sigue sin ninguna opción de "Deshacer" — para eso ya
+    está "Eliminar registro" en "Transferencias recibidas"."""
+    periodo = periodo_anterior(periodo_actual(conn))
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    fila_idx = next(i for i, f in enumerate(panel._filas) if f.nombre_completo == "Juan Pérez")
+    boton = panel.tabla.cellWidget(fila_idx, panel._COL_DESHACER)
+    assert not boton.isEnabled()
+
+
 def test_boton_x_invalida_el_registro_y_acumula_total_para_cf(qtbot, conn):
     """Pedido explícito de la clienta: el botón "X" "archiva el
     registro, lo manda a gris, le cambia el estado a Invalido, y genera
@@ -1302,7 +1436,7 @@ def test_boton_x_invalida_el_registro_y_acumula_total_para_cf(qtbot, conn):
     Violeta"."""
     from app.gui.estilos import COLOR_VIOLETA
 
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     id_uno = repo.crear(Fecha=f"{periodo}-10", NombreCompleto="Pago uno", Importe=45000)
     id_dos = repo.crear(Fecha=f"{periodo}-11", NombreCompleto="Pago dos", Importe=5000)
@@ -1334,7 +1468,7 @@ def test_boton_x_deshabilitado_para_fila_automatica(qtbot, conn):
     """Solo tiene sentido para una fila "manual" (tiene un Importe
     propio que acumular) — una instancia automática no."""
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1345,7 +1479,7 @@ def test_boton_x_deshabilitado_para_fila_automatica(qtbot, conn):
 
 
 def test_boton_x_deshabilitado_si_ya_no_esta_pendiente(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Ya facturado", Importe=1000, Estado="Facturado",
     )
@@ -1360,7 +1494,7 @@ def test_facturar_y_archivar_dejan_el_foco_en_la_primera_fila(qtbot, conn):
     """Pedido explícito de la clienta: "Cuando un concepto de factura o
     se archiva baja como gris abajo de los verdes, estilo el centro de
     mensajería, y el foco queda en el primer registro de la tabla"."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Ana", Importe=100)
     repo.crear(Fecha=f"{periodo}-06", NombreCompleto="Beto", Importe=200)
@@ -1374,7 +1508,7 @@ def test_facturar_y_archivar_dejan_el_foco_en_la_primera_fila(qtbot, conn):
 
 
 def test_boton_cuit_copia_al_portapapeles_sin_guiones(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CUIT="20123456789", Importe=1000, Estado="Pendiente",
     )
@@ -1388,9 +1522,9 @@ def test_boton_cuit_copia_al_portapapeles_sin_guiones(qtbot, conn):
 
 
 def test_boton_concepto_copia_el_texto_resuelto_de_la_fila_automatica(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
         ConceptoAFacturar="Servicios profesionales período {mm-yyyy}",
     )
     pantalla = PantallaFacturacionMensual(conn)
@@ -1412,7 +1546,7 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     botón chico... con una 'X' entre el botón 'Archivar' y el botón
     'Deshacer'"."""
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
-        Fecha=f"{periodo_actual(conn)}-10", NombreCompleto="Juan Pérez", Importe=1000,
+        Fecha=f"{periodo_anterior(periodo_actual(conn))}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1437,7 +1571,7 @@ def test_colores_de_fila_por_condicion_fiscal(qtbot, conn):
     verde"."""
     from app.gui.estilos import COLOR_AMARILLO, COLOR_NARANJA, COLOR_ROJO, COLOR_VERDE
 
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(
         Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
@@ -1463,7 +1597,7 @@ def test_colores_de_fila_condicion_fiscal_en_blanco_cae_a_verde(qtbot, conn):
     from app.gui.estilos import COLOR_VERDE
 
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
-        Fecha=f"{periodo_actual(conn)}-05", NombreCompleto="Sin condición", Importe=100,
+        Fecha=f"{periodo_anterior(periodo_actual(conn))}-05", NombreCompleto="Sin condición", Importe=100,
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1474,7 +1608,7 @@ def test_colores_de_fila_condicion_fiscal_en_blanco_cae_a_verde(qtbot, conn):
 def test_orden_por_nivel_de_color_dentro_del_mismo_periodo(qtbot, conn):
     """Pedido explícito de la clienta: dentro de los pendientes de un
     mismo período, rojo arriba, luego naranja, amarillo y verde."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Mono", CondicionFiscal="Monotributo", Importe=100)
@@ -1502,7 +1636,7 @@ def test_orden_por_nivel_no_lo_pisa_el_sort_nativo_de_qt_por_fecha(qtbot, conn):
     nueva es justamente la de menor nivel, "verde") para que un sort
     nativo por Fecha descendente la pondría primero — si el bug
     reapareciera, este test lo detecta."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(
         Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
@@ -1517,7 +1651,7 @@ def test_orden_por_nivel_no_lo_pisa_el_sort_nativo_de_qt_por_fecha(qtbot, conn):
 
 
 def test_grises_quedan_al_final_despues_de_los_niveles_de_color(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     id_cf = repo.crear(Fecha=f"{periodo}-05", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
     repo.actualizar(id_cf, Estado="Facturado")
@@ -1600,7 +1734,7 @@ def test_seleccionar_una_fila_entera_habilita_duplicar_registro(qtbot, conn):
     """Pedido explícito de la clienta: "Recordá que al seleccionar
     algo de la tabla aplica no a la celda sino al registro entero"."""
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
-        Fecha=f"{periodo_actual(conn)}-10", NombreCompleto="Juan Pérez", Importe=1000,
+        Fecha=f"{periodo_anterior(periodo_actual(conn))}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1618,7 +1752,7 @@ def test_tabla_de_facturas_para_emitir_es_ordenable_por_encabezado(qtbot, conn):
     la fila trae el registro CORRECTO (los botones por fila, que ya
     capturan su propia `FilaFacturacion` por clausura, también siguen
     actuando sobre el registro correcto)."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Zulema", CUIT="20111111112", Importe=100)
     repo.crear(Fecha=f"{periodo}-06", NombreCompleto="Ana", CUIT="20222222223", Importe=200)
@@ -1635,6 +1769,9 @@ def test_tabla_de_facturas_para_emitir_es_ordenable_por_encabezado(qtbot, conn):
 
 
 def test_f5_en_facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla(qtbot, conn):
+    """F5 (`reiniciar()`) vuelve el período a "Período actual" — los
+    datos de este test se cargan ahí a propósito, independiente del
+    default de entrada ("Período anterior")."""
     periodo = periodo_actual(conn)
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Zulema", Importe=100)
@@ -1642,6 +1779,7 @@ def test_f5_en_facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla(qtbot, 
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData(periodo))
     panel.actualizar()
     panel.tabla.sortItems(panel._COL_NOMBRE, Qt.SortOrder.AscendingOrder)
     assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
@@ -1723,7 +1861,7 @@ def test_boton_editar_actualiza_una_fila_manual(qtbot, conn, monkeypatch):
     que me habilite la posibilidad de editar cualquier dato"."""
     from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
 
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
     )
@@ -1750,7 +1888,7 @@ def test_boton_editar_de_fila_automatica_edita_el_profesional(qtbot, conn, monke
     from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
 
     id_profesional = obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1776,7 +1914,7 @@ def test_dialogo_editar_deshabilita_campos_que_no_aplican_para_profesional(qtbot
     from app.gui.pantallas.facturacion_mensual import _DialogoEditarRegistroFacturacion
 
     obtener_repositorio(conn, "Profesional").crear(
-        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
     )
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -1784,7 +1922,7 @@ def test_dialogo_editar_deshabilita_campos_que_no_aplican_para_profesional(qtbot
     panel.actualizar()
     fila = panel._filas[0]
 
-    dialogo = _DialogoEditarRegistroFacturacion(conn, fila, periodo_actual(conn), parent=panel)
+    dialogo = _DialogoEditarRegistroFacturacion(conn, fila, periodo_anterior(periodo_actual(conn)), parent=panel)
 
     assert dialogo.campo_cuit.isEnabled() is True
     assert dialogo.combo_condicion_fiscal.isEnabled() is True
@@ -1852,7 +1990,7 @@ def test_exportar_pdf_genera_archivo_en_la_carpeta_de_la_seccion(qtbot, conn, tm
     mensual", con el nombre "{periodo filtrado} - Facturación
     mensual.pdf"."""
     obtener_repositorio(conn, "Configuracion").actualizar(1, CarpetaBaseArchivos=str(tmp_path))
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000, Estado="Pendiente",
     )
@@ -1876,7 +2014,7 @@ def test_exportar_pdf_sin_carpeta_base_avisa_sin_romper(qtbot, conn):
 
 
 def test_tabla_de_listado_tiene_columna_condicion_fiscal(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CondicionFiscal="Monotributo", Importe=1000,
     )
@@ -1889,7 +2027,7 @@ def test_tabla_de_listado_tiene_columna_condicion_fiscal(qtbot, conn):
 
 
 def test_tabla_de_listado_muestra_fecha_en_formato_dd_mm_yyyy(qtbot, conn):
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
@@ -1905,7 +2043,7 @@ def test_fila_acumulada_muestra_importe_sumado_y_facturar_marca_los_dos_movimien
     """Pedido explícito de la clienta: "si un mismo CUIT tiene varios
     movimientos... tiene que mostrar un solo registro con el acumulado
     en el mes"."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     id_1 = repo.crear(
         Fecha=f"{periodo}-05", NombreCompleto="Juan Pérez", CUIT="20123456789",
@@ -1950,7 +2088,7 @@ def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
 def test_filtro_cuit_de_listado_oculta_filas_que_no_coinciden(qtbot, conn):
     """Pedido explícito de la clienta: "Agregame el filtro de CUIT
     también antes del botón en la solapa del listado"."""
-    periodo = periodo_actual(conn)
+    periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", CUIT="20-12345678-9", Importe=1000,
     )

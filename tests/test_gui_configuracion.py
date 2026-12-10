@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
@@ -573,6 +573,18 @@ def _secciones_de_prueba():
     ]
 
 
+def _items_seccion(panel):
+    """Los 4 ítems de primer nivel del árbol (uno por Seccion) — mismo
+    criterio que antes tenía `panel.orden` cuando era una lista de
+    checkboxes, ahora con la API de `QTreeWidgetItem`."""
+    arbol = panel.arbol
+    return [arbol.topLevelItem(i) for i in range(arbol.topLevelItemCount())]
+
+
+def _item_por_texto(panel, texto_parcial):
+    return next(item for item in _items_seccion(panel) if texto_parcial in item.text(0))
+
+
 def test_arranca_con_un_check_por_seccion_todos_tildados(qtbot, conn):
     """Pedido explícito de la clienta: "en la misma [solapa] que estén
     enumeradas las secciones del sistema con un check en cada una por
@@ -580,8 +592,9 @@ def test_arranca_con_un_check_por_seccion_todos_tildados(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_secciones_activas
-    assert len(panel.orden) == 4
-    assert all(check.isChecked() for check in panel.orden)
+    items = _items_seccion(panel)
+    assert len(items) == 4
+    assert all(item.checkState(0) == Qt.CheckState.Checked for item in items)
 
 
 def test_desactivar_un_check_lo_persiste_sin_pasar_por_guardar(qtbot, conn):
@@ -592,9 +605,9 @@ def test_desactivar_un_check_lo_persiste_sin_pasar_por_guardar(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_secciones_activas
-    check_backup = next(c for c in panel.orden if "Backup y avance de mes" in c.text())
+    item_backup = _item_por_texto(panel, "Backup y avance de mes")
 
-    check_backup.setChecked(False)
+    item_backup.setCheckState(0, Qt.CheckState.Unchecked)
 
     assert secciones_inactivas(conn) == {("Backup y avance de mes", "Parámetros del sistema")}
 
@@ -605,14 +618,14 @@ def test_nombres_repetidos_en_distinta_categoria_tienen_un_check_cada_uno(qtbot,
     pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_secciones_activas
-    checks_vista_rapida = [c for c in panel.orden if "Vista rápida y configuración" in c.text()]
-    assert len(checks_vista_rapida) == 2
-    assert checks_vista_rapida[0].text() != checks_vista_rapida[1].text()  # la categoría los distingue
+    items_vista_rapida = [item for item in _items_seccion(panel) if "Vista rápida y configuración" in item.text(0)]
+    assert len(items_vista_rapida) == 2
+    assert items_vista_rapida[0].text(0) != items_vista_rapida[1].text(0)  # la categoría los distingue
 
-    checks_vista_rapida[0].setChecked(False)
+    items_vista_rapida[0].setCheckState(0, Qt.CheckState.Unchecked)
 
     assert len(secciones_inactivas(conn)) == 1
-    assert checks_vista_rapida[1].isChecked() is True
+    assert items_vista_rapida[1].checkState(0) == Qt.CheckState.Checked
 
 
 def test_configuracion_general_no_se_puede_desactivar(qtbot, conn):
@@ -622,24 +635,24 @@ def test_configuracion_general_no_se_puede_desactivar(qtbot, conn):
     pantalla = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_secciones_activas
-    check_propio = next(c for c in panel.orden if "Configuración general" in c.text())
+    item_propio = _item_por_texto(panel, "Configuración general")
 
-    assert check_propio.isChecked() is True
-    assert check_propio.isEnabled() is False
+    assert item_propio.checkState(0) == Qt.CheckState.Checked
+    assert not (item_propio.flags() & Qt.ItemFlag.ItemIsEnabled)
 
 
 def test_mantiene_el_check_de_una_seccion_ya_desactivada_antes(qtbot, conn):
     pantalla_1 = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla_1)
     panel_1 = pantalla_1.panel_secciones_activas
-    next(c for c in panel_1.orden if "Backup y avance de mes" in c.text()).setChecked(False)
+    _item_por_texto(panel_1, "Backup y avance de mes").setCheckState(0, Qt.CheckState.Unchecked)
 
     pantalla_2 = ConfiguracionGeneral(conn, _secciones_de_prueba())
     qtbot.addWidget(pantalla_2)
     panel_2 = pantalla_2.panel_secciones_activas
-    check_backup_2 = next(c for c in panel_2.orden if "Backup y avance de mes" in c.text())
+    item_backup_2 = _item_por_texto(panel_2, "Backup y avance de mes")
 
-    assert check_backup_2.isChecked() is False
+    assert item_backup_2.checkState(0) == Qt.CheckState.Unchecked
 
 
 def test_construir_secciones_filtra_las_inactivas(conn):
@@ -654,10 +667,94 @@ def test_construir_secciones_filtra_las_inactivas(conn):
 
     pantalla = ConfiguracionGeneral(conn, secciones_antes)
     panel = pantalla.panel_secciones_activas
-    next(
-        c for c in panel.orden
-        if c.text() == f"{categoria_a_apagar} — {nombre_a_apagar}"
-    ).setChecked(False)
+    _item_por_texto(panel, f"{categoria_a_apagar} — {nombre_a_apagar}").setCheckState(0, Qt.CheckState.Unchecked)
 
     secciones_despues = construir_secciones(conn=conn)
     assert "Backup y avance de mes" not in [s.nombre for s in secciones_despues]
+
+
+def test_desplegar_seccion_lista_sus_solapas(qtbot, conn):
+    """Pedido explícito de la clienta: "al pinchar en el nombre del
+    formulario que despligue todas las solapas que hay en el formulario
+    y que con un check que tiene cada una poder realizar esa acción"."""
+    from app.gui.main_window import Seccion
+    from app.gui.pantallas.panel_control import PantallaBackupYAvanceMes
+
+    secciones = [
+        Seccion("Configuración general", lambda c: None, categoria="Parámetros del sistema"),
+        Seccion("Backup y avance de mes", PantallaBackupYAvanceMes, categoria="Parámetros del sistema"),
+    ]
+    pantalla = ConfiguracionGeneral(conn, secciones)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    item_backup = _item_por_texto(panel, "Backup y avance de mes")
+    assert item_backup.childCount() == 1  # placeholder "Cargando..."
+
+    panel.arbol.expandItem(item_backup)
+
+    textos_solapas = [item_backup.child(i).text(0) for i in range(item_backup.childCount())]
+    assert textos_solapas == ["Backup y avance de mes", "Importación datos desde Excel"]
+    assert all(
+        item_backup.child(i).checkState(0) == Qt.CheckState.Checked for i in range(item_backup.childCount())
+    )
+
+
+def test_desactivar_una_solapa_la_persiste_y_la_oculta_al_construir_la_pantalla(qtbot, conn):
+    from app.gui.main_window import Seccion
+    from app.gui.pantallas.panel_control import PantallaBackupYAvanceMes
+    from app.negocio.secciones_activas import solapas_inactivas
+
+    secciones = [
+        Seccion("Configuración general", lambda c: None, categoria="Parámetros del sistema"),
+        Seccion("Backup y avance de mes", PantallaBackupYAvanceMes, categoria="Parámetros del sistema"),
+    ]
+    pantalla = ConfiguracionGeneral(conn, secciones)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    item_backup = _item_por_texto(panel, "Backup y avance de mes")
+    panel.arbol.expandItem(item_backup)
+    item_solapa = next(
+        item_backup.child(i) for i in range(item_backup.childCount())
+        if item_backup.child(i).text(0) == "Importación datos desde Excel"
+    )
+
+    item_solapa.setCheckState(0, Qt.CheckState.Unchecked)
+
+    assert solapas_inactivas(conn, "Backup y avance de mes", "Parámetros del sistema") == {
+        "Importación datos desde Excel"
+    }
+    # Mismo momento/mecanismo real que `VentanaPrincipal.__init__`
+    # (ver `_ocultar_solapas_inactivas`): recién construido el widget de
+    # la Seccion, le saca las solapas marcadas inactivas.
+    from PySide6.QtWidgets import QTabWidget
+
+    from app.gui.main_window import _ocultar_solapas_inactivas
+
+    widget = PantallaBackupYAvanceMes(conn)
+    qtbot.addWidget(widget)
+    _ocultar_solapas_inactivas(conn, widget, secciones[1])
+    pestanas = widget.findChild(QTabWidget)
+    textos = [pestanas.tabText(i) for i in range(pestanas.count())]
+    assert "Importación datos desde Excel" not in textos
+    assert textos == ["Backup y avance de mes"]
+
+
+def test_solapa_secciones_activas_dentro_de_configuracion_general_no_se_puede_desactivar(qtbot, conn):
+    """Mismo motivo que `NOMBRE_SECCION_PROTEGIDA`, aplicado a la solapa:
+    sin esto, desactivar "Secciones activas" desde sí misma dejaría sin
+    forma de volver a activarla."""
+    from app.gui.main_window import Seccion
+
+    secciones = [Seccion("Configuración general", ConfiguracionGeneral, categoria="Parámetros del sistema")]
+    pantalla = ConfiguracionGeneral(conn, secciones)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_secciones_activas
+    item_propio = _item_por_texto(panel, "Configuración general")
+    panel.arbol.expandItem(item_propio)
+    item_solapa_propia = next(
+        item_propio.child(i) for i in range(item_propio.childCount())
+        if item_propio.child(i).text(0) == "Secciones activas"
+    )
+
+    assert item_solapa_propia.checkState(0) == Qt.CheckState.Checked
+    assert not (item_solapa_propia.flags() & Qt.ItemFlag.ItemIsEnabled)

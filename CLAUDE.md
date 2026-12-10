@@ -4151,3 +4151,434 @@ Con esto quedan completas las tres solapas nuevas de casos especiales
 de Facturación mensual (Myrian Castro/Inquilinos/Rendición IT Expert
 SRL) pedidas en la misma ronda grande.
 
+## Ronda nueva (BD adjuntada + PDF de liquidación real): Secciones activas por solapa, tres fixes rápidos, Myrian Castro, Deshacer, Inquilinos, Rendición IT Expert SRL completa, Textos del sistema
+
+Un solo mensaje largo de la clienta, con una BD real y el PDF de
+liquidación de noviembre de Myrian Castro adjuntados, agrupado por
+pantalla — resumen por tema (ver el historial de la conversación para
+la cita completa punto por punto):
+
+### Secciones activas: control también por solapa
+
+> "Aparte del formulario me gustaría tener el control de solapas por
+> solapas para habilitar y deshabilitar, se se puede que al pinchar en
+> el nombre del formulario que despligue todas las solapas que hay en
+> el formulario y que con un check que tiene cada una poder realizar
+> esa acción."
+
+Tabla nueva `SolapaActiva` (mismo criterio de clave que `SeccionActiva`
+— `NombreSeccion`+`Categoria`, más `NombreSolapa`). A diferencia de las
+Secciones (los ~22 nombres se conocen de antemano sin construir ninguna
+pantalla), los nombres de solapa de cada Seccion solo se conocen
+CONSTRUYENDO esa pantalla — hacerlo para las 22 de una sola vez al
+abrir "Secciones activas" sería caro e innecesario la enorme mayoría de
+las veces, así que `asegurar_solapas_activas` recién corre la PRIMERA
+vez que se despliega esa fila puntual en la GUI (`app.negocio.
+secciones_activas`, funciones nuevas: `asegurar_solapas_activas`/
+`solapas_inactivas`/`estado_solapas`/`establecer_solapa_activa`).
+
+`_PanelSeccionesActivas` (`app/gui/pantallas/configuracion.py`) pasa de
+una lista plana de `QCheckBox` a un `QTreeWidget`: cada Seccion es un
+ítem de primer nivel (mismo check de siempre, mismo criterio de
+"Configuración general" protegida) con un hijo placeholder ("Cargando
+...") para que la flechita de desplegar ya aparezca sin construir nada
+todavía. Al desplegar (`itemExpanded`), si el único hijo sigue siendo
+el placeholder, se construye una instancia DESCARTABLE de la pantalla
+real (`seccion.fabrica(conn)`) solo para leer `QTabWidget.tabText(i)` y
+se la reemplaza por un check por solapa (o por un ítem informativo "Esta
+pantalla no tiene solapas." si no tiene `QTabWidget` propio). Dentro de
+"Configuración general", la solapa "Secciones activas" (la que aloja
+este mismo mecanismo) queda protegida igual que la Seccion entera
+(`NOMBRE_SOLAPA_PROTEGIDA`) — mismo motivo: sin ella, no habría forma de
+volver a activar nada desactivado por error.
+
+La ocultación real de una solapa inactiva pasa por el mismo punto que ya
+ocultaba una Seccion entera: `VentanaPrincipal.__init__`, justo después
+de `widget = seccion.fabrica(conn)`, nuevo helper `_ocultar_solapas_
+inactivas` le saca a ese `QTabWidget` (encontrado con `findChild`, mismo
+criterio que `_panel_mas_interno`/`ir_a_solapa`) cualquier pestaña cuyo
+texto esté marcado inactivo (`removeTab`) — mismo alcance que una
+Seccion oculta: ningún atajo F-key la vuelve a encontrar (`ir_a_solapa`
+ya fallaba en silencio si no encuentra el texto pedido, sin romper).
+
+Tests nuevos: `tests/test_secciones_activas.py` (6, las funciones de
+negocio: idempotencia, deduplicar nombres repetidos, no mezclar
+solapas del mismo nombre entre Secciones distintas); `tests/test_gui_
+configuracion.py` (3, el árbol: desplegar lista las solapas reales de
+"Backup y avance de mes", desactivar una la persiste Y la oculta al
+construir esa pantalla de nuevo, la solapa "Secciones activas" dentro
+de "Configuración general" queda protegida) + los 6 tests preexistentes
+de la lista plana migrados a la API de `QTreeWidgetItem`; `tests/test_
+main_window.py` (1, integración completa vía `VentanaPrincipal`: una
+solapa marcada inactiva no aparece en el `QTabWidget` real al construir
+la ventana). pyflakes limpio en los cinco archivos de `app/` tocados
+(`app/db/schema.sql`, `app/negocio/secciones_activas.py`, `app/gui/
+pantallas/configuracion.py`, `app/gui/main_window.py`) + los tres
+archivos de test. Captura de pantalla (Qt offscreen) confirmando el
+árbol completo del sistema real, con "Backup y avance de mes" y
+"Facturación mensual" desplegados mostrando sus solapas reales.
+
+### Tres ajustes rápidos (Listas editables, Facturas para emitir, Transferencias recibidas)
+
+> "Formulario 'Archivos y listas' - Solapa 'Listas editables del
+> sistema': Agregar 'Marcelo - CA Banco Provincia' como cuenta
+> receptora."
+
+Sumado a `LISTAS_EDITABLES["CuentaReceptora"]` (`app/db/seed.py`) +
+migración nueva (mismo mecanismo genérico `_precargar_listas_control_
+pagos` ya existente, ahora itera también `"CuentaReceptora"` — bug de
+rebote encontrado al implementar esto: esa función no era genérica
+sobre TODO `LISTAS_EDITABLES` como decía una documentación de una ronda
+anterior, iteraba una tupla fija de 4 tipos; se le suma el quinto).
+
+> "Formulario 'Facturación Mensual' - Solapa 'Facturas por emitir':
+> Quiero que por defecto el período seleccionado sea el anterior."
+
+`_PanelListadoPorPeriodo.__init__` suma `self.combo_periodo.
+setCurrentIndex(1)` — único panel de las 5 solapas de Facturación
+mensual que todavía arrancaba en "Período actual" (índice 0), sin razón
+documentada para esa excepción. F5/`reiniciar()` se deja sin tocar a
+propósito (sigue reseteando a índice 0 — mismo criterio ya establecido
+para el resto de los filtros de esta pantalla: F5 es "empezar de cero",
+no "mantener la última preferencia").
+
+> "En la solapa no se porque a las profesionales R84 y R20 no se les
+> habilita el botón para copiar el concepto... hago el comentario por
+> si esto es causa o consecuencia de algún bug."
+
+Investigado contra la BD real adjuntada: NO es un bug de código. R20
+(Belkis Orellano) y R84 (Dora Endelman) tienen `Profesional.CUIT` en
+blanco en su propia ficha — `_concepto_desde_origen_por_cuit` busca el
+concepto por CUIT contra la ficha del profesional, y sin CUIT cargado
+ahí no hay nada contra qué matchear, aunque la transferencia SÍ tenga un
+CUIT tipeado a mano. Confirmado cruzando contra varios profesionales que
+sí tienen el botón habilitado (todos con CUIT cargado en su ficha que
+coincide con el de su transferencia) y contando 147 de los ~206
+profesionales de la base real sin CUIT en su ficha — el fix acá es
+cargar el CUIT en la ficha de Profesionales de R84/R20 (la clienta ya
+tiene esos valores a mano, visibles en sus propias transferencias), no
+un cambio de código.
+
+> "Formulario 'Facturación Mensual' - Solapa 'Transferencias
+> recibidas': Quiero que si selecciono a un profesional del espacio al
+> pinchar en 'Editar de la base' abra un cuadro similar a de las
+> personas para editar unicamente CUIT y condición fiscal. Quiero que
+> al pinchar en un registro lleve el nombre de la persona, profesional,
+> empresa, etc al campo de búsqueda."
+
+`_DialogoEditarCuitCondicionFiscalProfesional` nuevo (`app/gui/
+pantallas/facturacion_mensual.py`) — mismo patrón que `_DialogoPersona
+Rapida` pero acotado a los dos únicos campos que tiene sentido editar
+de un Profesional desde acá (su ficha completa vive en "Profesionales",
+no en Facturación mensual). `_editar_de_base` bifurca según el tipo de
+origen precargado (`self._origen_precargado[0]`): "Profesional" abre
+este diálogo nuevo, "PersonaFamilia" sigue el camino de siempre, sin
+tocar. `_seleccionar_fila` (click en una fila de la tabla) suma `self.
+combo_busqueda.setCurrentText(registro["NombreCompleto"] or "")` antes
+de precargar el resto del formulario.
+
+Tests nuevos: `tests/test_migraciones.py` (1, cuenta receptora nueva en
+base ya sembrada); `tests/test_gui_facturacion_mensual.py` (4: default
+período anterior en "Facturas para emitir", diálogo de CUIT/Condición
+fiscal para un Profesional vía "Editar de la base", ese diálogo no
+toca Nombre/Relación, click en fila lleva el nombre al buscador). Fix
+delegado a un fork en background para los 35 tests que asumían el
+viejo default "Período actual" en "Facturas para emitir" (+2 ajustes
+de rebote en Myrian Castro/Inquilinos por el mismo cambio de período
+default). pyflakes limpio. Suite combinada: 267 passed.
+
+### Myrian Castro: corrección del saldo restante, redondeo, nuevo campo, % dinámico y reubicación de layout
+
+> "Agregame otro cuadro que diga cantidad de horas por día a facturar
+> ... por defecto 12. El porcentaje lo trae solo de la liquidación a
+> la que hace referencia el período seleccionado, eso va cambiando si
+> hay cambio en la cantidad de horas que reserva la profesional. Por
+> defecto queda R54 Myrian Castro como profesional seleccionada. Todos
+> los valores seteados se conservan con el avance de mes... Tengo una
+> diferencia... La diferencia con lo liquidado en noviembre ($514.782)
+> tendría que ser de $154.782... pero lo que calcula para ese cuadro es
+> $153.670, una diferencia de $1112. Lo del tercer cuadro... que
+> redondee el importe sin centavos de la misma manera y con el mismo
+> criterio que se redondean las liquidaciones."
+
+**El bug de los $1.112**, investigado contra la BD real + el PDF de
+liquidación adjuntado: `monto_liquidado_periodo` leía directo `Liquidacion
+Emitida.MontoGenerado` ($513.670) — ese campo, por diseño (`Liquidacion.
+monto_generado`, docstring: "Todo lo que esta liquidación aporta, SIN el
+saldo anterior"), EXCLUYE la línea "Saldo pendiente de la liquidación
+anterior: $1.112,00" que el PDF real sí suma a su propio total
+($514.782, el número que la clienta esperaba). Reescrita por completo:
+ahora lee `Profesional.SaldoCuentaActual`/`SaldoCuentaAnterior` (según
+si `periodo` es el período actual o no) y le REVIERTE cualquier
+`HistorialPagos` ya imputado a ese `PeriodoImputado` exacto —
+reconstruye así "lo que ese período aportó en total", que es lo que de
+verdad hace falta acá (el saldo de cuenta ya absorbió ese aporte más
+cualquier pago hecho desde entonces). Verificado exacto contra el caso
+real: $514.782 → concepto 2 = $154.782, calzando con lo que esperaba la
+clienta.
+
+**Cuadro informativo redondeado**: mismo criterio exacto que
+`Liquidacion.ajuste_redondeo`/`decimales_total_liquidacion` — `round()`
+a un peso entero solo cuando `Configuracion.DecimalesTotalLiquidacion =
+0` (confirmado con la configuración real de la clienta: cae en ese
+caso, "$68617.60" sin redondear pasa a "$68618").
+
+**Nuevo campo "Cantidad de horas por día a facturar"**: el campo que
+antes se llamaba "Multiplicador del primer concepto" (default 12) — la
+etiqueta cambia, el campo y su rol en la cuenta del primer concepto NO
+(sigue siendo cantidad de días × ESTE número × valor hora).
+
+**% de descuento dinámico**: `ConfiguracionMyrianCastro.Porcentaje
+DescuentoCuadroInformativo` (antes un número fijo configurable) se
+ELIMINA — se reemplaza por una consulta en vivo a `calcular_liquidacion`
+del profesional/período configurados (`descuento_horas_pct`), así que
+cambia solo si cambian las horas reservadas de la profesional, sin que
+la clienta tenga que tocar nada a mano.
+
+**R54 por defecto + persistencia entre avances de mes**:
+`obtener_configuracion` resuelve `IdProfesional` a R54 SOLO en el alta
+inicial de la fila singleton (nunca se re-impone después de que la
+clienta elija otro profesional a mano); `ConfiguracionMyrianCastro` ya
+era una tabla normal sin ningún `DELETE` en `avanzar_mes`, así que ya
+sobrevivía — se suma un test que lo confirma explícitamente.
+
+**Reubicación de layout**: `_armar_ui` pasa de una columna única a dos
+columnas (`QHBoxLayout`) — izquierda: toda la configuración + Guardar/
+Calcular; derecha (`stretch=1`): Concepto 1/Importe 1/Concepto 2/
+Importe 2/Cuadro informativo/Generar facturas, con los tres cuadros de
+texto más altos para aprovechar el alto de la pantalla sin escrolear.
+
+Tests nuevos: `tests/test_facturacion_myrian_castro.py` (10: el bug de
+los $1.112 con los números reales, no cuenta pagos de otro período, %
+de descuento cambia con las horas reservadas, redondeo igual que
+liquidaciones, R54 por defecto solo en el alta, configuración sobrevive
+a un avance de mes); `tests/test_gui_myrian_castro.py` (2: profesional
+por defecto R54, etiqueta nueva del campo de horas). pyflakes limpio en
+`app/db/schema.sql`/`app/negocio/facturacion_myrian_castro.py`/`app/gui/
+pantallas/facturacion_mensual.py` + los dos archivos de test. Captura de
+pantalla (Qt offscreen) confirmando el layout de dos columnas y los
+valores recalculados correctos contra el caso real.
+
+### Deshacer: doble función según el nivel de la fila (Myrian Castro/Inquilinos)
+
+> "Estoy pensando si me equivoco y mando eso a la solapa [Facturas para
+> emitir] como lo revierto... Para mi con el botón 'Deshacer' sería lo
+> ideal, tendría dos funciones, deshace cuando se pone el item en la
+> lista, y revierte el estado cuando se baja como facturado o
+> archivado, es decir mueve el item de nivel de acuerdo a donde esté
+> parado." (pedido igual para Inquilinos: "Botón deshacer, analizar
+> hacer lo mismo que sugerí con la solapa 'Myrian Castro'.")
+
+`origen_generado_automaticamente(conn, fila)` nueva (`app.negocio.
+facturacion_mensual`) — `True` solo para una fila "manual" simple (no
+lista/acumulada) rastreada por `InstanciaFacturacionMyrianCastro`/
+`InstanciaFacturacionInquilino`. Deliberadamente EXCLUYE las filas
+"auto" del mecanismo general (Profesional/PersonaFamilia con "Incluir
+en el listado de facturación"): esas se regeneran solas en cada
+`actualizar()` vía `generar_instancias_facturacion`, así que "deshacer
+su generación" sería un no-op confuso (reaparecerían de inmediato) —
+la clienta solo pidió esto para los dos casos especiales con su propio
+botón "Generar facturas" explícito.
+
+`deshacer_generacion(conn, id_fila)` nueva borra el `RegistroFacturacion
+Mensual` y su fila de instancia correspondiente en cualquiera de las dos
+tablas de rastreo. En la GUI, `boton_deshacer` de "Facturas para
+emitir" se habilita también para una fila Pendiente generada así
+(antes solo para Facturado/Archivado) y `_deshacer` bifurca: Pendiente
+→ confirma y llama a `deshacer_generacion` (saca la fila de la lista
+por completo); cualquier otro estado → el comportamiento de siempre
+(vuelve a Pendiente).
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (5: `origen_generado_
+automaticamente` en sus cuatro casos —manual, auto, Myrian Castro/
+Inquilinos, fila acumulada—, `deshacer_generacion` borra el registro y
+su instancia); `tests/test_gui_facturacion_mensual.py` (incluido en la
+suite de 105 passed de la ronda anterior). pyflakes limpio.
+
+### Inquilinos: fix del bug de duplicado + renombre a "inmueble"
+
+> "Al presionar el botón me genera un registro único los datos de un
+> inquilino solo, sumando los dos importes que tengo cargados, tiene
+> que salir uno por linea, cada uno con su importe... recordá que me
+> tiene que arreglar este bug que me dejó en la lista unificado en un
+> inquilino los dos importes."
+
+Investigado: NO reproducible desde cero (`generar_facturas` llamado dos
+veces seguidas actualiza en vez de duplicar, confirmado con un script
+aislado). La BD real adjuntada tenía dos filas `RegistroFacturacion
+Mensual` de $406.000 cada una para "Edgar Morales Huaman" (mismo CUIT)
+sin NINGUNA fila de rastreo en `InstanciaFacturacionInquilino` — origen
+exacto desconocido/no recuperable (probablemente de una build anterior
+de la función, ya superada), pero `_acumular_manuales` (agrupa por CUIT+
+Estado cuando la Relación acumula, que es el caso de "Inquilino") las
+mostraba juntas en una sola fila con el importe sumado — el síntoma
+exacto reportado.
+
+**Fix:** `generar_facturas` ahora, antes de crear una fila nueva, busca
+si existe un `RegistroFacturacionMensual` HUÉRFANO (mismo Fecha/CUIT/
+Relación='Inquilino', sin ninguna fila de `InstanciaFacturacionInquilino`
+que lo referencie) y lo "adopta" (lo actualiza y lo vincula) en vez de
+crear uno nuevo — previene que un tercer click sobre datos ya corrompidos
+sume un TERCER duplicado, y corrige el patrón hacia adelante. Las dos
+filas ya duplicadas de la clienta no se tocan automáticamente (una
+limpieza de datos reales sin confirmación explícita es demasiado
+riesgosa) — se le indica que puede borrar la de más a mano desde
+"Transferencias recibidas" → "Eliminar registro".
+
+**Renombre "local" → "inmueble"** en los tres botones/etiquetas/
+carteles de la solapa (`_DialogoConfiguracionInquilino`, tabla,
+mensajes de éxito) — ningún cambio de columna/clave interna, solo
+texto visible. "Generar facturas" ya tenía su cartel de éxito desde la
+ronda en que se creó esta solapa (confirmado, sin cambio necesario) —
+auditado de paso TODO el resto de los botones de acción del formulario
+completo (Myrian Castro/IT Expert incluidos): todos ya tenían su
+cartel, ninguno necesitó el agregado.
+
+Tests nuevos: `tests/test_facturacion_inquilinos.py` (2: adopta un
+huérfano en vez de duplicar —reproduce el caso real exacto—,
+configuraciones sobreviven a un avance de mes); `tests/test_gui_
+inquilinos.py` (1: botones/columna dicen "inmueble"). pyflakes limpio
+en `app/negocio/facturacion_inquilinos.py`/`app/gui/pantallas/
+facturacion_mensual.py` + los dos archivos de test.
+
+### Rendición IT Expert SRL: reorganización completa de layout, diálogos nuevos y ajustes de PDF
+
+Pedido más largo de la ronda, sobre la última solapa de Facturación
+mensual — varios puntos distintos, todos sobre la misma pantalla:
+
+**Layout** ("La etiqueta 'Período' ponela en negrita... abajo del
+selector de período ubicame el botón 'Exportar a PDF'. A la derecha...
+el resumen general... y a la derecha de eso el cuadro de
+previsualización... La segunda tabla ampliala para que ocupe el ancho
+de la pantalla... en la primera [tabla] deja la altura como para que
+se vean tres registros sin escrolear, y en la segunda dale el resto del
+alto"): `_armar_ui` reescrito con una fila superior de tres columnas
+(Período+negrita+Exportar a PDF / Resumen general+% / Previsualización)
+y, debajo, las dos tablas a ancho completo — `tabla_propias.
+setFixedHeight(_alto_para_filas(self.tabla_propias, 3))` (mismo helper
+ya usado en Llaves y otros conceptos, importado cross-módulo) y
+`tabla_terceros` con `stretch=1` para reclamar el resto del alto
+disponible del `QScrollArea`.
+
+**Renombres**: "Facturas de Marcelo a Ariel" → "Facturas familiares a
+IT Expert SRL" (GUI, ronda anterior) y, en esta ronda, el PDF saca sus
+propios renombres ("Facturas propias"/"Facturas de terceros") — GUI y
+PDF quedan con textos DISTINTOS a propósito, cada uno según lo que
+pidió la clienta para ese lugar puntual.
+
+**Diálogo de factura propia** (Emisor/Concepto): `combo_emisor` (antes
+texto libre) ahora lista `PersonaFamilia` con Relación "Miembro de la
+familia" (`opciones_emisor`, nueva), default "Marcelo Díaz" en un alta
+nueva. `combo_modelo_concepto` nuevo ofrece los tres modelos prefijados
++ "Texto libre" — elegir un modelo PRECARGA el texto completo (con
+"{mm-yyyy}" ya resuelto contra el período de la factura vía `texto_
+concepto_facturar`); "Texto libre" no toca lo ya escrito. Fecha default
+= último día del período (al revés del diálogo de factura de tercero,
+que usa el PRIMER día — "en este caso" período anterior, confirmado con
+la cita literal). `setMinimumWidth(560)` para que los tres modelos
+completos entren legibles.
+
+**Diálogo de factura de tercero** (columna "Detalle" + nombre de
+comprobante): campo "Detalle" nuevo (`FacturaTerceroITExpert.Detalle`,
+columna nueva — "para poner ahi lo que se está comprando") después de
+"Emisor", en el diálogo Y en la tabla — el PDF NO la incluye (pedido
+explícito: "así como está está bien"). Fecha default = PRIMER día del
+período. El comprobante subido se renombra con el formato pedido,
+"{yyyy-mm} - {Detalle} - {Emisor}{extensión real}" — `_nombre_base_
+comprobante_tercero_it_expert` nueva (`app/negocio/archivos_
+generados.py`, mismo criterio "se arriesga a un choque de nombre" ya
+aceptado para Facturas emitidas); `ruta_comprobante_tercero_it_expert`/
+`subir_comprobante_tercero_it_expert` cambian de identificar la fila
+por su Id (ya no visible en el nombre) a identificarla por Período+
+Detalle+Emisor, el mismo texto con el que se nombra el archivo.
+
+**Previsualización de PDF, bug corregido**: "no estoy pudiendo ver el
+contenido de un PDF que subí a modo prueba" — `_actualizar_preview`
+solo intentaba `QPixmap(ruta)` (nunca decodifica un PDF, Qt no lo
+soporta como imagen) y caía directo al nombre de archivo. Fix: para un
+`.pdf`, usa `_pixmap_primera_pagina_pdf` (el mismo helper ya usado por
+Archivos varios/Profesionales para miniaturas de PDF vía PyMuPDF,
+importado cross-módulo) antes de caer al nombre de archivo.
+
+**PDF, siete ajustes de formato**: título "RESUMEN {MES} {AÑO}" →
+"RESUMEN PERÍODO {MM/YYYY}" con fuente más grande (`_titulo_grande`
+nueva, mismo look que `encabezado()` pero con un tamaño propio de este
+PDF, sin tocar la constante compartida `_NIVELES`); celdas "Total" de
+las dos tablas combinadas (`SPAN`) en las primeras tres columnas,
+alineadas a la izquierda, en mayúsculas; "Costo envíos"/"Otros
+impuestos" se suman al "Resumen general" SOLO si no son cero ("lo que
+está en cero no lo incluyas"); valores del resumen ya estaban alineados
+a la derecha (confirmado, sin cambio); línea final del resumen en
+mayúsculas (ya tenía negrita/fondo/texto blanco de una ronda anterior);
+sobrescribir al regenerar el mismo período ya era el comportamiento
+(confirmado, sin cambio).
+
+Tests nuevos: `tests/test_rendicion_it_expert.py` (3: `opciones_emisor`
+trae solo "Miembro de la familia", los tres modelos tienen clave propia
++ token "{mm-yyyy}"); `tests/test_gui_rendicion_it_expert.py` (9: Emisor
+default Marcelo Díaz + fecha fin de mes en un alta nueva de factura
+propia, modelo de concepto precarga el texto resuelto, factura de
+tercero con fecha primer día del período, "Editar" precarga Detalle,
+Agregar guarda Detalle y lo muestra en la tabla, el nombre del
+comprobante subido usa Período+Detalle+Emisor, la previsualización
+muestra una miniatura real de un PDF subido —con un PDF generado de
+verdad vía reportlab, no un stub de bytes inválidos, para ejercitar de
+verdad la rama de PyMuPDF—); `tests/test_archivos_generados.py` (5: el
+nuevo esquema de nombre/búsqueda del comprobante de terceros, con y sin
+Detalle); `tests/test_pdf_rendicion_it_expert.py` (2: título nuevo +
+TOTAL combinado/sin Detalle/sin ítems en cero, costo envíos se incluye
+solo si no es cero). pyflakes limpio en los siete archivos de `app/`
+tocados (`app/gui/pantallas/facturacion_mensual.py`, `app/negocio/
+rendicion_it_expert.py`, `app/negocio/archivos_generados.py`, `app/pdf/
+rendicion_it_expert_pdf.py`, `app/gui/pantallas/imagenes.py` —solo el
+import cross-módulo de `_pixmap_primera_pagina_pdf`—) + los cuatro
+archivos de test. Captura de pantalla (Qt offscreen) del PDF generado
+confirmando título grande, TOTAL combinado en mayúsculas a la
+izquierda, y el resumen general con Costo envíos/Otros impuestos
+incluidos (no cero en el caso de prueba) y la línea final en mayúsculas
+sobre fondo naranja.
+
+### Textos del sistema: suma de los textos prefijados de Myrian Castro/Inquilinos/IT Expert
+
+> "Todos los textos prefijados que estamos trabajando en estas solapas
+> si se puede incluílos dentro de los textos de sistema para que el
+> operador los pueda editar en algún momento."
+
+Tercera sección nueva en "Textos del sistema" ("FACTURACIÓN MENSUAL
+(CASOS ESPECIALES)", `TEXTOS_FACTURACION_MENSUAL` — armada en `app.gui.
+pantallas.textos_sistema`, NO en `app.negocio.plantillas_texto`, para
+evitar un import circular: los tres módulos de negocio de estos casos
+especiales ya importan `resolver_plantilla`/`sustituir_variables` de
+ese módulo compartido para resolver cada texto en el momento de
+generarlo, así que ese módulo no puede a su vez importarlos a ellos
+para armar este listado): los tres textos de Myrian Castro (Concepto 1/
+Concepto 2/Cuadro informativo), el concepto por defecto de Inquilinos
+(ya no necesita escapar "{{mm-yyyy}}" como con `.format()` — `sustituir_
+variables` deja cualquier variable no pasada tal cual, sin tocarla), y
+los tres modelos de concepto de IT Expert (`MODELOS_CONCEPTO_FACTURA_
+PROPIA` pasa de tuplas `(etiqueta, texto)` a `(clave, etiqueta, texto)`
+para que cada modelo tenga su propia clave de "Textos del sistema").
+
+Cada uno de los tres módulos de negocio (`facturacion_myrian_castro.py`/
+`facturacion_inquilinos.py`/`rendicion_it_expert.py`) sigue guardando su
+propia constante de texto de FÁBRICA (sin cambios), pero ahora la pasa
+por `resolver_plantilla(conn, clave, DEFAULT)` antes de `sustituir_
+variables` (en vez de un `.format()` directo) — una personalización
+guardada desde "Textos del sistema" se refleja de inmediato la próxima
+vez que se calcula/precarga ese texto, sin reiniciar el sistema.
+
+Tests nuevos: `tests/test_facturacion_myrian_castro.py` (1, override se
+refleja en `calcular_datos`); `tests/test_facturacion_inquilinos.py` (1,
+override se refleja en `concepto_default`); `tests/test_gui_rendicion_
+it_expert.py` (1, override se refleja al elegir un modelo); `tests/
+test_gui_textos_sistema.py` (2: la sección nueva lista los 7 textos,
+guardar/restablecer un override desde ahí). pyflakes limpio en los
+cuatro archivos de `app/` tocados (`app/gui/pantallas/textos_sistema.
+py`, `app/negocio/facturacion_myrian_castro.py`, `app/negocio/
+facturacion_inquilinos.py`, `app/gui/pantallas/facturacion_mensual.py`)
++ los cuatro archivos de test.
+
+Suite completa de la ronda: sin regresiones nuevas más allá de los
+fallos ya documentados del sandbox/contenedor ("Fallos conocidos, del
+sandbox/contenedor y no de la app", más arriba en este archivo).
+

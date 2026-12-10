@@ -16,7 +16,7 @@ from typing import Callable
 from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
-from app.negocio.formato import formatear_moneda, mes_texto
+from app.negocio.formato import formatear_moneda
 from app.negocio.rendicion_it_expert import ResumenITExpert
 from app.pdf.estilos import (
     COLOR_NIVEL_1,
@@ -70,6 +70,9 @@ def _fila_propia(fila) -> list[str]:
 
 
 def _fila_tercero(fila) -> list[str]:
+    # Pedido explícito de la clienta: "No incluyas en el PDF el campo
+    # 'Detalle', asi como está está bien" — Detalle vive en la pantalla/
+    # nombre del comprobante subido, nunca en esta fila.
     return [
         _fecha_sin_ceros(fila["Fecha"]), fila["Comprobante"] or "", fila["Emisor"] or "",
         formatear_moneda(fila["TotalFacturado"]), _monto_o_vacio(fila["IVA"]),
@@ -80,6 +83,7 @@ def _fila_tercero(fila) -> list[str]:
 
 
 def _estilo_tabla(cantidad_filas: int) -> TableStyle:
+    fila_total = cantidad_filas - 1
     return TableStyle([
         ("FONTNAME", (0, 0), (-1, 0), FUENTE_NEGRITA), ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, "#000000"),
@@ -87,8 +91,14 @@ def _estilo_tabla(cantidad_filas: int) -> TableStyle:
         ("ALIGN", (0, 0), (-1, 0), "CENTER"),
         ("ALIGN", (_COL_FECHA, 1), (_COL_FECHA, -1), "CENTER"),
         ("ALIGN", (_COL_MONTO_DESDE, 1), (-1, -1), "RIGHT"),
-        ("FONTNAME", (0, cantidad_filas - 1), (-1, cantidad_filas - 1), FUENTE_NEGRITA),
-        ("BACKGROUND", (0, cantidad_filas - 1), (-1, cantidad_filas - 1), "#DCE6F1"),
+        ("FONTNAME", (0, fila_total), (-1, fila_total), FUENTE_NEGRITA),
+        ("BACKGROUND", (0, fila_total), (-1, fila_total), "#DCE6F1"),
+        # Pedido explícito de la clienta: "Combiná las celdas de donde
+        # dice 'Total' en las dos tablas, que agarre las tres primeras
+        # columnas y que esté alineado a la izquierda. Texto en
+        # mayúsculas."
+        ("SPAN", (0, fila_total), (2, fila_total)),
+        ("ALIGN", (0, fila_total), (2, fila_total), "LEFT"),
     ])
 
 
@@ -109,6 +119,22 @@ def _fila_resumen(etiqueta: str, monto: float, *, negrita: bool = False) -> list
     return [Paragraph(etiqueta, estilo_izq), Paragraph(formatear_moneda(monto), estilo_der)]
 
 
+def _titulo_grande(texto: str, ancho: float) -> Table:
+    """Pedido explícito de la clienta: "La etiqueta del título 'RESUMEN
+    NOVIEMBRE' pasala a 'RESUMEN PERÍODO {MM/YYYY}', con fuente mas
+    grande" — mismo look que `encabezado(1, ...)` (barra de color,
+    texto blanco negrita itálica centrado) pero con un tamaño mayor al
+    nivel 1 compartido (`_NIVELES`), sin tocar esa constante — es un
+    pedido puntual de este PDF, no un cambio de alcance general."""
+    tabla = Table([[texto]], colWidths=[ancho], rowHeights=[1.3 * cm])
+    tabla.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), COLOR_NIVEL_1), ("TEXTCOLOR", (0, 0), (-1, -1), "#FFFFFF"),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-BoldOblique"), ("FONTSIZE", (0, 0), (-1, -1), 16),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    return tabla
+
+
 def generar_pdf_rendicion_it_expert(
     periodo: str, facturas_propias: list, facturas_terceros: list, resumen: ResumenITExpert, directorio: str,
 ) -> str:
@@ -116,30 +142,33 @@ def generar_pdf_rendicion_it_expert(
     pantalla los pasa tal cual los tiene en pantalla en ese momento) y
     devuelve la ruta completa. Sobrescribe cualquier archivo ya
     generado con el mismo nombre, mismo criterio que el resto de los
-    documentos únicos del sistema."""
+    documentos únicos del sistema ("Si genero un PDF sobre uno período
+    que ya se generó antes que lo sobrescriba")."""
     anio, mes = (int(p) for p in periodo.split("-"))
-    titulo = f"RESUMEN {mes_texto(mes).upper()} {anio}"
+    titulo = f"RESUMEN PERÍODO {mes:02d}/{anio}"
     cantidad_filas = (len(facturas_propias) + 2) + (len(facturas_terceros) + 2) + 8
     altura = (3 * cm + cantidad_filas * _ALTO_FILA) * 1.3
 
     def _construir_story(ancho: float) -> list:
-        story = [encabezado(1, titulo, ancho), Spacer(1, 10)]
+        story = [_titulo_grande(titulo, ancho), Spacer(1, 10)]
 
         totales_propias = [
-            "", "", "Total", formatear_moneda(resumen.total_facturas_propias), "", "", "", "", "", "",
+            "TOTAL", "", "", formatear_moneda(resumen.total_facturas_propias), "", "", "", "", "", "",
         ]
-        story += _tabla("Facturas de Marcelo a Ariel", facturas_propias, _fila_propia, totales_propias, ancho)
+        # Pedido explícito de la clienta: "Etiqueta 'Facturas de Marcelo
+        # a Ariel' cambialo a 'Facturas propias'".
+        story += _tabla("Facturas propias", facturas_propias, _fila_propia, totales_propias, ancho)
 
         totales_terceros = [
-            "", "", "Total", formatear_moneda(resumen.total_facturado_terceros), formatear_moneda(resumen.total_iva),
-            formatear_moneda(resumen.total_percepcion_iva), formatear_moneda(resumen.total_perc_ib_pcia),
-            formatear_moneda(resumen.total_perc_ib_caba), formatear_moneda(resumen.total_costo_envios),
-            formatear_moneda(resumen.total_otros_impuestos),
+            "TOTAL", "", "", formatear_moneda(resumen.total_facturado_terceros),
+            formatear_moneda(resumen.total_iva), formatear_moneda(resumen.total_percepcion_iva),
+            formatear_moneda(resumen.total_perc_ib_pcia), formatear_moneda(resumen.total_perc_ib_caba),
+            formatear_moneda(resumen.total_costo_envios), formatear_moneda(resumen.total_otros_impuestos),
         ]
-        story += _tabla(
-            "Facturas por compras varias hechas por Marcelo", facturas_terceros, _fila_tercero,
-            totales_terceros, ancho,
-        )
+        # Pedido explícito de la clienta: "Etiqueta 'Facturas por
+        # compras varias hechas por Marcelo' cambiala a 'Facturas de
+        # terceros'".
+        story += _tabla("Facturas de terceros", facturas_terceros, _fila_tercero, totales_terceros, ancho)
 
         story.append(encabezado(2, "RESUMEN GENERAL", ancho))
         story.append(Spacer(1, 6))
@@ -151,8 +180,24 @@ def generar_pdf_rendicion_it_expert(
             _fila_resumen("Total percepciones de IB Provincia en compras varias en general",
                           resumen.total_perc_ib_pcia),
             _fila_resumen("Total percepciones de IB CABA en compras varias en general", resumen.total_perc_ib_caba),
-            _fila_resumen("Subtotal items anteriores", resumen.subtotal, negrita=True),
         ]
+        # Pedido explícito de la clienta: "En la cuenta agregame si hace
+        # falta obvio, es decir si no está en cero, los Items 'Costo
+        # envíos' y 'Otros impuestos'. Lo que está en cero no lo
+        # incluyas en la cuenta."
+        if resumen.total_costo_envios:
+            filas_resumen.append(
+                _fila_resumen("Total costo envíos en compras varias en general", resumen.total_costo_envios)
+            )
+        if resumen.total_otros_impuestos:
+            filas_resumen.append(
+                _fila_resumen("Total otros impuestos en compras varias en general", resumen.total_otros_impuestos)
+            )
+        # Pedido explícito de la clienta: "La linea de abajo del final
+        # de la cuenta pasala a mayúsculas, en negrita y fuente blanca"
+        # — negrita/blanco ya los daba el estilo de la fila (abajo);
+        # falta solo el texto en mayúsculas.
+        filas_resumen.append(_fila_resumen("SUBTOTAL ITEMS ANTERIORES", resumen.subtotal, negrita=True))
         tabla_resumen = Table(filas_resumen, colWidths=[ancho * 0.75, ancho * 0.25])
         tabla_resumen.setStyle(TableStyle([
             ("ALIGN", (1, 0), (1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),

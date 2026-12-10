@@ -828,3 +828,32 @@ def test_f5_reafirma_el_maximizado_ademas_del_reiniciar_propio_del_panel(qtbot, 
 
     assert llamadas_panel == [True]
     assert llamadas_maximizado == ["normal", "maximizar", "normal", "maximizar"]
+
+
+def test_ventana_principal_oculta_las_solapas_marcadas_inactivas(qtbot, conn):
+    """Integración completa: una solapa marcada inactiva en "Secciones
+    activas" (`SolapaActiva`) no tiene que aparecer en el `QTabWidget`
+    real de su Seccion al construir `VentanaPrincipal` — mismo alcance
+    que una Seccion entera oculta (ningún atajo F-key la vuelve a
+    encontrar)."""
+    from app.negocio.secciones_activas import asegurar_solapas_activas, establecer_solapa_activa
+
+    class _PantallaConSolapas(QWidget):
+        def __init__(self, conn):
+            super().__init__()
+            self.pestanas = QTabWidget()
+            self.pestanas.addTab(QWidget(), "Uno")
+            self.pestanas.addTab(QWidget(), "Dos")
+            layout = QVBoxLayout(self)
+            layout.addWidget(self.pestanas)
+
+    asegurar_solapas_activas(conn, "Con solapas", "X", ["Uno", "Dos"])
+    establecer_solapa_activa(conn, "Con solapas", "X", "Dos", False)
+    secciones = [Seccion("Con solapas", _PantallaConSolapas, categoria="X")]
+
+    ventana = VentanaPrincipal(conn, secciones)
+    qtbot.addWidget(ventana)
+
+    widget = ventana._pila.widget(1)
+    textos = [widget.pestanas.tabText(i) for i in range(widget.pestanas.count())]
+    assert textos == ["Uno"]

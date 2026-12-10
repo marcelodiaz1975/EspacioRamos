@@ -34,6 +34,7 @@ from app.gui.widgets.planilla_flotante import PlanillaFlotante
 from app.negocio.avance_mes import puede_avanzarse_mes
 from app.negocio.dias import periodo_actual
 from app.negocio.plantillas_texto import resolver_plantilla
+from app.negocio.secciones_activas import solapas_inactivas
 from app.negocio.seguridad import nivel_alcanza
 from app.version import NOMBRE_PROGRAMA, NOMBRE_Y_VERSION
 
@@ -67,6 +68,30 @@ class Seccion:
 
 _INDICE_PILA = Qt.ItemDataRole.UserRole
 _CATEGORIA_SEPARADOR = Qt.ItemDataRole.UserRole + 1
+
+
+def _ocultar_solapas_inactivas(conn: sqlite3.Connection, widget: QWidget, seccion: Seccion) -> None:
+    """Pedido explícito de la clienta ("Secciones activas", segunda
+    vuelta): "me gustaría tener el control de solapas por solapas para
+    habilitar y deshabilitar... al pinchar en el nombre del formulario
+    que despligue todas las solapas... y que con un check... poder
+    realizar esa acción" — le saca a `widget` (recién construido por
+    `seccion.fabrica(conn)`) cualquier solapa marcada inactiva desde esa
+    pantalla (`app.gui.pantallas.configuracion._PanelSeccionesActivas`).
+    Mismo momento/alcance que ocultar una Seccion entera: ningún atajo
+    F-key ni "ir_a_solapa" la vuelve a encontrar (ya fallan en silencio
+    si el texto pedido no está, sin romper). `findChild` alcanza aunque
+    el `QTabWidget` esté en un layout intermedio, mismo criterio que
+    `_panel_mas_interno`/`ir_a_solapa`."""
+    inactivas = solapas_inactivas(conn, seccion.nombre, seccion.categoria)
+    if not inactivas or widget is None:
+        return
+    pestanas = widget if isinstance(widget, QTabWidget) else widget.findChild(QTabWidget)
+    if pestanas is None:
+        return
+    for indice in range(pestanas.count() - 1, -1, -1):
+        if pestanas.tabText(indice) in inactivas:
+            pestanas.removeTab(indice)
 
 
 class VentanaPrincipal(QMainWindow):
@@ -164,6 +189,7 @@ class VentanaPrincipal(QMainWindow):
 
             indice_pila = self._pila.count()
             widget = seccion.fabrica(conn)
+            _ocultar_solapas_inactivas(conn, widget, seccion)
             self._pila.addWidget(widget)
             self._seccion_por_indice_pila[indice_pila] = seccion
 

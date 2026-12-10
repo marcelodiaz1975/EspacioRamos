@@ -52,6 +52,47 @@ def obtener_configuracion(conn: sqlite3.Connection) -> sqlite3.Row:
     ).fetchone()
 
 
+def opciones_emisor(conn: sqlite3.Connection) -> list[str]:
+    """Pedido explícito de la clienta sobre el diálogo de "Facturas
+    propias": "que sea una lista desplegable de las personas que
+    figuran en la relación 'Miembro de la familia'" — nombres de
+    `PersonaFamilia` con esa Relación exacta (catálogo "Familia y
+    personas relacionadas")."""
+    filas = conn.execute(
+        "SELECT Nombre FROM PersonaFamilia WHERE Relacion = 'Miembro de la familia' ORDER BY Nombre"
+    ).fetchall()
+    return [f["Nombre"] for f in filas]
+
+
+# Pedido explícito de la clienta sobre el diálogo de "Facturas propias":
+# "que en el cuadro de diálogo me deje elegir en alguno de los tres
+# modelos de conceptos prefijados mas uno de texto libre" — los tres
+# modelos, con el token "{mm-yyyy}" resuelto contra el período de la
+# factura al elegirlos (ver `_PanelRendicionITExpert`/`_DialogoFactura
+# PropiaITExpert` en la GUI). Cada tupla es (clave, etiqueta, texto de
+# FÁBRICA) — la clave es la que usa `resolver_plantilla` (ronda de
+# "Textos del sistema": "Todos los textos prefijados... que el operador
+# los pueda editar"; el registro de estas tres claves para esa pantalla
+# vive en `app.gui.pantallas.textos_sistema`, no acá, para no crear un
+# import circular con `app.negocio.plantillas_texto`).
+MODELOS_CONCEPTO_FACTURA_PROPIA = (
+    (
+        "it_expert_concepto_modelo_1", "Modelo 1: adelanto a cuenta (CABA)",
+        "Servicios informáticos prestados por período {mm-yyyy}, adelanto a cuenta liquidación final ( CABA ).",
+    ),
+    (
+        "it_expert_concepto_modelo_2", "Modelo 2: 60 días (CABA)",
+        "Servicios informáticos prestados por período {mm-yyyy}, pagadero en efectivo, transferencia o parte y "
+        "parte dentro de un plazo de 60 días a partir de la fecha de emisión de la factura ( CABA ).",
+    ),
+    (
+        "it_expert_concepto_modelo_3", "Modelo 3: 60 días (PBA)",
+        "Servicios informáticos prestados por período {mm-yyyy}, pagadero en efectivo, transferencia o parte y "
+        "parte dentro de un plazo de 60 días a partir de la fecha de emisión de la factura ( PBA ).",
+    ),
+)
+
+
 def guardar_configuracion(conn: sqlite3.Connection, **cambios) -> None:
     obtener_configuracion(conn)
     columnas = ", ".join(f"{columna} = ?" for columna in cambios)
@@ -114,16 +155,16 @@ def listar_facturas_terceros(conn: sqlite3.Connection, periodo: str) -> list[sql
 
 def agregar_factura_tercero(
     conn: sqlite3.Connection, periodo: str, *, fecha: str | None, comprobante: str | None, emisor: str | None,
-    total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float, perc_ib_caba: float,
-    costo_envios: float, otros_impuestos: float,
+    detalle: str | None, total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float,
+    perc_ib_caba: float, costo_envios: float, otros_impuestos: float,
 ) -> int:
     cursor = conn.execute(
         "INSERT INTO FacturaTerceroITExpert "
-        "(Periodo, Fecha, Comprobante, Emisor, TotalFacturado, IVA, PercepcionIVA, PercIBPcia, PercIBCABA, "
-        "CostoEnvios, OtrosImpuestos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(Periodo, Fecha, Comprobante, Emisor, Detalle, TotalFacturado, IVA, PercepcionIVA, PercIBPcia, "
+        "PercIBCABA, CostoEnvios, OtrosImpuestos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            periodo, fecha, comprobante, emisor, total_facturado, iva, percepcion_iva, perc_ib_pcia, perc_ib_caba,
-            costo_envios, otros_impuestos,
+            periodo, fecha, comprobante, emisor, detalle, total_facturado, iva, percepcion_iva, perc_ib_pcia,
+            perc_ib_caba, costo_envios, otros_impuestos,
         ),
     )
     conn.commit()
@@ -132,15 +173,15 @@ def agregar_factura_tercero(
 
 def editar_factura_tercero(
     conn: sqlite3.Connection, id_factura: int, *, fecha: str | None, comprobante: str | None, emisor: str | None,
-    total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float, perc_ib_caba: float,
-    costo_envios: float, otros_impuestos: float,
+    detalle: str | None, total_facturado: float, iva: float, percepcion_iva: float, perc_ib_pcia: float,
+    perc_ib_caba: float, costo_envios: float, otros_impuestos: float,
 ) -> None:
     conn.execute(
-        "UPDATE FacturaTerceroITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, TotalFacturado = ?, IVA = ?, "
-        "PercepcionIVA = ?, PercIBPcia = ?, PercIBCABA = ?, CostoEnvios = ?, OtrosImpuestos = ? "
-        "WHERE IdFacturaTerceroITExpert = ?",
+        "UPDATE FacturaTerceroITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, Detalle = ?, "
+        "TotalFacturado = ?, IVA = ?, PercepcionIVA = ?, PercIBPcia = ?, PercIBCABA = ?, CostoEnvios = ?, "
+        "OtrosImpuestos = ? WHERE IdFacturaTerceroITExpert = ?",
         (
-            fecha, comprobante, emisor, total_facturado, iva, percepcion_iva, perc_ib_pcia, perc_ib_caba,
+            fecha, comprobante, emisor, detalle, total_facturado, iva, percepcion_iva, perc_ib_pcia, perc_ib_caba,
             costo_envios, otros_impuestos, id_factura,
         ),
     )

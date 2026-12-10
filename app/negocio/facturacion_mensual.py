@@ -536,6 +536,58 @@ def deshacer(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int]) -> N
         repo.actualizar(id_uno, Estado="Pendiente", MotivoArchivado=None)
 
 
+# Tablas de instancia de los dos casos especiales que generan un
+# `RegistroFacturacionMensual` ("manual" para "Facturas para emitir") en
+# vez de una `InstanciaFacturacionMensual` propia — `origen_generado_
+# automaticamente`/`deshacer_generacion` necesitan reconocerlas para
+# poder "ungenerar" ese tipo de fila también.
+_TABLAS_INSTANCIA_CASO_ESPECIAL = ("InstanciaFacturacionMyrianCastro", "InstanciaFacturacionInquilino")
+
+
+def origen_generado_automaticamente(conn: sqlite3.Connection, fila: FilaFacturacion) -> bool:
+    """Pedido explícito de la clienta sobre el botón "Deshacer", a
+    propósito de "Generar facturas" de Myrian Castro/Inquilinos: "tendría
+    dos funciones, deshace cuando se pone el ítem en la lista, y revierte
+    el estado cuando se baja como facturado o archivado" — esto decide
+    si una fila Pendiente (donde `deshacer()` normal no tiene nada que
+    revertir, ya está en Pendiente) puede en cambio "ungenerarse" del
+    todo con `deshacer_generacion`.
+
+    Alcance a propósito acotado a Myrian Castro/Inquilinos (fila
+    "manual" de un ÚNICO movimiento — no acumulada — rastreada por su
+    propia tabla de instancia): una fila "auto" (`InstanciaFacturacionMensual`,
+    el listado general de Profesionales/PersonaFamilia con "Incluir
+    listado de facturación") vuelve a generarse sola en el próximo
+    refresco de la pantalla (`generar_instancias_facturacion` corre en
+    cada `actualizar()`, sin condición), así que "ungenerarla" no
+    tendría ningún efecto visible — y una transferencia cargada a mano
+    de verdad en "Transferencias recibidas" sigue sin esta opción, para
+    eso ya está "Eliminar registro" en esa otra solapa."""
+    if fila.tipo != "manual" or isinstance(fila.id, list):
+        return False
+    for tabla in _TABLAS_INSTANCIA_CASO_ESPECIAL:
+        if conn.execute(
+            f"SELECT 1 FROM {tabla} WHERE IdRegistroFacturacion = ?", (fila.id,)  # noqa: S608 (tabla fija)
+        ).fetchone():
+            return True
+    return False
+
+
+def deshacer_generacion(conn: sqlite3.Connection, id_fila: int) -> None:
+    """Pedido explícito de la clienta: "deshace cuando se pone el ítem en
+    la lista... mueve el ítem de nivel de acuerdo a donde esté parado" —
+    a diferencia de `deshacer()` (que vuelve a poner en Pendiente algo ya
+    bajado), esto elimina por completo una fila "manual" que YA está
+    Pendiente porque fue generada por "Generar facturas" de Myrian
+    Castro/Inquilinos (ver `origen_generado_automaticamente`) — la
+    próxima vez que se clickee "Generar facturas" para ese período, el
+    mismo mecanismo la vuelve a crear desde cero."""
+    for tabla in _TABLAS_INSTANCIA_CASO_ESPECIAL:
+        conn.execute(f"DELETE FROM {tabla} WHERE IdRegistroFacturacion = ?", (id_fila,))  # noqa: S608
+    obtener_repositorio(conn, "RegistroFacturacionMensual").eliminar(id_fila)
+    conn.commit()
+
+
 def invalidar_y_acumular_total_cf(conn: sqlite3.Connection, id_fila: int | list[int], periodo: str) -> None:
     """Pedido explícito de la clienta, botón "X" de "Facturas para
     emitir" (entre "Archivar" y "↩" Deshacer): "Ese botón archiva el

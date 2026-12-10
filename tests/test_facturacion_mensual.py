@@ -12,6 +12,7 @@ from app.negocio.facturacion_mensual import (
     clave_orden_facturas_para_emitir,
     cuit_sin_guiones,
     deshacer,
+    deshacer_generacion,
     duplicar_registro_manual,
     editar_registro_facturacion,
     facturar,
@@ -21,6 +22,7 @@ from app.negocio.facturacion_mensual import (
     listar_facturacion,
     nivel_color_facturas_para_emitir,
     nombre_profesional_facturacion,
+    origen_generado_automaticamente,
     texto_concepto_facturar,
 )
 from app.repositorio.registro import obtener_repositorio
@@ -285,6 +287,99 @@ def test_deshacer_registro_manual_vuelve_a_pendiente_y_borra_el_motivo(conn):
     registro = obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)
     assert registro["Estado"] == "Pendiente"
     assert registro["MotivoArchivado"] is None
+
+
+def test_origen_generado_automaticamente_false_para_una_transferencia_manual(conn):
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-10", NombreCompleto="Juan Pérez", Importe=1000,
+    )
+    fila = fila_facturacion_manual(conn, id_registro)
+    assert not origen_generado_automaticamente(conn, fila)
+
+
+def test_origen_generado_automaticamente_false_para_instancia_auto(conn):
+    """Una fila "auto" (listado general) vuelve a generarse sola en el
+    próximo refresco, así que no entra en este mecanismo (ver docstring
+    de `origen_generado_automaticamente`)."""
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    generar_instancias_facturacion(conn, periodo)
+    filas = listar_facturacion(conn, periodo)
+    fila_auto = next(f for f in filas if f.tipo == "auto")
+    assert not origen_generado_automaticamente(conn, fila_auto)
+
+
+def test_origen_generado_automaticamente_true_para_fila_de_myrian_castro_o_inquilinos(conn):
+    """Caso real: un registro creado por "Generar facturas" de Myrian
+    Castro o Inquilinos queda rastreado por su propia tabla de
+    instancia — `origen_generado_automaticamente` tiene que reconocerlo
+    sin importar de cuál de las dos venga."""
+    id_registro_myrian = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", Importe=60000, Estado="Pendiente",
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES (?, ?, ?)",
+        ("2026-11", 1, id_registro_myrian),
+    )
+    id_registro_inquilino = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-30", NombreCompleto="Edgar Morales Huaman", Importe=406000, Estado="Pendiente",
+    )
+    id_inmueble = obtener_repositorio(conn, "InmueblePersonal").crear(Direccion="Thames 706")
+    id_config_inquilino = conn.execute(
+        "INSERT INTO ConfiguracionInquilino (IdInmueble, Importe) VALUES (?, ?)", (id_inmueble, 406000),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionInquilino (Periodo, IdConfiguracionInquilino, IdRegistroFacturacion) "
+        "VALUES (?, ?, ?)",
+        ("2026-11", id_config_inquilino, id_registro_inquilino),
+    )
+    conn.commit()
+    fila_myrian = fila_facturacion_manual(conn, id_registro_myrian)
+    fila_inquilino = fila_facturacion_manual(conn, id_registro_inquilino)
+    assert origen_generado_automaticamente(conn, fila_myrian)
+    assert origen_generado_automaticamente(conn, fila_inquilino)
+
+
+def test_origen_generado_automaticamente_false_para_fila_acumulada(conn):
+    """Una fila acumulada (`id` es una lista) queda afuera a propósito —
+    no tiene sentido "ungenerar" un grupo de movimientos distintos."""
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-30", NombreCompleto="x", Importe=1, Estado="Pendiente",
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 1, ?)",
+        (id_registro,),
+    )
+    conn.commit()
+    fila = fila_facturacion_manual(conn, id_registro)
+    fila.id = [id_registro, 9999]
+    assert not origen_generado_automaticamente(conn, fila)
+
+
+def test_deshacer_generacion_elimina_el_registro_y_su_instancia(conn):
+    """Caso real pedido por la clienta: Deshacer sobre una fila Pendiente
+    generada por Myrian Castro/Inquilinos la elimina del todo."""
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", Importe=60000, Estado="Pendiente",
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 1, ?)",
+        (id_registro,),
+    )
+    conn.commit()
+
+    deshacer_generacion(conn, id_registro)
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro) is None
+    instancias = conn.execute(
+        "SELECT * FROM InstanciaFacturacionMyrianCastro WHERE IdRegistroFacturacion = ?", (id_registro,)
+    ).fetchall()
+    assert instancias == []
 
 
 def test_facturar_archivar_deshacer_instancia_automatica(conn):

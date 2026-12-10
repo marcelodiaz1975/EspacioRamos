@@ -256,7 +256,10 @@ LISTAS_EDITABLES = {
     "MedioPago": [
         "Sobre en buzón", "Dinero en mano", "Celeste - Transferencia a cta propia", "Marcelo - Transferencia a cta propia",
     ],
-    "CuentaReceptora": ["Celeste - CA Banco Macro", "Marcelo - CA Banco Hipotecario", "Marcelo - CA Banco Patagonia"],
+    "CuentaReceptora": [
+        "Celeste - CA Banco Macro", "Marcelo - CA Banco Hipotecario", "Marcelo - CA Banco Patagonia",
+        "Marcelo - CA Banco Provincia",
+    ],
     "TipoFechaEspecial": ["Feriado nacional", "Día no laborable", "Paro general", "Paro de transporte",
                           "Asueto extraordinario", "Puente turístico"],
     "RolResponsable": ["Administrador principal", "Administrador", "Administrativo", "Mantenimiento general",

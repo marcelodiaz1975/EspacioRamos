@@ -1024,6 +1024,26 @@ CREATE TABLE IF NOT EXISTS SeccionActiva (
     PRIMARY KEY (NombreSeccion, Categoria)
 );
 
+-- 3.34.2 SolapaActiva (pedido explícito de la clienta sobre "Secciones
+-- activas": "me gustaría tener el control de solapas por solapas para
+-- habilitar y deshabilitar... al pinchar en el nombre del formulario
+-- que despliegue todas las solapas que hay en el formulario y que con
+-- un check... poder realizar esa acción") — mismo criterio que
+-- `SeccionActiva` (clave con Categoria, no solo NombreSeccion), más
+-- `NombreSolapa` (el texto de la pestaña real, `QTabWidget.tabText`).
+-- A diferencia de `SeccionActiva` (cuyos nombres se conocen todos de
+-- antemano, sin construir ninguna pantalla), los nombres de solapa solo
+-- se conocen construyendo la pantalla de esa Seccion — se descubren
+-- recién al desplegar esa fila en la GUI (`asegurar_solapas_activas`,
+-- llamada una sola vez por Seccion, la primera vez que se expande).
+CREATE TABLE IF NOT EXISTS SolapaActiva (
+    NombreSeccion TEXT NOT NULL,
+    Categoria TEXT NOT NULL,
+    NombreSolapa TEXT NOT NULL,
+    Activa INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (NombreSeccion, Categoria, NombreSolapa)
+);
+
 -- 3.35 InmueblePersonal / Rodado / PersonaFamilia (módulo extendido ME1 -
 -- "Control de pagos": catálogos livianos para que "Afectación" (ver
 -- ConceptoControlPago) pueda apuntar a algo que NO es del espacio -
@@ -1237,11 +1257,18 @@ CREATE TABLE IF NOT EXISTS AnchoColumnaPlanilla (
 -- distintos checks... por si la forma de hacer la cuenta va
 -- cambiando"): a qué Profesional aplica, qué día de la semana se
 -- cuenta en el período (default Lunes), el multiplicador del primer
--- concepto (default 12), el valor hora independiente que se factura,
--- el Consultorio de referencia para el cuadro informativo, el
--- multiplicador de ESE cuadro (default 4, las horas reales que tiene
--- reservadas ese día) y el % de descuento que se le aplica (default
--- 18), más la Cuenta receptora de las dos facturas que genera.
+-- concepto (default 12, "cantidad de horas por día a facturar"), el
+-- valor hora independiente que se factura, el Consultorio de referencia
+-- para el cuadro informativo y el multiplicador de ESE cuadro (default
+-- 4, las horas reales que tiene reservadas ese día), más la Cuenta
+-- receptora de las dos facturas que genera. El % de descuento del
+-- cuadro informativo YA NO es un campo configurable acá (quitado a
+-- pedido explícito de la clienta: "El porcentaje lo trae solo de la
+-- liquidación a la que hace referencia el período seleccionado, eso va
+-- cambiando si hay cambio en la cantidad de horas que reserva la
+-- profesional") — se calcula en vivo contra la liquidación real de ese
+-- profesional/período (`app.negocio.facturacion_myrian_castro.
+-- _porcentaje_descuento_vigente`).
 CREATE TABLE IF NOT EXISTS ConfiguracionMyrianCastro (
     IdConfiguracionMyrianCastro INTEGER PRIMARY KEY CHECK (IdConfiguracionMyrianCastro = 1),
     IdProfesional INTEGER REFERENCES Profesional(IdProfesional),
@@ -1250,7 +1277,6 @@ CREATE TABLE IF NOT EXISTS ConfiguracionMyrianCastro (
     ValorHoraFactura REAL NOT NULL DEFAULT 0,
     IdConsultorioReferencia INTEGER REFERENCES Consultorio(IdConsultorio),
     MultiplicadorCuadroInformativo REAL NOT NULL DEFAULT 4,
-    PorcentajeDescuentoCuadroInformativo REAL NOT NULL DEFAULT 18,
     CuentaReceptora TEXT
 );
 
@@ -1353,6 +1379,11 @@ CREATE TABLE IF NOT EXISTS FacturaTerceroITExpert (
     Fecha TEXT,
     Comprobante TEXT,
     Emisor TEXT,
+    -- Pedido explícito de la clienta: "agregame luego del 'Emisor' una
+    -- columna que diga 'Detalle' como para poner ahi lo que se está
+    -- comprando" — solo en la pantalla/comprobante subido, nunca en el
+    -- PDF (el modelo adjuntado no tiene esta columna).
+    Detalle TEXT,
     TotalFacturado REAL NOT NULL DEFAULT 0,
     IVA REAL NOT NULL DEFAULT 0,
     PercepcionIVA REAL NOT NULL DEFAULT 0,

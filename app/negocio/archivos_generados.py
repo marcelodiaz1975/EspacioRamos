@@ -1105,40 +1105,51 @@ def carpeta_rendicion_it_expert(conn: sqlite3.Connection, periodo: str) -> Path:
     return carpeta
 
 
+def _nombre_base_comprobante_tercero_it_expert(periodo: str, detalle: str | None, emisor: str | None) -> str:
+    """Pedido explícito de la clienta: "Al subir el comprobante, que le
+    cambie el nombre al archivo, que tenga este formato 'yyyy-mm -
+    {Detalle} - {Emisor}.PDF'" — igual que `_nombre_base_factura_
+    emitida`, se arriesga a que dos filas con el mismo Detalle+Emisor
+    en el mismo período compartan nombre (mismo criterio ya aceptado en
+    ese otro caso: "dos conceptos pueden compartir Nombre")."""
+    partes = [periodo] + [parte for parte in (detalle, emisor) if parte]
+    texto = " - ".join(partes)
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
 def ruta_comprobante_tercero_it_expert(
-    conn: sqlite3.Connection, periodo: str, id_factura_tercero: int,
+    conn: sqlite3.Connection, periodo: str, detalle: str | None, emisor: str | None,
 ) -> Path | None:
     """El comprobante ya subido para esta fila de "facturas de
-    terceros" (identificada por su propio Id — a diferencia de
-    `ruta_factura_emitida`, acá Nombre+CUIT no alcanza para identificar
-    la fila: el mismo Emisor puede repetirse varias veces en el mismo
-    período, ej. "Solbris SRL" en el modelo de la clienta), o `None` si
-    todavía no se subió ninguno. No persiste en la base, se resuelve
-    siempre escaneando la carpeta (mismo criterio que el resto de los
-    comprobantes del sistema). Nunca falla ni crea ninguna carpeta de
-    la nada."""
+    terceros" (identificada por Período+Detalle+Emisor, el mismo texto
+    con el que se nombra el archivo — ver `_nombre_base_comprobante_
+    tercero_it_expert`), o `None` si todavía no se subió ninguno. No
+    persiste en la base, se resuelve siempre escaneando la carpeta
+    (mismo criterio que el resto de los comprobantes del sistema).
+    Nunca falla ni crea ninguna carpeta de la nada."""
     base = carpeta_base(conn)
     if base is None:
         return None
     carpeta = base / SUBCARPETA_MODULO_PERSONAL / "Rendición IT Expert SRL" / periodo.split("-")[0] / periodo
     if not carpeta.is_dir():
         return None
-    prefijo = str(id_factura_tercero)
+    prefijo = _nombre_base_comprobante_tercero_it_expert(periodo, detalle, emisor)
     return next((a for a in carpeta.iterdir() if a.is_file() and a.stem == prefijo), None)
 
 
 def subir_comprobante_tercero_it_expert(
-    conn: sqlite3.Connection, periodo: str, id_factura_tercero: int, ruta_origen: Path,
+    conn: sqlite3.Connection, periodo: str, detalle: str | None, emisor: str | None, ruta_origen: Path,
 ) -> Path:
     """Sube/reemplaza el comprobante de una fila de "facturas de
     terceros" — un único archivo por fila (mismo criterio que Factura
     maestra/Facturas emitidas: subir uno nuevo borra el anterior antes
     de mover el nuevo)."""
-    anterior = ruta_comprobante_tercero_it_expert(conn, periodo, id_factura_tercero)
+    anterior = ruta_comprobante_tercero_it_expert(conn, periodo, detalle, emisor)
     if anterior is not None:
         anterior.unlink()
     carpeta = carpeta_rendicion_it_expert(conn, periodo)
-    destino = carpeta / f"{id_factura_tercero}{ruta_origen.suffix}"
+    prefijo = _nombre_base_comprobante_tercero_it_expert(periodo, detalle, emisor)
+    destino = carpeta / f"{prefijo}{ruta_origen.suffix}"
     shutil.move(str(ruta_origen), str(destino))
     return destino
 
