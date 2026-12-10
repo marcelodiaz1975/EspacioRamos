@@ -27,15 +27,16 @@ def _sin_dialogos_modales(monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
 
 
-def test_pantalla_tiene_dos_solapas_en_el_orden_esperado(qtbot, conn):
+def test_pantalla_tiene_las_solapas_en_el_orden_esperado(qtbot, conn):
     """Pedido explícito de la clienta: "Le cambiamos el nombre a
     'Facturas para emitir', y la ponemos en primer lugar en el
     formulario" + "Cambiale el nombre a la solapa, que diga
-    'Transferencias recibidas'"."""
+    'Transferencias recibidas'". "Myrian Castro" se agrega después,
+    como tercera solapa (caso especial de esta ronda)."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
-        "Facturas para emitir", "Transferencias recibidas",
+        "Facturas para emitir", "Transferencias recibidas", "Myrian Castro",
     ]
 
 

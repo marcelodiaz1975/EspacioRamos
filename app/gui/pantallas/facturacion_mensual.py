@@ -46,14 +46,18 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -73,13 +77,22 @@ from app.gui.estilos import (
 )
 from app.gui.pantallas.novedades import _titulo_campo
 from app.gui.pantallas.pagos import _SpinMonto
+from app.gui.pantallas.reservas import _opciones_profesional
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
 from app.gui.widgets.foco import instalar_enter_avanza_foco
 from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.resumen_saldo import item_monto
-from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional
+from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
 from app.negocio.dias import fecha_actual, periodo_actual, periodo_anterior
 from app.negocio.archivos_generados import carpeta_facturacion_mensual, subir_factura_emitida
+from app.negocio.facturacion_myrian_castro import (
+    calcular_datos,
+    generar_facturas,
+    guardar_configuracion,
+    obtener_configuracion,
+    opciones_consultorio,
+    opciones_dia_semana,
+)
 from app.negocio.facturacion_mensual import (
     FilaFacturacion,
     archivar,
@@ -1564,6 +1577,285 @@ class _PanelListadoPorPeriodo(QWidget):
         QMessageBox.information(self, "Exportar a PDF", f"PDF generado con éxito: {ruta}")
 
 
+class _PanelMyrianCastro(QWidget):
+    """Pedido explícito de la clienta: "A Myrian le hago dos facturas
+    por mes... vos lo acomodás en base a la estética y a la
+    organización de las solapas y los diseños que venimos manejando" —
+    ver CLAUDE.md para la cita completa y el detalle de cada fórmula.
+    Panel de un solo formulario (sin tabla — acá no hay "muchos
+    registros", solo una configuración + dos conceptos calculados por
+    período), mismo criterio de `QScrollArea`/`panelSolapa` que el
+    resto del sistema."""
+
+    def __init__(self, conn: sqlite3.Connection, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.setObjectName("panelSolapa")
+        self._armar_ui()
+        self._cargar_configuracion()
+        self.combo_periodo.setCurrentIndex(1)  # "Período anterior", default al entrar (ver showEvent)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        """Pedido explícito de la clienta: "por defecto el periodo
+        anterior al ingresar a cada solapa" — pero cambiar de período a
+        mano, dentro de la misma visita, no tiene que perder lo ya
+        calculado/editado (`actualizar()` nunca se llama solo porque se
+        reingresa a la solapa, a diferencia de F5)."""
+        super().showEvent(event)
+        self._repoblar_combo_profesional()
+
+    def _armar_ui(self) -> None:
+        layout_externo = QVBoxLayout(self)
+        layout_externo.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
+        layout = QVBoxLayout(contenido)
+
+        layout.addWidget(_titulo_campo("Profesional"))
+        self.combo_profesional = QComboBox()
+        self.combo_profesional.setFixedWidth(_ANCHO_CAMPO)
+        habilitar_busqueda_profesional(self.combo_profesional)
+        layout.addWidget(self.combo_profesional)
+
+        layout.addWidget(_titulo_campo("Período"))
+        self.combo_periodo = QComboBox()
+        self.combo_periodo.setFixedWidth(_ANCHO_CAMPO)
+        self.combo_periodo.addItem(f"Período actual ({periodo_actual(self.conn)})", periodo_actual(self.conn))
+        self.combo_periodo.addItem(
+            f"Período anterior ({periodo_anterior(periodo_actual(self.conn))})",
+            periodo_anterior(periodo_actual(self.conn)),
+        )
+        layout.addWidget(self.combo_periodo)
+
+        layout.addWidget(_titulo_campo("Consultorio de referencia"))
+        self.combo_consultorio = QComboBox()
+        self.combo_consultorio.setFixedWidth(_ANCHO_CAMPO)
+        for id_consultorio, etiqueta in opciones_consultorio(self.conn):
+            self.combo_consultorio.addItem(etiqueta, id_consultorio)
+        layout.addWidget(self.combo_consultorio)
+
+        layout.addWidget(_titulo_campo("Día de la semana a contar"))
+        self.combo_dia_semana = QComboBox()
+        self.combo_dia_semana.setFixedWidth(_ANCHO_CAMPO)
+        self.combo_dia_semana.addItems(opciones_dia_semana())
+        layout.addWidget(self.combo_dia_semana)
+
+        layout.addWidget(_titulo_campo("Multiplicador del primer concepto"))
+        self.spin_multiplicador_concepto1 = QDoubleSpinBox()
+        self.spin_multiplicador_concepto1.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_multiplicador_concepto1.setRange(0, 1000)
+        layout.addWidget(self.spin_multiplicador_concepto1)
+
+        layout.addWidget(_titulo_campo("Valor hora para la factura"))
+        self.spin_valor_hora_factura = _SpinMonto()
+        self.spin_valor_hora_factura.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_valor_hora_factura.setRange(0, 10_000_000)
+        layout.addWidget(self.spin_valor_hora_factura)
+
+        layout.addWidget(_titulo_campo("Multiplicador del cuadro informativo"))
+        self.spin_multiplicador_info = QDoubleSpinBox()
+        self.spin_multiplicador_info.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_multiplicador_info.setRange(0, 1000)
+        layout.addWidget(self.spin_multiplicador_info)
+
+        layout.addWidget(_titulo_campo("% de descuento del cuadro informativo"))
+        self.spin_porcentaje_descuento = QDoubleSpinBox()
+        self.spin_porcentaje_descuento.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_porcentaje_descuento.setRange(0, 100)
+        layout.addWidget(self.spin_porcentaje_descuento)
+
+        layout.addWidget(_titulo_campo("Cuenta receptora"))
+        self.combo_cuenta_receptora = QComboBox()
+        self.combo_cuenta_receptora.setFixedWidth(_ANCHO_CAMPO)
+        self.combo_cuenta_receptora.setEditable(True)
+        for valor, etiqueta in opciones_lista("CuentaReceptora")(self.conn):
+            self.combo_cuenta_receptora.addItem(etiqueta, valor)
+        layout.addWidget(self.combo_cuenta_receptora)
+
+        self.boton_guardar_configuracion = QPushButton("Guardar configuración")
+        self.boton_guardar_configuracion.setObjectName("botonSecundario")
+        self.boton_guardar_configuracion.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_guardar_configuracion.clicked.connect(self._guardar_configuracion)
+        layout.addWidget(self.boton_guardar_configuracion)
+
+        self.boton_calcular = QPushButton("Calcular")
+        self.boton_calcular.setObjectName("botonSecundario")
+        self.boton_calcular.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_calcular.clicked.connect(self._calcular)
+        layout.addWidget(self.boton_calcular)
+
+        fila_concepto1 = QHBoxLayout()
+        columna_concepto1 = QVBoxLayout()
+        columna_concepto1.addWidget(_titulo_campo("Concepto 1"))
+        self.texto_concepto1 = QPlainTextEdit()
+        self.texto_concepto1.setFixedHeight(80)
+        columna_concepto1.addWidget(self.texto_concepto1)
+        fila_concepto1.addLayout(columna_concepto1, stretch=1)
+        columna_boton1 = QVBoxLayout()
+        columna_boton1.addWidget(_titulo_campo(""))
+        self.boton_copiar_concepto1 = QPushButton("📋")
+        self.boton_copiar_concepto1.setObjectName("botonSecundario")
+        self.boton_copiar_concepto1.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(self.texto_concepto1.toPlainText()),
+        )
+        columna_boton1.addWidget(self.boton_copiar_concepto1)
+        fila_concepto1.addLayout(columna_boton1)
+        layout.addLayout(fila_concepto1)
+
+        layout.addWidget(_titulo_campo("Importe Concepto 1"))
+        self.spin_importe_concepto1 = _SpinMonto()
+        self.spin_importe_concepto1.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_importe_concepto1.setRange(-10_000_000, 10_000_000)
+        layout.addWidget(self.spin_importe_concepto1)
+
+        fila_concepto2 = QHBoxLayout()
+        columna_concepto2 = QVBoxLayout()
+        columna_concepto2.addWidget(_titulo_campo("Concepto 2"))
+        self.texto_concepto2 = QPlainTextEdit()
+        self.texto_concepto2.setFixedHeight(80)
+        columna_concepto2.addWidget(self.texto_concepto2)
+        fila_concepto2.addLayout(columna_concepto2, stretch=1)
+        columna_boton2 = QVBoxLayout()
+        columna_boton2.addWidget(_titulo_campo(""))
+        self.boton_copiar_concepto2 = QPushButton("📋")
+        self.boton_copiar_concepto2.setObjectName("botonSecundario")
+        self.boton_copiar_concepto2.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(self.texto_concepto2.toPlainText()),
+        )
+        columna_boton2.addWidget(self.boton_copiar_concepto2)
+        fila_concepto2.addLayout(columna_boton2)
+        layout.addLayout(fila_concepto2)
+
+        layout.addWidget(_titulo_campo("Importe Concepto 2"))
+        self.spin_importe_concepto2 = _SpinMonto()
+        self.spin_importe_concepto2.setFixedWidth(_ANCHO_CAMPO)
+        self.spin_importe_concepto2.setRange(-10_000_000, 10_000_000)
+        layout.addWidget(self.spin_importe_concepto2)
+
+        fila_informativo = QHBoxLayout()
+        columna_informativo = QVBoxLayout()
+        columna_informativo.addWidget(_titulo_campo("Cuadro informativo"))
+        self.texto_cuadro_informativo = QPlainTextEdit()
+        self.texto_cuadro_informativo.setFixedHeight(60)
+        columna_informativo.addWidget(self.texto_cuadro_informativo)
+        fila_informativo.addLayout(columna_informativo, stretch=1)
+        columna_boton_informativo = QVBoxLayout()
+        columna_boton_informativo.addWidget(_titulo_campo(""))
+        self.boton_copiar_informativo = QPushButton("📋")
+        self.boton_copiar_informativo.setObjectName("botonSecundario")
+        self.boton_copiar_informativo.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(self.texto_cuadro_informativo.toPlainText()),
+        )
+        columna_boton_informativo.addWidget(self.boton_copiar_informativo)
+        fila_informativo.addLayout(columna_boton_informativo)
+        layout.addLayout(fila_informativo)
+
+        self.boton_generar_facturas = QPushButton("Generar facturas")
+        self.boton_generar_facturas.setObjectName("botonPrimario")
+        self.boton_generar_facturas.setFixedWidth(_ANCHO_CAMPO)
+        self.boton_generar_facturas.clicked.connect(self._generar_facturas)
+        layout.addWidget(self.boton_generar_facturas)
+
+        layout.addStretch(1)
+        scroll.setWidget(contenido)
+        layout_externo.addWidget(scroll)
+
+        self._foco = instalar_enter_avanza_foco(
+            [
+                self.combo_profesional, self.combo_periodo, self.combo_consultorio, self.combo_dia_semana,
+                self.spin_multiplicador_concepto1, self.spin_valor_hora_factura, self.spin_multiplicador_info,
+                self.spin_porcentaje_descuento, self.combo_cuenta_receptora, self.boton_guardar_configuracion,
+                self.boton_calcular, self.texto_concepto1, self.spin_importe_concepto1,
+                self.texto_concepto2, self.spin_importe_concepto2, self.texto_cuadro_informativo,
+                self.boton_generar_facturas,
+            ],
+            parent=self,
+        )
+
+    def _repoblar_combo_profesional(self) -> None:
+        dato_actual = self.combo_profesional.currentData()
+        repoblar_combo_profesional(self.combo_profesional, list(_opciones_profesional(self.conn)))
+        if dato_actual is not None:
+            for i in range(self.combo_profesional.count()):
+                if self.combo_profesional.itemData(i) == dato_actual:
+                    self.combo_profesional.setCurrentIndex(i)
+                    break
+
+    def _cargar_configuracion(self) -> None:
+        self._repoblar_combo_profesional()
+        config = obtener_configuracion(self.conn)
+        if config["IdProfesional"]:
+            for i in range(self.combo_profesional.count()):
+                if self.combo_profesional.itemData(i) == config["IdProfesional"]:
+                    self.combo_profesional.setCurrentIndex(i)
+                    break
+        if config["IdConsultorioReferencia"]:
+            indice = self.combo_consultorio.findData(config["IdConsultorioReferencia"])
+            if indice >= 0:
+                self.combo_consultorio.setCurrentIndex(indice)
+        self.combo_dia_semana.setCurrentText(config["DiaSemana"])
+        self.spin_multiplicador_concepto1.setValue(config["MultiplicadorConcepto1"])
+        self.spin_valor_hora_factura.setValue(config["ValorHoraFactura"])
+        self.spin_multiplicador_info.setValue(config["MultiplicadorCuadroInformativo"])
+        self.spin_porcentaje_descuento.setValue(config["PorcentajeDescuentoCuadroInformativo"])
+        if config["CuentaReceptora"]:
+            self.combo_cuenta_receptora.setCurrentText(config["CuentaReceptora"])
+
+    def _persistir_configuracion(self) -> None:
+        guardar_configuracion(
+            self.conn,
+            IdProfesional=self.combo_profesional.currentData(),
+            IdConsultorioReferencia=self.combo_consultorio.currentData(),
+            DiaSemana=self.combo_dia_semana.currentText(),
+            MultiplicadorConcepto1=self.spin_multiplicador_concepto1.value(),
+            ValorHoraFactura=self.spin_valor_hora_factura.value(),
+            MultiplicadorCuadroInformativo=self.spin_multiplicador_info.value(),
+            PorcentajeDescuentoCuadroInformativo=self.spin_porcentaje_descuento.value(),
+            CuentaReceptora=self.combo_cuenta_receptora.currentText().strip() or None,
+        )
+
+    def _guardar_configuracion(self) -> None:
+        self._persistir_configuracion()
+        QMessageBox.information(self, "Guardar configuración", "Configuración guardada con éxito.")
+
+    def _periodo_elegido(self) -> str:
+        return self.combo_periodo.currentData() or periodo_anterior(periodo_actual(self.conn))
+
+    def _calcular(self) -> None:
+        """Pedido explícito de la clienta: "Quiero tener la opción de
+        cambiar de período manteniendo lo editado en esta solapa" — acá
+        es donde se recalculan los valores sugeridos a partir del
+        período elegido; cambiar el combo de período por sí solo NUNCA
+        pisa lo ya editado (solo este botón, acción explícita, lo
+        hace)."""
+        self._persistir_configuracion()
+        datos = calcular_datos(self.conn, self._periodo_elegido())
+        self.texto_concepto1.setPlainText(datos.texto_concepto1)
+        self.spin_importe_concepto1.setValue(datos.importe_concepto1)
+        self.texto_concepto2.setPlainText(datos.texto_concepto2)
+        self.spin_importe_concepto2.setValue(datos.importe_concepto2)
+        self.texto_cuadro_informativo.setPlainText(datos.texto_cuadro_informativo)
+
+    def _generar_facturas(self) -> None:
+        self._persistir_configuracion()
+        try:
+            generar_facturas(
+                self.conn, self._periodo_elegido(),
+                importe_concepto1=self.spin_importe_concepto1.value(),
+                importe_concepto2=self.spin_importe_concepto2.value(),
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Generar facturas", str(error))
+            return
+        QMessageBox.information(
+            self, "Generar facturas",
+            "Facturas generadas con éxito — ya están disponibles en \"Facturas para emitir\".",
+        )
+
+
 class PantallaFacturacionMensual(QWidget):
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -1585,6 +1877,11 @@ class PantallaFacturacionMensual(QWidget):
         self.pestanas.addTab(self.panel_listado_periodo, "Facturas para emitir")
         self.panel_ingreso_datos = _PanelIngresoDatos(conn)
         self.pestanas.addTab(self.panel_ingreso_datos, "Transferencias recibidas")
+        # Pedido explícito de la clienta: "Formulario 'Facturación
+        # mensual', nueva solapa 'Myrian Castro'" — caso de facturación
+        # individualizado, al final de las solapas existentes.
+        self.panel_myrian_castro = _PanelMyrianCastro(conn)
+        self.pestanas.addTab(self.panel_myrian_castro, "Myrian Castro")
         self.pestanas.tabBar().setDrawBase(False)
         layout.addWidget(self.pestanas, stretch=1)
 

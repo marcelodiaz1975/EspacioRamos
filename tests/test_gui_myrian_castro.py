@@ -1,0 +1,188 @@
+import pytest
+from PySide6.QtWidgets import QMessageBox
+
+from app.db.init_db import init_database
+from app.db.seed import sembrar_valores_por_defecto
+from app.gui.pantallas.facturacion_mensual import PantallaFacturacionMensual
+from app.negocio.dias import periodo_actual, periodo_anterior
+from app.repositorio.registro import obtener_repositorio
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(connection)
+    yield connection
+    connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _sin_dialogos_modales(monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+
+
+def _armar_consultorio_myrian(conn):
+    id_localidad = obtener_repositorio(conn, "Localidad").crear(Localidad="CABA")
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(
+        Nombre="Imperio", Domicilio="Av. Siempreviva 123", IdLocalidad=id_localidad,
+    )
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento='EP "K"')
+    return obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=4, ValorHoraRegularAnterior=4184.0,
+    )
+
+
+def _armar_profesional_myrian(conn):
+    return obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Tratamiento="Lic.", NombrePila="Myrian", Apellido="Castro",
+        CUIT="27-23594045-6", CondicionFiscal="Responsable Inscripto",
+    )
+
+
+def test_pantalla_tiene_tres_solapas_myrian_castro_al_final(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    assert [pantalla.pestanas.tabText(i) for i in range(pantalla.pestanas.count())] == [
+        "Facturas para emitir", "Transferencias recibidas", "Myrian Castro",
+    ]
+
+
+def test_periodo_por_defecto_es_el_anterior(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    assert panel.combo_periodo.currentData() == periodo_anterior(periodo_actual(conn))
+
+
+def test_configuracion_guardada_se_recarga_al_reconstruir_la_pantalla(qtbot, conn):
+    """Pedido explícito de la clienta: las variables de la fórmula
+    ("checks") tienen que poder setearse y quedar guardadas."""
+    id_profesional = _armar_profesional_myrian(conn)
+    id_consultorio = _armar_consultorio_myrian(conn)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.combo_consultorio.setCurrentIndex(panel.combo_consultorio.findData(id_consultorio))
+    panel.combo_dia_semana.setCurrentText("Martes")
+    panel.spin_valor_hora_factura.setValue(1500)
+    panel.combo_cuenta_receptora.setCurrentText("Marcelo - CA Banco Hipotecario")
+    panel._guardar_configuracion()
+
+    pantalla2 = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla2)
+    panel2 = pantalla2.panel_myrian_castro
+    assert panel2.combo_profesional.currentData() == id_profesional
+    assert panel2.combo_consultorio.currentData() == id_consultorio
+    assert panel2.combo_dia_semana.currentText() == "Martes"
+    assert panel2.spin_valor_hora_factura.value() == 1500
+    assert panel2.combo_cuenta_receptora.currentText() == "Marcelo - CA Banco Hipotecario"
+
+
+def test_calcular_completa_los_campos_de_concepto_e_importe(qtbot, conn):
+    id_profesional = _armar_profesional_myrian(conn)
+    id_consultorio = _armar_consultorio_myrian(conn)
+    obtener_repositorio(conn, "LiquidacionEmitida").crear(
+        IdProfesional=id_profesional, Periodo="2026-11", MontoGenerado=642688.56,
+        FechaHoraGeneracion="2026-11-20T10:00:00",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.combo_consultorio.setCurrentIndex(panel.combo_consultorio.findData(id_consultorio))
+    panel.spin_valor_hora_factura.setValue(1000)
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+
+    panel._calcular()
+
+    assert panel.spin_importe_concepto1.value() == 60000
+    assert "Av. Siempreviva 123" in panel.texto_concepto1.toPlainText()
+    assert panel.spin_importe_concepto2.value() == pytest.approx(642688.56 - 60000)
+    assert "saldo restante" in panel.texto_concepto2.toPlainText()
+    assert "68617.60" in panel.texto_cuadro_informativo.toPlainText()
+
+
+def test_cambiar_periodo_no_pisa_lo_ya_editado(qtbot, conn):
+    """Pedido explícito de la clienta: "Quiero tener la opción de
+    cambiar de período manteniendo lo editado en esta solapa"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    panel.texto_concepto1.setPlainText("Un texto editado a mano")
+    panel.spin_importe_concepto1.setValue(99999)
+
+    panel.combo_periodo.setCurrentIndex(0)  # cambia a "Período actual"
+
+    assert panel.texto_concepto1.toPlainText() == "Un texto editado a mano"
+    assert panel.spin_importe_concepto1.value() == 99999
+
+
+def test_generar_facturas_crea_los_dos_registros_en_facturas_para_emitir(qtbot, conn):
+    id_profesional = _armar_profesional_myrian(conn)
+    guardar_cuenta = "Marcelo - CA Banco Hipotecario"
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
+    panel.combo_cuenta_receptora.setCurrentText(guardar_cuenta)
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel.spin_importe_concepto1.setValue(60000)
+    panel.spin_importe_concepto2.setValue(582688.56)
+
+    panel._generar_facturas()
+
+    filas = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert len(filas) == 2
+    importes = sorted(f["Importe"] for f in filas)
+    assert importes == [60000, 582688.56]
+    assert all(f["TitularCuentaReceptora"] == guardar_cuenta for f in filas)
+
+    # Reflejado en "Facturas para emitir" con el mismo tratamiento que
+    # cualquier otro ítem manual.
+    panel_facturas = pantalla.panel_listado_periodo
+    panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
+    nombres = {f.nombre_completo for f in panel_facturas._filas}
+    assert nombres == {"Lic. Myrian Castro"}
+
+
+def test_generar_facturas_sin_profesional_avisa_sin_romper(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+
+    panel._generar_facturas()  # no debe lanzar ninguna excepción
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+
+
+def test_boton_copiar_concepto1_copia_al_portapapeles(qtbot, conn, monkeypatch):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    panel.texto_concepto1.setPlainText("Texto de prueba del concepto 1")
+
+    copiado = {}
+    from PySide6.QtGui import QGuiApplication
+    monkeypatch.setattr(QGuiApplication.clipboard(), "setText", lambda texto: copiado.setdefault("texto", texto))
+    panel.boton_copiar_concepto1.click()
+
+    assert copiado["texto"] == "Texto de prueba del concepto 1"
+
+
+def test_combo_profesional_se_refresca_al_reingresar_a_la_solapa(qtbot, conn):
+    """Mismo bug/fix ya establecido en el resto del sistema (Placas,
+    Facturación mensual "Transferencias recibidas"): un Profesional
+    nuevo cargado desde otra pantalla tiene que aparecer acá sin
+    reiniciar el sistema entero."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    cantidad_inicial = panel.combo_profesional.count()
+
+    id_nuevo = _armar_profesional_myrian(conn)
+    panel.showEvent(None)
+
+    assert panel.combo_profesional.count() == cantidad_inicial + 1
+    assert panel.combo_profesional.findData(id_nuevo) >= 0

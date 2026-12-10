@@ -3699,3 +3699,162 @@ Pendiente de esta misma ronda: las tres solapas nuevas de Facturación
 mensual (Myrian Castro/Inquilinos/Rendición IT Expert SRL), todavía sin
 empezar.
 
+## Facturación mensual: nueva solapa "Myrian Castro"
+
+Pedido explícito de la clienta (parte de la misma tanda grande de
+pedidos sobre casos especiales de facturación — ver la cita completa en
+la sección "Facturas para emitir: rediseño..." más arriba):
+
+> "A Myrian le hago dos facturas por mes, una por los módulos que da en
+> el consultorio y otra por el saldo restante contra lo que se le
+> liquida. Necesito una solapa nueva para armar esas dos facturas... vos
+> lo acomodás en base a la estética y a la organización de las solapas
+> y los diseños que venimos manejando."
+
+Dos preguntas de aclaración antes de escribir código, ambas respondidas
+por la clienta:
+
+1. **Regla de visibilidad de los grises con "Mostrar registros
+   anteriores"** (pregunta que en realidad pertenecía al punto anterior,
+   "Facturas para emitir" — se resolvió ahí, ver esa sección).
+2. **"Valor hora regular del mes anterior del consultorio 4 de la
+   unidad del EP 'K'"** — la clienta explicó la fórmula completa: "Es el
+   valor por hora regular del consultorio elegido. A ese valor se le
+   aplica el descuento que le corresponde al profesional, el 18% en
+   este caso si no me equivoco. A ese valor con descuento se multiplica
+   por la cantidad total de lunes del mes anterior y por 4, que es un
+   valor editable, son las horas que tiene ese profesional ese día, eso
+   se configura desde la solapa igualmente." Investigando el esquema
+   con ese dato en mano, ya existía `Consultorio.ValorHoraRegularAnterior`
+   (usada por `app/negocio/valores.py` para liquidaciones/vacaciones) —
+   confirmado contra la BD real adjuntada que Myrian Castro (R54) tiene
+   exactamente una `ReservaRegular` de los Lunes de 17 a 21hs (4 horas)
+   en el Consultorio 4 de la Unidad `Departamento='EP "K"'` (Edificio
+   "Imperio"), coincide exacto con la descripción.
+
+**Diseño tomado sin preguntar** (latitud explícita de la clienta: "vos
+lo acomodás..."): panel de un solo formulario dentro de un
+`QScrollArea`/`panelSolapa` (sin tabla — acá no hay "muchos registros",
+solo una configuración + dos conceptos calculados por período), mismo
+criterio visual que el resto del sistema.
+
+**Módulo nuevo** `app/negocio/facturacion_myrian_castro.py`:
+- `contar_dias_semana_en_periodo(periodo, dia_semana)`: cuenta TODAS las
+  ocurrencias de un día de la semana en un período "yyyy-mm", incluyendo
+  los feriados (a diferencia de `es_feriado_relevante`, que sí los
+  excluye en otros lugares del sistema — acá la clienta pidió contar el
+  total de lunes del mes, literal).
+- Tabla nueva `ConfiguracionMyrianCastro` (singleton, mismo patrón que
+  otras tablas de una sola fila del sistema) con CADA número de la
+  fórmula como campo editable — profesional, día de la semana a contar,
+  multiplicador del primer concepto (12 por defecto), valor hora para
+  la factura, consultorio de referencia, multiplicador del cuadro
+  informativo (4 por defecto), % de descuento (18 por defecto), cuenta
+  receptora — resuelve el pedido implícito de que "por si la forma de
+  hacer la cuenta va cambiando" nada quede hardcodeado. Tabla nueva
+  `InstanciaFacturacionMyrianCastro` rastrea qué fila de
+  `RegistroFacturacionMensual` corresponde a cada concepto (1 o 2) de
+  cada período — hace que "Generar facturas" sea idempotente (un
+  segundo click sobre el mismo período actualiza las mismas dos filas
+  en vez de duplicarlas), mismo criterio que `InstanciaFacturacionMensual`/
+  `InstanciaControlPago`. Ninguna de las dos tablas necesitó entrada en
+  `migraciones.py` — son tablas nuevas, `init_database` las crea solas
+  en cualquier base ya existente (`CREATE TABLE IF NOT EXISTS`, mismo
+  criterio que `AnchoColumnaPlanilla`).
+- `calcular_datos(conn, periodo)`: arma los dos importes (concepto 1 =
+  cantidad de días × multiplicador × valor hora; concepto 2 = monto
+  liquidado del período − concepto 1, "saldo restante") y sus tres
+  textos (concepto 1 con dirección/localidad del consultorio
+  configurado; concepto 2 genérico; cuadro informativo con la fórmula
+  de descuento explicada arriba). `monto_liquidado_periodo` (nueva,
+  sin helper previo exacto para esto) toma la liquidación MÁS RECIENTE
+  de ese profesional/período (`ORDER BY FechaHoraGeneracion DESC`, "la
+  última reemisión gana" — mismo criterio ya establecido en otras partes
+  del sistema para elegir el monto vigente de un período).
+- `generar_facturas(conn, periodo, *, importe_concepto1, importe_concepto2)`:
+  crea/actualiza las dos filas de `RegistroFacturacionMensual` (mismo
+  tratamiento "Pendiente" que cualquier otro ítem de "Transferencias
+  recibidas") — tira `ValueError` si no hay profesional configurado.
+  **Decisión de diseño**: los textos de los dos conceptos NUNCA se
+  guardan en `RegistroFacturacionMensual` ni pasan por el mecanismo
+  genérico `_concepto_desde_origen_por_cuit` (que resolvería el
+  `ConceptoAFacturar` genérico de la ficha de Myrian, no estos textos a
+  medida) — los campos de texto propios de esta solapa (con sus
+  botones de copiar) son la única fuente de la redacción exacta de la
+  factura, mismo criterio ya usado para el cuadro informativo de otras
+  rondas.
+
+**Pantalla** (`_PanelMyrianCastro`, nueva solapa "Myrian Castro" en
+`PantallaFacturacionMensual`, después de "Transferencias recibidas"):
+combo de Profesional (buscable), combo de Período (Actual/Anterior,
+default "Anterior" SOLO al construirse la pantalla por primera vez —
+"por defecto el periodo anterior al ingresar a cada solapa" se
+interpreta como "default a la primera entrada", no "se resetea cada vez
+que se reingresa", porque reingresar a la solapa NO tiene que perder lo
+ya editado/calculado — mismo criterio que el resto del sistema
+distingue `showEvent` de F5), combo de Consultorio de referencia, combo
+de Día de la semana, los cuatro spin de multiplicadores/porcentaje/
+valor hora, combo de Cuenta receptora, botón "Guardar configuración"
+(con cartel de éxito) y botón "Calcular" (persiste la configuración en
+silencio — sin cartel, ver el bug corregido abajo — y puebla los tres
+textos + dos importes), cada texto con su propio botón de copiar al
+portapapeles, y "Generar facturas" al final.
+
+**Bug real encontrado y corregido durante esta misma ronda, antes de
+cerrarla** (via el test automatizado, no reportado por la clienta):
+`_generar_facturas()` llamaba directo a la función de negocio sin
+guardar antes lo elegido en los combos de la GUI — si el operador
+cambiaba el Profesional y apretaba "Generar facturas" sin haber tocado
+antes "Guardar configuración"/"Calcular", la base todavía tenía
+`IdProfesional` vacío y la función tiraba `ValueError` (atrapado por el
+propio `try/except` de la pantalla, mostrando el cartel de advertencia
+correcto, pero sin generar nada) — detectado armando el test de
+"Generar facturas crea los dos registros", que fallaba con 0 registros
+creados en vez de 2. Fix: `_generar_facturas()` llama primero a
+`self._persistir_configuracion()` (el mismo helper interno que ya usa
+`_calcular()`), así que lo que esté elegido en la pantalla en ese
+momento se guarda antes de que la función de negocio lo vuelva a leer
+— corrige tanto el test como el caso real de uso (un operador no
+debería necesitar apretar "Calcular" primero solo para que "Generar
+facturas" funcione).
+
+**Otro ajuste de UX corregido antes de cerrar**: `_calcular()` en un
+borrador inicial reusaba `_guardar_configuracion()` completo, que
+muestra un cartel de "Configuración guardada con éxito" — cada click en
+"Calcular" disparaba ese cartel sin sentido. Se separó en
+`_persistir_configuracion()` (sin cartel, usado por los dos botones) +
+`_guardar_configuracion()` (que además de persistir muestra el cartel,
+solo para su propio botón).
+
+Tests nuevos: `tests/test_facturacion_myrian_castro.py` (16: conteo de
+días de la semana, configuración default/idempotente/persistencia,
+`monto_liquidado_periodo` en sus dos casos, `calcular_datos` contra el
+caso real de la clienta —5 lunes de noviembre 2026, $60.000 concepto 1,
+$582.688,56 de saldo restante, "68617.60" de cuadro informativo— más
+casos sin profesional/consultorio configurado y con multiplicadores
+reconfigurados, `generar_facturas` en sus cuatro casos —sin profesional
+tira ValueError, crea las dos filas, un segundo llamado actualiza en
+vez de duplicar, dos períodos no se mezclan—, opciones de día de la
+semana y de consultorio); `tests/test_gui_myrian_castro.py` (9: orden
+de las tres solapas, período default "Anterior", la configuración
+sobrevive a una reconstrucción de la pantalla, "Calcular" puebla todos
+los campos contra el caso real, cambiar de período no borra lo ya
+editado, "Generar facturas" crea los dos registros en "Facturas para
+emitir", sin profesional configurado no rompe, los botones de copiar al
+portapapeles, `showEvent` refresca el combo de profesional preservando
+la selección vigente). `tests/test_gui_facturacion_mensual.py` ajustado
+(la pantalla ahora tiene 3 solapas, no 2). pyflakes limpio en los tres
+archivos de `app/` tocados (`app/db/schema.sql`,
+`app/negocio/facturacion_myrian_castro.py`,
+`app/gui/pantallas/facturacion_mensual.py`) y los tres archivos de
+test. Capturas de pantalla (Qt offscreen) confirmando el formulario
+completo, los tres textos/importes calculados correctamente contra el
+caso real, y el cuadro informativo. Suite de
+`test_facturacion_myrian_castro.py`/`test_gui_myrian_castro.py`/
+`test_gui_facturacion_mensual.py`/`test_facturacion_mensual.py`: 207
+passed.
+
+Pendiente de esta misma ronda: las otras dos solapas nuevas de
+Facturación mensual (Inquilinos/Rendición IT Expert SRL), todavía sin
+empezar.
+

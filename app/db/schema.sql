@@ -1227,3 +1227,43 @@ CREATE TABLE IF NOT EXISTS AnchoColumnaPlanilla (
     Columna INTEGER PRIMARY KEY,
     Ancho INTEGER NOT NULL
 );
+
+-- 3.40 Facturación mensual: caso especial "Myrian Castro" (pedido
+-- explícito de la clienta: "le hago dos facturas por mes... vos lo
+-- acomodás en base a la estética y a la organización de las solapas y
+-- los diseños que venimos manejando") — configuración singleton (una
+-- sola fila, igual criterio que `Configuracion`) con las variables que
+-- la clienta pidió poder ajustar ("todo eso si se puede setear con
+-- distintos checks... por si la forma de hacer la cuenta va
+-- cambiando"): a qué Profesional aplica, qué día de la semana se
+-- cuenta en el período (default Lunes), el multiplicador del primer
+-- concepto (default 12), el valor hora independiente que se factura,
+-- el Consultorio de referencia para el cuadro informativo, el
+-- multiplicador de ESE cuadro (default 4, las horas reales que tiene
+-- reservadas ese día) y el % de descuento que se le aplica (default
+-- 18), más la Cuenta receptora de las dos facturas que genera.
+CREATE TABLE IF NOT EXISTS ConfiguracionMyrianCastro (
+    IdConfiguracionMyrianCastro INTEGER PRIMARY KEY CHECK (IdConfiguracionMyrianCastro = 1),
+    IdProfesional INTEGER REFERENCES Profesional(IdProfesional),
+    DiaSemana TEXT NOT NULL DEFAULT 'Lunes',
+    MultiplicadorConcepto1 REAL NOT NULL DEFAULT 12,
+    ValorHoraFactura REAL NOT NULL DEFAULT 0,
+    IdConsultorioReferencia INTEGER REFERENCES Consultorio(IdConsultorio),
+    MultiplicadorCuadroInformativo REAL NOT NULL DEFAULT 4,
+    PorcentajeDescuentoCuadroInformativo REAL NOT NULL DEFAULT 18,
+    CuentaReceptora TEXT
+);
+
+-- 3.41 InstanciaFacturacionMyrianCastro: rastrea qué fila de
+-- `RegistroFacturacionMensual` corresponde a cada (Período, Nº de
+-- concepto 1 o 2) generada desde la solapa "Myrian Castro" — "Generar
+-- facturas" es idempotente por período (un segundo click para el mismo
+-- período ACTUALIZA esas dos filas en vez de duplicarlas), mismo
+-- criterio UNIQUE que `InstanciaFacturacionMensual`.
+CREATE TABLE IF NOT EXISTS InstanciaFacturacionMyrianCastro (
+    IdInstancia INTEGER PRIMARY KEY AUTOINCREMENT,
+    Periodo TEXT NOT NULL,
+    NumeroConcepto INTEGER NOT NULL CHECK (NumeroConcepto IN (1, 2)),
+    IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion),
+    UNIQUE (Periodo, NumeroConcepto)
+);
