@@ -1173,6 +1173,45 @@ def _fijar_concepto_pacientes_de_celeste(conn: sqlite3.Connection) -> None:
     )
 
 
+def _ampliar_estado_registro_facturacion_a_invalido(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta (botón "X" de "Facturas para
+    emitir"): "Ese botón archiva el registro, lo manda a gris, le
+    cambia el estado a Invalido" — `RegistroFacturacionMensual.Estado`
+    tenía un CHECK fijo a tres valores ('Pendiente'/'Facturado'/
+    'Archivado') desde que se creó la tabla — SQLite no permite
+    ensanchar un CHECK con `ALTER TABLE`, así que hace falta el patrón
+    estándar de este módulo (tabla nueva con el CHECK ya correcto,
+    copiar los datos, reemplazar — ver `_ampliar_alcance_gasto_a_
+    consultorio` para el mismo patrón). Se lee la definición real de
+    la tabla desde `sqlite_master` (en vez de hardcodear toda la
+    columna) y se reemplaza solo el CHECK viejo — mismo criterio que
+    `_permitir_profesional_sin_apellido`. Idempotente: si el CHECK ya
+    incluye 'Invalido', no hace nada."""
+    existe_tabla = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'RegistroFacturacionMensual'"
+    ).fetchone()
+    if not existe_tabla:
+        return
+    fila_definicion = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'RegistroFacturacionMensual'"
+    ).fetchone()
+    definicion = fila_definicion["sql"] if fila_definicion else ""
+    check_viejo = "CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado'))"
+    if check_viejo not in definicion:
+        return  # ya migrada (o base más vieja que todavía no tiene ni la tabla)
+    columnas = [f["name"] for f in conn.execute("PRAGMA table_info(RegistroFacturacionMensual)").fetchall()]
+    columnas_sql = ", ".join(columnas)
+    conn.execute("ALTER TABLE RegistroFacturacionMensual RENAME TO RegistroFacturacionMensual_vieja")
+    conn.execute(
+        definicion.replace(check_viejo, "CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado', 'Invalido'))")
+    )
+    conn.execute(
+        f"INSERT INTO RegistroFacturacionMensual ({columnas_sql}) "
+        f"SELECT {columnas_sql} FROM RegistroFacturacionMensual_vieja"
+    )
+    conn.execute("DROP TABLE RegistroFacturacionMensual_vieja")
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1220,4 +1259,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _fijar_periodo_a_listar_anterior_para_todos(conn)
     _fijar_concepto_a_facturar_default_para_todos(conn)
     _fijar_concepto_pacientes_de_celeste(conn)
+    _ampliar_estado_registro_facturacion_a_invalido(conn)
     conn.commit()

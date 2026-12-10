@@ -34,10 +34,22 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from app.negocio.dias import periodo_actual, periodo_anterior
+from app.negocio.dias import parsear_periodo, periodo_actual, periodo_anterior, ultimo_dia_mes
 from app.repositorio.registro import obtener_repositorio
 
-ESTADOS_FACTURACION = ("Pendiente", "Facturado", "Archivado")
+# "Invalido" (pedido explícito de la clienta, botón "X" de "Facturas
+# para emitir"): archiva el registro a gris (igual que Facturado/
+# Archivado) y acumula su Importe en la fila sintética "Total para CF" —
+# ver `invalidar_y_acumular_total_cf` acá abajo. Solo existe para
+# `RegistroFacturacionMensual` ("manual"); `InstanciaFacturacionMensual`
+# ("auto") no lo necesita (sigue en los tres estados de siempre).
+ESTADOS_FACTURACION = ("Pendiente", "Facturado", "Archivado", "Invalido")
+
+# Nombre fijo de la fila sintética que acumula lo invalidado con el botón
+# "X" — identificada por NombreCompleto + Fecha (último día del período),
+# nunca por un id propio: `invalidar_y_acumular_total_cf` busca/crea por
+# esa combinación cada vez que se la necesita.
+NOMBRE_TOTAL_PARA_CF = "Total para CF"
 
 # Pedido explícito de la clienta: "Los conceptos a facturar en todos
 # los profesionales del sistema, los que ya están y los que se van a
@@ -165,6 +177,54 @@ def clave_orden_facturacion(fecha: str | None, titular: str | None, cuit: str | 
     else:
         clave_fecha = 1
     return (clave_fecha, titular or "", cuit or "")
+
+
+# Pedido explícito de la clienta ("Facturas para emitir"): "En la tabla
+# dentro de los verdes que ordene primero por período, luego por
+# Condición fiscal, poniendo arriba los que son Responsables inscriptos,
+# esos registros tienen que estar en rojo... luego... Exentos... naranja
+# ... Monotributo en color amarillo... Consumidor Final con color
+# verde" — un nivel por Condición fiscal, en ese orden, para una fila
+# Pendiente real; cualquier Condición fiscal no listada (o en blanco)
+# cae al último nivel ("verde"), mismo criterio de "no esconder ni
+# inventar" que el resto del sistema. "Total para CF" (ver
+# `invalidar_y_acumular_total_cf`) es su propio nivel ("violeta"), entre
+# los pendientes y los grises; Facturado/Archivado/Invalido son todos
+# "gris" (el botón "X" "manda a gris", mismo criterio que Facturado/
+# Archivado).
+_NIVELES_CONDICION_FISCAL = {
+    "Responsable Inscripto": "rojo", "Exento": "naranja", "Monotributo": "amarillo", "Consumidor Final": "verde",
+}
+_ORDEN_NIVEL_COLOR = {"rojo": 0, "naranja": 1, "amarillo": 2, "verde": 3, "violeta": 4, "gris": 5}
+
+
+def nivel_color_facturas_para_emitir(fila: "FilaFacturacion") -> str:
+    """Devuelve "rojo"/"naranja"/"amarillo"/"verde"/"violeta"/"gris" — el
+    nivel que gobierna tanto el color de fondo de la fila como su orden
+    (`_ORDEN_NIVEL_COLOR`) en la tabla "Facturas para emitir"."""
+    if fila.tipo == "manual" and fila.nombre_completo == NOMBRE_TOTAL_PARA_CF:
+        return "violeta"
+    if fila.estado != "Pendiente":
+        return "gris"
+    return _NIVELES_CONDICION_FISCAL.get(fila.condicion_fiscal or "", "verde")
+
+
+def clave_orden_facturas_para_emitir(fila: "FilaFacturacion", periodo_vista: str) -> tuple:
+    """Orden de "Facturas para emitir": primero por período (más
+    reciente arriba — relevante solo con "Mostrar registros anteriores"
+    tildado, que trae filas de períodos viejos a la misma tabla), luego
+    por nivel de color (`nivel_color_facturas_para_emitir`) — rojo,
+    naranja, amarillo, verde, violeta ("Total para CF") y gris
+    (Facturado/Archivado/Invalido) al final, en ese orden, DENTRO de
+    cada período. Una fila "auto" no tiene Fecha propia (está atada 1:1
+    a `periodo_vista`, nunca a un período anterior); el resto de los
+    empates se resuelve por nombre, mismo criterio simple que el resto
+    del sistema."""
+    periodo_fila = fila.fecha[:7] if fila.fecha else periodo_vista
+    anio, mes = parsear_periodo(periodo_fila)
+    clave_periodo = -(anio * 100 + mes)
+    nivel = _ORDEN_NIVEL_COLOR[nivel_color_facturas_para_emitir(fila)]
+    return (clave_periodo, nivel, fila.nombre_completo or "")
 
 
 def acumula_relacion_facturacion(conn: sqlite3.Connection, relacion: str | None) -> bool:
@@ -401,20 +461,30 @@ def listar_facturacion(
     quedan afuera de un filtro puntual, pero se ven con el sentinel de
     "Todos", `None`). Las filas manuales acumulables se agrupan
     (`_acumular_manuales`) y el resultado completo queda ordenado por
-    Fecha (más reciente arriba), Titular y CUIT (`clave_orden_
-    facturacion`) — pedido explícito de la clienta.
+    período y nivel de color (`clave_orden_facturas_para_emitir`) —
+    pedido explícito de la clienta.
 
     `incluir_anteriores` (pedido explícito, check "Mostrar registros
     anteriores"): además de este `periodo` exacto, suma las filas
     MANUALES de cualquier período anterior (`Fecha[:7] < periodo`) —
     solo manuales, las automáticas están atadas 1:1 a su propio período
     por diseño (`UNIQUE (OrigenTipo, IdOrigen, Periodo)`) y no tiene
-    sentido "traer" instancias de otros períodos acá."""
+    sentido "traer" instancias de otros períodos acá. Pedido explícito
+    de la clienta, ronda posterior: "Solo se mantienen los registros
+    anteriores a la vista si no están archivados o facturados" — de un
+    período ANTERIOR al elegido, solo entran los Pendientes; una fila ya
+    Facturada/Archivada/Invalida de un período viejo desaparece de la
+    vista en cuanto se avanza más allá de su propio período (el período
+    EXACTAMENTE elegido sigue mostrando sus grises como siempre, sin
+    este filtro)."""
     filas: list[FilaFacturacion] = []
     for registro in obtener_repositorio(conn, "RegistroFacturacionMensual").listar():
         periodo_registro = registro["Fecha"][:7]
-        coincide_periodo = periodo_registro == periodo or (incluir_anteriores and periodo_registro < periodo)
-        if not coincide_periodo:
+        es_periodo_exacto = periodo_registro == periodo
+        es_anterior_pendiente = (
+            incluir_anteriores and periodo_registro < periodo and registro["Estado"] == "Pendiente"
+        )
+        if not (es_periodo_exacto or es_anterior_pendiente):
             continue
         if titular_cuenta_receptora is not None and registro["TitularCuentaReceptora"] != titular_cuenta_receptora:
             continue
@@ -425,7 +495,7 @@ def listar_facturacion(
             fila = _fila_desde_instancia(conn, instancia)
             if fila is not None:
                 filas.append(fila)
-    filas.sort(key=lambda f: clave_orden_facturacion(f.fecha, f.titular_cuenta_receptora, f.cuit))
+    filas.sort(key=lambda f: clave_orden_facturas_para_emitir(f, periodo))
     return filas
 
 
@@ -464,6 +534,50 @@ def deshacer(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int]) -> N
     repo = _repositorio(conn, tipo)
     for id_uno in _ids(id_fila):
         repo.actualizar(id_uno, Estado="Pendiente", MotivoArchivado=None)
+
+
+def invalidar_y_acumular_total_cf(conn: sqlite3.Connection, id_fila: int | list[int], periodo: str) -> None:
+    """Pedido explícito de la clienta, botón "X" de "Facturas para
+    emitir" (entre "Archivar" y "↩" Deshacer): "Ese botón archiva el
+    registro, lo manda a gris, le cambia el estado a Invalido, y genera
+    un nuevo registro con la fecha del último día del mes seleccionado,
+    en nombre ponemos 'Total para CF', todas las demas columnas en
+    blanco, menos Estado que queda en pendiente, y el importe va a ir
+    acumulando y sumando todos los registros que se van archivando con
+    la X."
+
+    Solo tiene sentido para una fila "manual" (`RegistroFacturacionMensual`
+    — tiene un Importe propio que acumular; una instancia "auto" no lo
+    tiene) — la pantalla restringe el botón a ese tipo. `id_fila` puede
+    ser una lista (fila acumulada, `_acumular_manuales`): se invalida
+    cada movimiento agrupado y se suma el Importe de TODOS a la vez.
+
+    "Total para CF" se identifica por Nombre + Fecha (el último día de
+    `periodo`, no por ningún id propio — un segundo click con la X en
+    el mismo período encuentra la fila ya creada y le suma el importe
+    nuevo en vez de duplicarla (ejemplo de la clienta: "$45000... y
+    luego... $5000... esa fila generada... va a estar en Violeta")."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    total_invalidado = 0.0
+    for id_uno in _ids(id_fila):
+        registro = repo.obtener(id_uno)
+        total_invalidado += registro["Importe"] or 0
+        repo.actualizar(id_uno, Estado="Invalido")
+    anio, mes = parsear_periodo(periodo)
+    fecha_total = ultimo_dia_mes(anio, mes).isoformat()
+    existente = conn.execute(
+        "SELECT IdRegistroFacturacion, Importe FROM RegistroFacturacionMensual "
+        "WHERE NombreCompleto = ? AND Fecha = ?",
+        (NOMBRE_TOTAL_PARA_CF, fecha_total),
+    ).fetchone()
+    if existente is not None:
+        repo.actualizar(
+            existente["IdRegistroFacturacion"], Importe=(existente["Importe"] or 0) + total_invalidado,
+        )
+    else:
+        repo.crear(
+            Fecha=fecha_total, NombreCompleto=NOMBRE_TOTAL_PARA_CF, Importe=total_invalidado, Estado="Pendiente",
+        )
 
 
 _CAMPOS_REGISTRO_MANUAL = {

@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox, QTableWidget
 
@@ -1289,6 +1289,87 @@ def test_boton_deshacer_vuelve_a_pendiente(qtbot, conn):
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Pendiente"
 
 
+def test_boton_x_invalida_el_registro_y_acumula_total_para_cf(qtbot, conn):
+    """Pedido explícito de la clienta: el botón "X" "archiva el
+    registro, lo manda a gris, le cambia el estado a Invalido, y genera
+    un nuevo registro... 'Total para CF'... el importe va a ir
+    acumulando y sumando todos los registros que se van archivando con
+    la X. Ejemplo, si ponemos uno de $45000 con la X y luego ponemos
+    otro de $5000 con la X, esa fila generada... va a estar en
+    Violeta"."""
+    from app.gui.estilos import COLOR_VIOLETA
+
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_uno = repo.crear(Fecha=f"{periodo}-10", NombreCompleto="Pago uno", Importe=45000)
+    id_dos = repo.crear(Fecha=f"{periodo}-11", NombreCompleto="Pago dos", Importe=5000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    fila_uno = next(f for f in panel._filas if f.nombre_completo == "Pago uno")
+    panel._invalidar(fila_uno)
+    assert repo.obtener(id_uno)["Estado"] == "Invalido"
+    total = next(f for f in panel._filas if f.nombre_completo == "Total para CF")
+    assert total.importe == 45000
+    assert total.estado == "Pendiente"
+
+    fila_dos = next(f for f in panel._filas if f.nombre_completo == "Pago dos")
+    panel._invalidar(fila_dos)
+    assert repo.obtener(id_dos)["Estado"] == "Invalido"
+    total = next(f for f in panel._filas if f.nombre_completo == "Total para CF")
+    assert total.importe == 50000  # 45000 + 5000, acumulado
+
+    fila_total_tabla = next(
+        fila for fila in range(panel.tabla.rowCount())
+        if panel.tabla.item(fila, panel._COL_NOMBRE).text() == "Total para CF"
+    )
+    assert panel.tabla.item(fila_total_tabla, panel._COL_NOMBRE).background().color() == QColor(COLOR_VIOLETA)
+
+
+def test_boton_x_deshabilitado_para_fila_automatica(qtbot, conn):
+    """Solo tiene sentido para una fila "manual" (tiene un Importe
+    propio que acumular) — una instancia automática no."""
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Actual",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+    boton_invalidar = panel.tabla.cellWidget(0, panel._COL_INVALIDAR)
+    assert boton_invalidar.isEnabled() is False
+
+
+def test_boton_x_deshabilitado_si_ya_no_esta_pendiente(qtbot, conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Ya facturado", Importe=1000, Estado="Facturado",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    boton_invalidar = panel.tabla.cellWidget(0, panel._COL_INVALIDAR)
+    assert boton_invalidar.isEnabled() is False
+
+
+def test_facturar_y_archivar_dejan_el_foco_en_la_primera_fila(qtbot, conn):
+    """Pedido explícito de la clienta: "Cuando un concepto de factura o
+    se archiva baja como gris abajo de los verdes, estilo el centro de
+    mensajería, y el foco queda en el primer registro de la tabla"."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Ana", Importe=100)
+    repo.crear(Fecha=f"{periodo}-06", NombreCompleto="Beto", Importe=200)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._facturar(panel._filas[0])
+
+    assert panel.tabla.currentRow() == 0
+
+
 def test_boton_cuit_copia_al_portapapeles_sin_guiones(qtbot, conn):
     periodo = periodo_actual(conn)
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
@@ -1324,7 +1405,9 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     """Pedido explícito de la clienta: "Cambiamos el orden de los
     botones al final de cada registro. 'Editar' primero, 'Facturado'
     segundo, 'Archivar' tercero, Flecha Deshacer cuarto, '{ícono}CUIT'
-    quinto, '{ícono}Concepto' sexto"."""
+    quinto, '{ícono}Concepto' sexto" + (ronda posterior) "Ubicame un
+    botón chico... con una 'X' entre el botón 'Archivar' y el botón
+    'Deshacer'"."""
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo_actual(conn)}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
@@ -1335,11 +1418,115 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     textos = [
         panel.tabla.cellWidget(0, col).text()
         for col in (
-            panel._COL_EDITAR, panel._COL_FACTURADO, panel._COL_ARCHIVAR, panel._COL_DESHACER,
-            panel._COL_CUIT_BOTON, panel._COL_CONCEPTO,
+            panel._COL_EDITAR, panel._COL_FACTURADO, panel._COL_ARCHIVAR, panel._COL_INVALIDAR,
+            panel._COL_DESHACER, panel._COL_CUIT_BOTON, panel._COL_CONCEPTO,
         )
     ]
-    assert textos == ["Editar", "Facturado", "Archivar", "↩", "📋 CUIT", "📋 Concepto"]
+    assert textos == ["Editar", "Facturado", "Archivar", "X", "↩", "📋 CUIT", "📋 Concepto"]
+
+
+def test_colores_de_fila_por_condicion_fiscal(qtbot, conn):
+    """Pedido explícito de la clienta: "En la tabla dentro de los
+    verdes que ordene primero por período, luego por Condición
+    fiscal, poniendo arriba los que son Responsables inscriptos, esos
+    registros tienen que estar en rojo... Exentos... naranja...
+    Monotributo en color amarillo... Consumidor Final con color
+    verde"."""
+    from app.gui.estilos import COLOR_AMARILLO, COLOR_NARANJA, COLOR_ROJO, COLOR_VERDE
+
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
+    )
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Exento", CondicionFiscal="Exento", Importe=100)
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Mono", CondicionFiscal="Monotributo", Importe=100)
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    colores = {
+        panel.tabla.item(fila, panel._COL_NOMBRE).text(): panel.tabla.item(fila, panel._COL_NOMBRE).background().color()
+        for fila in range(panel.tabla.rowCount())
+    }
+    assert colores["Responsable"] == QColor(COLOR_ROJO)
+    assert colores["Exento"] == QColor(COLOR_NARANJA)
+    assert colores["Mono"] == QColor(COLOR_AMARILLO)
+    assert colores["CF"] == QColor(COLOR_VERDE)
+
+
+def test_colores_de_fila_condicion_fiscal_en_blanco_cae_a_verde(qtbot, conn):
+    from app.gui.estilos import COLOR_VERDE
+
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo_actual(conn)}-05", NombreCompleto="Sin condición", Importe=100,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.tabla.item(0, panel._COL_NOMBRE).background().color() == QColor(COLOR_VERDE)
+
+
+def test_orden_por_nivel_de_color_dentro_del_mismo_periodo(qtbot, conn):
+    """Pedido explícito de la clienta: dentro de los pendientes de un
+    mismo período, rojo arriba, luego naranja, amarillo y verde."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Mono", CondicionFiscal="Monotributo", Importe=100)
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
+    )
+    repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Exento", CondicionFiscal="Exento", Importe=100)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Responsable", "Exento", "Mono", "CF"]
+
+
+def test_orden_por_nivel_no_lo_pisa_el_sort_nativo_de_qt_por_fecha(qtbot, conn):
+    """Bug real encontrado al implementar este nivel de color:
+    `setSortingEnabled(True)` deja a Qt con un indicador de orden
+    DEFAULT (columna 0/Fecha, descendente) ya activo, así que
+    `self._filas` quedaba bien ordenada en Python pero la tabla
+    mostrada en pantalla la volvía a reordenar por el texto de Fecha —
+    invisible mientras las Fechas de prueba coincidían entre sí
+    (`test_orden_por_nivel_de_color_dentro_del_mismo_periodo`, que no
+    lo hubiera detectado). Acá las Fechas DIFIEREN a propósito (la más
+    nueva es justamente la de menor nivel, "verde") para que un sort
+    nativo por Fecha descendente la pondría primero — si el bug
+    reapareciera, este test lo detecta."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
+    )
+    repo.crear(Fecha=f"{periodo}-20", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Responsable", "CF"]
+
+
+def test_grises_quedan_al_final_despues_de_los_niveles_de_color(qtbot, conn):
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_cf = repo.crear(Fecha=f"{periodo}-05", NombreCompleto="CF", CondicionFiscal="Consumidor Final", Importe=100)
+    repo.actualizar(id_cf, Estado="Facturado")
+    repo.crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    nombres = [panel.tabla.item(fila, panel._COL_NOMBRE).text() for fila in range(panel.tabla.rowCount())]
+    assert nombres == ["Responsable", "CF"]
 
 
 def test_check_mostrar_registros_anteriores_por_defecto_destildado(qtbot, conn):
@@ -1367,6 +1554,31 @@ def test_check_mostrar_registros_anteriores_trae_periodos_previos(qtbot, conn):
     panel.check_mostrar_anteriores.setChecked(True)
 
     assert {f.nombre_completo for f in panel._filas} == {"Registro viejo", "Registro del período"}
+
+
+def test_mostrar_anteriores_excluye_facturados_y_archivados_de_periodos_viejos(qtbot, conn):
+    """Pedido explícito de la clienta, ronda posterior: "Se mantienen
+    los grises a la vista mientras el período seleccionado sea igual o
+    anterior al registro, si es posterior se saca de la vista. Solo se
+    mantienen los registros anteriores a la vista si no están
+    archivados o facturados" — con "Mostrar registros anteriores"
+    tildado, de un período VIEJO solo entran los Pendientes; uno ya
+    Facturado/Archivado de ese período viejo queda afuera. El período
+    EXACTAMENTE seleccionado sigue mostrando sus grises como siempre."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha="2026-10-05", NombreCompleto="Viejo pendiente", Importe=100)
+    id_viejo_facturado = repo.crear(Fecha="2026-10-06", NombreCompleto="Viejo facturado", Importe=200)
+    repo.actualizar(id_viejo_facturado, Estado="Facturado")
+    id_actual_facturado = repo.crear(Fecha="2026-11-05", NombreCompleto="Actual facturado", Importe=300)
+    repo.actualizar(id_actual_facturado, Estado="Facturado")
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel.check_mostrar_anteriores.setChecked(True)
+
+    nombres = {f.nombre_completo for f in panel._filas}
+    assert nombres == {"Viejo pendiente", "Actual facturado"}
 
 
 def test_f5_resetea_el_check_mostrar_registros_anteriores(qtbot, conn):
@@ -1434,8 +1646,11 @@ def test_f5_en_facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla(qtbot, 
     pantalla.pestanas.setCurrentWidget(panel)
     pantalla.reiniciar()
 
-    # Orden natural (Fecha más reciente arriba): "Ana" (20) antes que
-    # "Zulema" (05), no el orden alfabético que se había aplicado.
+    # Orden natural (período, luego nivel de color, luego nombre — ver
+    # `clave_orden_facturas_para_emitir`): las dos quedan en el mismo
+    # nivel ("verde", Condición fiscal en blanco), así que el desempate
+    # es por nombre — "Ana" antes que "Zulema" — no el orden alfabético
+    # por ESTA razón que se había aplicado al ordenar por encabezado.
     assert panel.tabla.item(0, panel._COL_NOMBRE).text() == "Ana"
     assert panel.tabla.item(1, panel._COL_NOMBRE).text() == "Zulema"
     assert panel.tabla.horizontalHeader().sortIndicatorSection() == -1

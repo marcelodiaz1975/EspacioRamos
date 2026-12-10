@@ -9,6 +9,7 @@ from app.negocio.facturacion_mensual import (
     campos_editables_facturacion,
     categoria_desde_relacion,
     clave_orden_facturacion,
+    clave_orden_facturas_para_emitir,
     cuit_sin_guiones,
     deshacer,
     duplicar_registro_manual,
@@ -16,7 +17,9 @@ from app.negocio.facturacion_mensual import (
     facturar,
     fila_facturacion_manual,
     generar_instancias_facturacion,
+    invalidar_y_acumular_total_cf,
     listar_facturacion,
+    nivel_color_facturas_para_emitir,
     nombre_profesional_facturacion,
     texto_concepto_facturar,
 )
@@ -869,3 +872,128 @@ def test_categoria_desde_relacion_vacia_o_desconocida_cae_al_default():
     assert categoria_desde_relacion(None) == "Personas de la familia"
     assert categoria_desde_relacion("") == "Personas de la familia"
     assert categoria_desde_relacion("Algo que no está en el mapeo") == "Personas de la familia"
+
+
+# ------------------------------------------------------------------- nivel_color_facturas_para_emitir
+
+
+@pytest.mark.parametrize(
+    "condicion_fiscal, nivel_esperado",
+    [
+        ("Responsable Inscripto", "rojo"), ("Exento", "naranja"),
+        ("Monotributo", "amarillo"), ("Consumidor Final", "verde"),
+        (None, "verde"), ("Algo que no está en el mapeo", "verde"),
+    ],
+)
+def test_nivel_color_pendiente_segun_condicion_fiscal(conn, condicion_fiscal, nivel_esperado):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Alguien", CondicionFiscal=condicion_fiscal, Importe=100,
+    )
+    fila = listar_facturacion(conn, periodo)[0]
+    assert fila.estado == "Pendiente"
+    assert nivel_color_facturas_para_emitir(fila) == nivel_esperado
+
+
+@pytest.mark.parametrize("estado", ["Facturado", "Archivado", "Invalido"])
+def test_nivel_color_gris_sin_importar_condicion_fiscal(conn, estado):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Alguien", CondicionFiscal="Responsable Inscripto",
+        Importe=100, Estado=estado,
+    )
+    fila = listar_facturacion(conn, periodo)[0]
+    assert nivel_color_facturas_para_emitir(fila) == "gris"
+
+
+def test_nivel_color_total_para_cf_es_violeta(conn):
+    periodo = periodo_actual(conn)
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-30", NombreCompleto="Total para CF", Importe=1000, Estado="Pendiente",
+    )
+    fila = listar_facturacion(conn, periodo)[0]
+    assert nivel_color_facturas_para_emitir(fila) == "violeta"
+
+
+# ------------------------------------------------------------------- clave_orden_facturas_para_emitir
+
+
+def test_orden_facturas_para_emitir_periodo_mas_reciente_primero():
+    from app.negocio.facturacion_mensual import FilaFacturacion
+
+    fila_vieja = FilaFacturacion(
+        tipo="manual", id=1, fecha="2026-10-05", nombre_completo="Vieja", cuit=None,
+        condicion_fiscal=None, relacion=None, titular_cuenta_receptora=None, importe=100,
+        estado="Pendiente", motivo_archivado=None, concepto_a_facturar=None,
+    )
+    fila_nueva = FilaFacturacion(
+        tipo="manual", id=2, fecha="2026-11-05", nombre_completo="Nueva", cuit=None,
+        condicion_fiscal=None, relacion=None, titular_cuenta_receptora=None, importe=100,
+        estado="Pendiente", motivo_archivado=None, concepto_a_facturar=None,
+    )
+    orden = sorted(
+        [fila_vieja, fila_nueva], key=lambda f: clave_orden_facturas_para_emitir(f, "2026-11"),
+    )
+    assert [f.nombre_completo for f in orden] == ["Nueva", "Vieja"]
+
+
+# ------------------------------------------------------------------- invalidar_y_acumular_total_cf
+
+
+def test_invalidar_registro_cambia_estado_a_invalido(conn):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Pago", Importe=1000,
+    )
+    invalidar_y_acumular_total_cf(conn, id_registro, periodo)
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").obtener(id_registro)["Estado"] == "Invalido"
+
+
+def test_invalidar_registro_crea_total_para_cf_con_fecha_ultimo_dia_del_periodo(conn):
+    periodo = periodo_actual(conn)
+    id_registro = obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Pago", Importe=1000,
+    )
+    invalidar_y_acumular_total_cf(conn, id_registro, periodo)
+    filas = listar_facturacion(conn, periodo)
+    total = next(f for f in filas if f.nombre_completo == "Total para CF")
+    assert total.importe == 1000
+    assert total.estado == "Pendiente"
+    assert total.fecha.startswith(periodo)
+    assert int(total.fecha.split("-")[2]) >= 28  # último día del mes, cualquiera sea su cantidad de días
+
+
+def test_invalidar_dos_registros_acumula_el_importe_en_la_misma_fila(conn):
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_uno = repo.crear(Fecha=f"{periodo}-10", NombreCompleto="Pago uno", Importe=45000)
+    id_dos = repo.crear(Fecha=f"{periodo}-11", NombreCompleto="Pago dos", Importe=5000)
+
+    invalidar_y_acumular_total_cf(conn, id_uno, periodo)
+    invalidar_y_acumular_total_cf(conn, id_dos, periodo)
+
+    filas = listar_facturacion(conn, periodo)
+    filas_total = [f for f in filas if f.nombre_completo == "Total para CF"]
+    assert len(filas_total) == 1  # no se duplica, se acumula en la misma fila
+    assert filas_total[0].importe == 50000
+
+
+def test_invalidar_fila_acumulada_invalida_todos_los_ids_agrupados(conn):
+    """`id_fila` puede ser una lista (fila acumulada por CUIT/Estado,
+    `_acumular_manuales`) — se invalida cada movimiento agrupado y se
+    suma el Importe de todos a la vez."""
+    periodo = periodo_actual(conn)
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_uno = repo.crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Paciente", CUIT="20111111112",
+        Relacion="Paciente de Celeste", Importe=1000,
+    )
+    id_dos = repo.crear(
+        Fecha=f"{periodo}-11", NombreCompleto="Paciente", CUIT="20111111112",
+        Relacion="Paciente de Celeste", Importe=500,
+    )
+    invalidar_y_acumular_total_cf(conn, [id_uno, id_dos], periodo)
+    assert repo.obtener(id_uno)["Estado"] == "Invalido"
+    assert repo.obtener(id_dos)["Estado"] == "Invalido"
+    total = next(f for f in listar_facturacion(conn, periodo) if f.nombre_completo == "Total para CF")
+    assert total.importe == 1500

@@ -100,6 +100,7 @@ COLOR_NIVEL_2 = "#E07B39"  # naranja — sub-encabezados
 COLOR_DIA_GRILLA = "#6B0000"  # bordó — encabezados de grilla
 COLOR_VERDE = "#4CAF50"
 COLOR_AMARILLO = "#F5D547"
+COLOR_NARANJA = "#E07B39"  # mismo valor que mensajeria._COLOR_FONDO["naranja"], para fondo de fila
 COLOR_ROJO = "#C0392B"
 COLOR_VIOLETA = "#8E44AD"  # mismo valor que mensajeria._COLOR_FONDO["violeta"], para fondo de fila
 COLOR_GRIS = "#9E9E9E"  # mismo valor que mensajeria._COLOR_FONDO["gris"], para fondo de fila

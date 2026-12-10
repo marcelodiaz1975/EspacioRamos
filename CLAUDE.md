@@ -3581,3 +3581,121 @@ acá entero):
   unidad del EP 'K'" (no se encontró ninguna tabla de tarifas por
   consultorio en el esquema todavía).
 
+**Aclaraciones recibidas, ya resueltas:**
+
+1. **Regla de visibilidad de los grises con "Mostrar registros
+   anteriores".** La clienta confirmó la lectura unificada: de los
+   registros de períodos ANTERIORES al seleccionado, solo se siguen
+   viendo los Pendientes — un Facturado/Archivado de un período viejo
+   desaparece de la vista; el período EXACTAMENTE seleccionado sigue
+   mostrando sus grises como siempre (sin este filtro adicional).
+2. **"Valor hora regular del mes anterior del consultorio 4 de la
+   unidad del EP 'K'".** La clienta explicó la fórmula completa
+   ("Es el valor por hora regular del consultorio elegido. A ese valor
+   se le aplica el descuento que le corresponde al profesional, el 18%
+   ... se multiplica por la cantidad total de lunes del mes anterior y
+   por 4, que es un valor editable, son las horas que tiene ese
+   profesional ese día") — y, investigando el esquema con ese dato en
+   mano, SÍ existe la tabla: `Consultorio.ValorHoraRegularAnterior`
+   (`app/db/schema.sql`, sección 3.3 — ya usada por `app/negocio/
+   valores.py` para liquidaciones/vacaciones, no se había encontrado
+   antes por buscar "tarifa" en vez de "ValorHoraRegular"). Confirmado
+   contra la BD real adjuntada: Myrian Castro (R54) tiene exactamente
+   una `ReservaRegular` de los Lunes de 17 a 21hs (4 horas) en
+   `IdConsultorio=11` (NumeroConsultorio=4, `Unidad.Departamento='EP
+   "K"'`, Edificio "Imperio") — coincide exacto con la descripción.
+
+## Facturas para emitir: rediseño de color/orden + botón "X" (Invalido) + "Total para CF"
+
+Pedido explícito de la clienta (ver la cita completa en la ronda
+anterior) — cierre de los tres puntos de "Facturas para emitir" que
+quedaban pendientes de aclaración:
+
+**1. Color por Condición fiscal + orden.** `nivel_color_facturas_para_
+emitir(fila)` nueva (`app/negocio/facturacion_mensual.py`): para una
+fila Pendiente real, el nivel depende de su Condición fiscal
+("Responsable Inscripto" → rojo, "Exento" → naranja, "Monotributo" →
+amarillo, "Consumidor Final" o cualquier otra/en blanco → verde,
+default seguro); Facturado/Archivado/Invalido son todos "gris"
+(mismo criterio que ya agrupaba Facturado/Archivado); "Total para CF"
+(ver el punto 2) es su propio nivel, "violeta". `COLOR_NARANJA` nueva
+en `app/gui/estilos.py` (mismo valor que `mensajeria._COLOR_FONDO
+["naranja"]`, ya usado en otras pantallas del sistema).
+`clave_orden_facturas_para_emitir(fila, periodo_vista)` nueva ordena
+primero por período (más reciente arriba — relevante con "Mostrar
+registros anteriores"), luego por ese nivel (rojo, naranja, amarillo,
+verde, violeta, gris, en ese orden) — reemplaza a `clave_orden_
+facturacion` (que se queda sin tocar, sigue usada por "Transferencias
+recibidas") SOLO en `listar_facturacion`.
+
+**Bug real encontrado al implementar esto** (no pedido, hallazgo
+propio): `self.tabla.setSortingEnabled(True)` deja a Qt con un
+indicador de orden DEFAULT (columna 0/Fecha, descendente) ya activo
+desde la primera vez que se llama — así que cada `actualizar()`
+siguiente volvía a aplicar ESE sort nativo (por el TEXTO de la celda
+Fecha) por encima del orden ya calculado en Python, invisible hasta
+ahora porque el orden viejo (Fecha descendente) coincidía con ese
+default; el nuevo orden (período + nivel de color) ya no coincide, así
+que la tabla real seguía mostrando el orden viejo aunque `self._filas`
+ya estuviera bien ordenada — confirmado armando un script aislado,
+comparando con y sin el fix, y con una captura de pantalla antes/
+después. Fix: `self.tabla.horizontalHeader().setSortIndicator(-1,
+Qt.SortOrder.AscendingOrder)` una sola vez en la construcción de la
+tabla de "Facturas para emitir" (y, preventivamente, también en
+"Transferencias recibidas" — ahí el bug no llega a manifestarse porque
+Fecha es la clave PRIMARIA en los dos esquemas de orden, misma
+dirección, así que nunca diverge, pero se limpia igual por consistencia)
+— confirmado que no se "repierde" en los `setSortingEnabled(False)`/
+`True` que hace cada `actualizar()`, así que el orden por encabezado
+que el usuario elija a mano (clienta hace click para ordenar) sigue
+funcionando exactamente igual.
+
+**2. Botón "X" → Invalido + "Total para CF".** `RegistroFacturacionMensual.
+Estado` suma un cuarto valor, "Invalido" (CHECK ensanchado con el patrón
+estándar de este módulo — tabla nueva, copiar, reemplazar; migración
+`_ampliar_estado_registro_facturacion_a_invalido`, lee la definición
+real desde `sqlite_master` y reemplaza solo el CHECK viejo, igual
+criterio que `_permitir_profesional_sin_apellido`). Botón nuevo "X"
+(`_COL_INVALIDAR`, entre "Archivar" y "↩" Deshacer, habilitado solo
+para una fila "manual" Pendiente — una instancia "auto" no tiene
+Importe propio que acumular) llama a `invalidar_y_acumular_total_cf
+(conn, id_fila, periodo)` nueva: pone el/los registro/s en "Invalido" y
+busca-o-crea la fila sintética "Total para CF" (Fecha = último día de
+`periodo`, identificada por Nombre+Fecha, nunca por un id propio),
+acumulando el Importe invalidado en su propio Importe (un segundo click
+en el mismo período suma al mismo lugar en vez de duplicar la fila,
+tal como pidió la clienta con su ejemplo de $45000+$5000).
+
+**3. Foco al primer registro tras Facturar/Archivar.** `_enfocar_
+primera_fila()` nueva, llamada al final de `_facturar`/`_archivar`
+("estilo el centro de mensajería" — el reordenado en sí ya lo da
+gratis el nuevo nivel "gris" al final; esto solo mueve el foco/
+selección al primer renglón de la tabla ya reordenada).
+
+Tests nuevos: `tests/test_facturacion_mensual.py` (13: nivel de color
+en sus seis casos — cuatro Condición fiscal + gris parametrizado ×3
+estados + violeta "Total para CF"; orden por período; invalidar cambia
+estado/crea Total para CF/acumula dos veces/fila acumulada invalida
+todos los ids agrupados); `tests/test_gui_facturacion_mensual.py` (9:
+colores por Condición fiscal en la tabla real, Condición fiscal en
+blanco cae a verde, orden por nivel dentro del mismo período, grises al
+final, regresión específica del bug de sort nativo de Qt con Fechas
+que DIFIEREN entre niveles, botón X invalida y acumula con captura real
+de color violeta, X deshabilitado para fila automática/para una fila
+que ya no está Pendiente, foco a la primera fila tras Facturar);
+`tests/test_migraciones.py` (ensanchar el CHECK, mismo patrón de
+pruebas que el resto del módulo). pyflakes limpio en los cinco archivos
+tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/gui/
+estilos.py`, `app/negocio/facturacion_mensual.py`, `app/gui/pantallas/
+facturacion_mensual.py`) + los dos archivos de test. Capturas de
+pantalla (Qt offscreen) confirmando los cinco colores, el orden
+correcto, y la fila "Total para CF" acumulando dos invalidaciones antes
+y después del fix del bug de sort nativo. Suite de `test_facturacion_
+mensual.py`/`test_gui_facturacion_mensual.py`/`test_pdf_facturacion_
+mensual.py`: 186 passed.
+
+Con esto queda cerrado el rediseño completo de "Facturas para emitir".
+Pendiente de esta misma ronda: las tres solapas nuevas de Facturación
+mensual (Myrian Castro/Inquilinos/Rendición IT Expert SRL), todavía sin
+empezar.
+

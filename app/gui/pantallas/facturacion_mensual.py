@@ -62,7 +62,15 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.crud_generico import _normalizar_busqueda
-from app.gui.estilos import COLOR_GRIS, COLOR_TEXTO_CLARO, COLOR_VERDE
+from app.gui.estilos import (
+    COLOR_AMARILLO,
+    COLOR_GRIS,
+    COLOR_NARANJA,
+    COLOR_ROJO,
+    COLOR_TEXTO_CLARO,
+    COLOR_VERDE,
+    COLOR_VIOLETA,
+)
 from app.gui.pantallas.novedades import _titulo_campo
 from app.gui.pantallas.pagos import _SpinMonto
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
@@ -86,7 +94,9 @@ from app.negocio.facturacion_mensual import (
     facturar,
     fila_facturacion_manual,
     generar_instancias_facturacion,
+    invalidar_y_acumular_total_cf,
     listar_facturacion,
+    nivel_color_facturas_para_emitir,
     nombre_profesional_facturacion,
 )
 from app.negocio.listas_editables import opciones_lista
@@ -98,6 +108,13 @@ from app.repositorio.registro import obtener_repositorio
 _ANCHO_CAMPO = 260
 _ANCHO_CAMPO_FILTRO = 180
 _FORMATO_FECHA = "ddd dd-MM-yyyy"
+
+# "Facturas para emitir": color de fondo por nivel (ver `nivel_color_
+# facturas_para_emitir`, `app/negocio/facturacion_mensual.py`).
+_COLOR_POR_NIVEL = {
+    "rojo": COLOR_ROJO, "naranja": COLOR_NARANJA, "amarillo": COLOR_AMARILLO,
+    "verde": COLOR_VERDE, "violeta": COLOR_VIOLETA, "gris": COLOR_GRIS,
+}
 
 # Pedido explícito de la clienta: "Agregar a la base"/"Editar de la
 # base" (a la mitad del ancho normal, `_ANCHO_CAMPO // 2`) no entraban
@@ -714,6 +731,17 @@ class _PanelIngresoDatos(QWidget):
         # (`_seleccionar_fila`/`_aplicar_filtros` resuelven por ese
         # índice guardado, no por la posición visual).
         self.tabla.setSortingEnabled(True)
+        # Mismo saneamiento preventivo que `_PanelListadoPorPeriodo.
+        # _armar_ui` (ver su comentario para el bug real que lo motivó):
+        # `setSortingEnabled(True)` deja a Qt con un indicador de orden
+        # DEFAULT (columna 0, descendente) ya activo, que podría volver
+        # a aplicar un sort nativo por el texto de Fecha por encima del
+        # ya calculado en Python (`clave_orden_facturacion`) en algún
+        # caso futuro donde dejen de coincidir — acá hoy coinciden
+        # siempre (Fecha es la clave PRIMARIA de los dos, misma
+        # dirección), así que no es un bug activo en esta tabla, pero se
+        # limpia igual por las dudas, mismo criterio preventivo.
+        self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         # Pedido explícito de la clienta: aprovechar el ancho disponible
         # de la pantalla — "Nombre completo"/"Titular cuenta receptora"
         # (las columnas de texto más variable) se estiran, el resto
@@ -1074,8 +1102,12 @@ class _PanelListadoPorPeriodo(QWidget):
     # Pedido explícito de la clienta: "Cambiamos el orden de los
     # botones al final de cada registro. 'Editar' primero, 'Facturado'
     # segundo, 'Archivar' tercero, Flecha Deshacer cuarto, 'CUIT'
-    # quinto, 'Concepto' sexto".
-    _COL_EDITAR, _COL_FACTURADO, _COL_ARCHIVAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 8, 9, 10, 11, 12, 13
+    # quinto, 'Concepto' sexto". Ronda posterior: "Ubicame un botón
+    # chico del tamaño de la flecha de deshacer con una 'X' entre el
+    # botón 'Archivar' y el botón 'Deshacer'" — `_COL_INVALIDAR` nueva
+    # entre las dos, el resto corrido una posición.
+    _COL_EDITAR, _COL_FACTURADO, _COL_ARCHIVAR = 8, 9, 10
+    _COL_INVALIDAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 11, 12, 13, 14
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -1195,17 +1227,17 @@ class _PanelListadoPorPeriodo(QWidget):
         fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
-        self.tabla = QTableWidget(0, 14)
+        self.tabla = QTableWidget(0, 15)
         self.tabla.setHorizontalHeaderLabels(
             [
                 "Fecha", "Nombre completo", "CUIT", "Condición fiscal", "Relación",
-                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "", "",
+                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "", "", "",
             ],
         )
         # Pedido explícito de la clienta: aprovechar todo el ancho
         # disponible — "Nombre completo"/"Titular cuenta receptora" se
         # estiran, el resto de las columnas de datos queda al ancho
-        # justo de su contenido y las seis de botones al ancho fijo de
+        # justo de su contenido y las siete de botones al ancho fijo de
         # cada botón.
         header = self.tabla.horizontalHeader()
         for columna in (self._COL_NOMBRE, self._COL_TITULAR):
@@ -1213,7 +1245,7 @@ class _PanelListadoPorPeriodo(QWidget):
         for columna in (
             self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
             self._COL_IMPORTE, self._COL_ESTADO,
-            self._COL_EDITAR, self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_DESHACER,
+            self._COL_EDITAR, self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_INVALIDAR, self._COL_DESHACER,
             self._COL_CUIT_BOTON, self._COL_CONCEPTO,
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
@@ -1237,6 +1269,23 @@ class _PanelListadoPorPeriodo(QWidget):
         # propia `FilaFacturacion` por clausura — no dependen del
         # índice de fila y no se ven afectadas por el reordenamiento).
         self.tabla.setSortingEnabled(True)
+        # Bug real encontrado al implementar el nivel de color: `setSortingEnabled(True)`
+        # deja a Qt con un indicador de orden DEFAULT (columna 0,
+        # descendente) ya activo, así que cada `actualizar()` siguiente
+        # vuelve a aplicar ESE sort nativo (por el texto de la celda
+        # Fecha) por encima del orden ya calculado en Python
+        # (`clave_orden_facturas_para_emitir`) — invisible hasta ahora
+        # porque el orden viejo (Fecha descendente) coincidía con el
+        # default de Qt; el nuevo orden (período + nivel de color) ya
+        # no coincide, así que quedaba sin aplicarse en la pantalla real
+        # aunque `self._filas` ya estuviera bien ordenada (confirmado
+        # armando un script aislado, comparando con y sin este fix). Se
+        # limpia una sola vez acá, en la construcción —
+        # `setSortIndicator(-1, ...)` no se vuelve a perder en los
+        # `setSortingEnabled(False)`/`True` que hace `actualizar()` en
+        # cada repoblado, así que el orden por encabezado que el usuario
+        # elija después sigue funcionando exactamente igual.
+        self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         layout.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
@@ -1306,8 +1355,7 @@ class _PanelListadoPorPeriodo(QWidget):
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(fila.estado))
             self._armar_botones_fila(fila_idx, fila)
 
-            color = COLOR_VERDE if fila.estado == "Pendiente" else COLOR_GRIS
-            fondo = QColor(color)
+            fondo = QColor(_COLOR_POR_NIVEL[nivel_color_facturas_para_emitir(fila)])
             for columna in range(self._COL_FECHA, self._COL_ESTADO + 1):
                 item = self.tabla.item(fila_idx, columna)
                 if item is not None:
@@ -1389,6 +1437,19 @@ class _PanelListadoPorPeriodo(QWidget):
             self._COL_ARCHIVAR, "Archivar", lambda _c=False, f=fila: self._archivar(f),
         )
         boton_archivar.setEnabled(fila.estado == "Pendiente")
+        # Pedido explícito de la clienta: "Ubicame un botón chico del
+        # tamaño de la flecha de deshacer con una 'X' entre el botón
+        # 'Archivar' y el botón 'Deshacer' — Ese botón archiva el
+        # registro, lo manda a gris, le cambia el estado a Invalido, y
+        # genera un nuevo registro... 'Total para CF'... el importe va
+        # a ir acumulando" — solo tiene sentido para una fila "manual"
+        # (tiene un Importe propio que acumular; una instancia "auto"
+        # no lo tiene), mismo criterio de habilitado que "Facturado"/
+        # "Archivar" (no corresponde invalidar algo que ya se bajó).
+        boton_invalidar = _boton(
+            self._COL_INVALIDAR, "X", lambda _c=False, f=fila: self._invalidar(f),
+        )
+        boton_invalidar.setEnabled(fila.tipo == "manual" and fila.estado == "Pendiente")
         boton_deshacer = _boton(self._COL_DESHACER, "↩", lambda _c=False, f=fila: self._deshacer(f))
         boton_deshacer.setEnabled(fila.estado != "Pendiente")
         # "{ícono/símbolo de copiar, dos hojitas o algo así} CUIT"/
@@ -1402,9 +1463,21 @@ class _PanelListadoPorPeriodo(QWidget):
         )
         boton_concepto.setEnabled(bool(fila.concepto_a_facturar))
 
+    def _enfocar_primera_fila(self) -> None:
+        """Pedido explícito de la clienta: "Cuando un concepto de
+        factura o se archiva baja como gris abajo de los verdes,
+        estilo el centro de mensajería, y el foco queda en el primer
+        registro de la tabla" — el reordenado en sí ya lo da gratis
+        `clave_orden_facturas_para_emitir` (gris queda al final); acá
+        solo hace falta mover el foco/selección al primer renglón."""
+        if self.tabla.rowCount() > 0:
+            self.tabla.setCurrentCell(0, self._COL_FECHA)
+        self.tabla.setFocus()
+
     def _facturar(self, fila: FilaFacturacion) -> None:
         facturar(self.conn, fila.tipo, fila.id)
         self.actualizar()
+        self._enfocar_primera_fila()
         QMessageBox.information(self, "Facturado", "Registro marcado como facturado con éxito.")
 
     def _archivar(self, fila: FilaFacturacion) -> None:
@@ -1415,7 +1488,16 @@ class _PanelListadoPorPeriodo(QWidget):
             return
         archivar(self.conn, fila.tipo, fila.id, motivo.strip() or None)
         self.actualizar()
+        self._enfocar_primera_fila()
         QMessageBox.information(self, "Archivar", "Registro archivado con éxito.")
+
+    def _invalidar(self, fila: FilaFacturacion) -> None:
+        invalidar_y_acumular_total_cf(self.conn, fila.id, self._periodo_elegido())
+        self.actualizar()
+        self._enfocar_primera_fila()
+        QMessageBox.information(
+            self, "Invalidar", "Registro invalidado con éxito — el importe se acumuló en \"Total para CF\".",
+        )
 
     def _deshacer(self, fila: FilaFacturacion) -> None:
         deshacer(self.conn, fila.tipo, fila.id)

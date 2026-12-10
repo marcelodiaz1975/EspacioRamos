@@ -1139,7 +1139,14 @@ CREATE TABLE IF NOT EXISTS RegistroFacturacionMensual (
     Relacion TEXT,
     TitularCuentaReceptora TEXT,
     Importe REAL NOT NULL,
-    Estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado')),
+    -- 'Invalido' (pedido explícito de la clienta, botón "X" de "Facturas
+    -- para emitir"): archiva el registro (gris, igual que Facturado/
+    -- Archivado) y acumula su Importe en la fila sintética "Total para
+    -- CF" — ver `invalidar_y_acumular_total_cf` (`app/negocio/
+    -- facturacion_mensual.py`). Solo aplica acá (RegistroFacturacionMensual,
+    -- "manual") — una InstanciaFacturacionMensual "auto" no tiene ningún
+    -- Importe propio que acumular, así que ese botón no se ofrece ahí.
+    Estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado', 'Invalido')),
     MotivoArchivado TEXT
 );
 
