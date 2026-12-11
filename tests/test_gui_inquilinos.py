@@ -285,13 +285,16 @@ def test_showevent_refresca_la_tabla_sin_tocar_el_periodo(qtbot, conn, monkeypat
     assert panel.combo_periodo.currentData() == "2026-11"
 
 
-def test_tabla_tiene_el_triple_del_alto_automatico_de_qt(qtbot, conn):
-    """Pedido explícito de la clienta: "Dale el triple de alto a la
-    tabla donde están los datos"."""
-    from PySide6.QtWidgets import QTableWidget
+def test_tabla_tiene_alto_fijo_de_cinco_filas_sin_tapar_generar_facturas(qtbot, conn):
+    """Pedido explícito de la clienta en esta ronda: "Reducí el alto de
+    la tabla de manera que el botón 'Generar facturas' se vea dentro de
+    la pantalla sin necesidad de escrolear" — reemplaza al triplicado
+    literal de una ronda anterior (que dejaba el botón fuera de
+    pantalla) por un alto fijo de 5 filas (`_alto_para_filas`, mismo
+    mecanismo que Llaves/Reservas/IT Expert)."""
+    from app.gui.pantallas.llaves import _alto_para_filas
 
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     tabla = pantalla.panel_inquilinos.tabla
-    tabla_referencia = QTableWidget(0, tabla.columnCount())
-    assert tabla.height() == tabla_referencia.sizeHint().height() * 3
+    assert tabla.height() == _alto_para_filas(tabla, 5)

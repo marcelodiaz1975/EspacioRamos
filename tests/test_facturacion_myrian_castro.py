@@ -356,6 +356,50 @@ def test_generar_facturas_de_dos_periodos_distintos_no_se_mezclan(conn):
     assert fechas == {"2026-11-30", "2026-12-31"}
 
 
+def test_generar_facturas_adopta_huerfanos_en_vez_de_duplicar(conn):
+    """Bug real reportado por la clienta ("Veo un registro en la tabla
+    de Myrian Castro por $720.000, el doble de $360.000, una de las
+    facturas, revisar"): causa raíz en `_ampliar_estado_registro_
+    facturacion_a_invalido` (`app.db.migraciones`, ya corregida) —
+    antes del fix, cada click de "Generar facturas" creaba el
+    `RegistroFacturacionMensual` del concepto 1 pero nunca llegaba a
+    rastrearlo (FK rota), así que el chequeo de idempotencia nunca lo
+    encontraba y el siguiente click creaba OTRO más, sin que ninguno
+    llegara a generar el concepto 2. Reproduce el caso real: dos
+    `RegistroFacturacionMensual` huérfanos (sin ninguna fila en
+    `InstanciaFacturacionMyrianCastro` que los rastree) con el mismo
+    Fecha/CUIT/Relación de Myrian Castro, y confirma que un solo
+    llamado a `generar_facturas` los ADOPTA (uno por concepto) en vez
+    de crear filas nuevas — "Facturas para emitir" deja de verlos como
+    manuales sueltos (que `_acumular_manuales` fusionaría) apenas
+    quedan rastreados."""
+    id_profesional = _armar_profesional_myrian(conn)
+    guardar_configuracion(conn, IdProfesional=id_profesional, CuentaReceptora="Marcelo - CA Banco Hipotecario")
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_huerfano_1 = repo.crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", CUIT="27-23594045-6",
+        CondicionFiscal="Responsable Inscripto", Relacion="Profesional del espacio",
+        TitularCuentaReceptora="Marcelo - CA Banco Hipotecario", Importe=360000,
+    )
+    id_huerfano_2 = repo.crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", CUIT="27-23594045-6",
+        CondicionFiscal="Responsable Inscripto", Relacion="Profesional del espacio",
+        TitularCuentaReceptora="Marcelo - CA Banco Hipotecario", Importe=360000,
+    )
+
+    generar_facturas(conn, PERIODO, importe_concepto1=360000, importe_concepto2=154782)
+
+    filas = repo.listar()
+    assert len(filas) == 2  # no se crea ninguna fila nueva, los dos huérfanos se adoptan
+    ids = {f["IdRegistroFacturacion"] for f in filas}
+    assert ids == {id_huerfano_1, id_huerfano_2}
+    importes = sorted(f["Importe"] for f in filas)
+    assert importes == [154782, 360000]
+    instancias = conn.execute("SELECT * FROM InstanciaFacturacionMyrianCastro").fetchall()
+    assert len(instancias) == 2
+    assert {i["IdRegistroFacturacion"] for i in instancias} == {id_huerfano_1, id_huerfano_2}
+
+
 # ------------------------------------------------------------------- opciones_dia_semana / opciones_consultorio
 
 

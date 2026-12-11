@@ -18,10 +18,16 @@ def conn(tmp_path):
     connection = init_database(tmp_path / "test.db")
     sembrar_valores_por_defecto(connection)
     # "Marcelo Díaz" como "Miembro de la familia" — opción default de
-    # `combo_emisor` en `_DialogoFacturaPropiaITExpert`.
+    # `combo_emisor` en `_DialogoFacturaPropiaITExpert`. "IT Expert SRL"
+    # como "Empresa vinculada" (catálogo "Empresas y comercios") —
+    # opción default de `combo_destinatario`, con su CUIT real.
     connection.execute(
         "INSERT INTO PersonaFamilia (Nombre, Categoria, Relacion) VALUES ('Marcelo Díaz', "
         "'Personas de la familia', 'Miembro de la familia')"
+    )
+    connection.execute(
+        "INSERT INTO PersonaFamilia (Nombre, Categoria, Relacion, CUIT, CondicionFiscal) VALUES "
+        "('IT Expert SRL', 'Empresas y comercios', 'Empresa vinculada', '30-71180511-3', 'Responsable Inscripto')"
     )
     connection.commit()
     yield connection
@@ -317,11 +323,64 @@ def test_showevent_refresca_sin_tocar_el_periodo(qtbot, conn):
     assert panel.combo_periodo.currentData() == "2026-11"
 
 
+def test_f5_resetea_el_periodo_a_anterior(qtbot, conn):
+    """Pedido explícito de la clienta: "Al ingresar a la solapa o al
+    refrescar con F5 que por defecto el período seleccionado sea el
+    anterior" — "al ingresar a la solapa" ya lo hacía `__init__`; F5 no
+    tenía ningún `reiniciar()` todavía (a diferencia de `showEvent`,
+    que por diseño no toca el período — ver el test de arriba)."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    assert panel.combo_periodo.currentData() == "2026-11"
+
+    panel.reiniciar()
+
+    assert panel.combo_periodo.currentIndex() == 1
+    assert panel.combo_periodo.currentData() == periodo_anterior(periodo_actual(conn))
+
+
 def test_dialogo_factura_propia_nueva_default_emisor_marcelo_y_fecha_fin_de_mes(qtbot, conn):
     dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
     qtbot.addWidget(dialogo)
     assert dialogo.combo_emisor.currentText() == "Marcelo Díaz"
     assert dialogo.campo_fecha.date().toString("yyyy-MM-dd") == "2026-11-30"
+
+
+def test_dialogo_factura_propia_nueva_default_destinatario_it_expert_srl(qtbot, conn):
+    """Pedido explícito de la clienta: "Destinatario (por defecto IT
+    Expert SRL)"."""
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+    assert dialogo.combo_destinatario.currentText() == "IT Expert SRL"
+
+
+def test_dialogo_factura_propia_cuit_emisor_y_destinatario_son_de_solo_lectura_y_en_vivo(qtbot, conn):
+    """Pedido explícito de la clienta: "CUIT emisor"/"CUIT destinatario
+    (por defecto el CUIT de la empresa)" — se resuelven en vivo contra
+    la `PersonaFamilia` elegida en cada combo, nunca se tipean a mano."""
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+    assert dialogo.campo_cuit_emisor.isReadOnly()
+    assert dialogo.campo_cuit_destinatario.isReadOnly()
+    assert dialogo.campo_cuit_destinatario.text() == "30-71180511-3"  # default: CUIT de IT Expert SRL
+    assert dialogo.campo_cuit_emisor.text() == ""  # Marcelo Díaz no tiene CUIT cargado en este fixture
+
+    conn.execute("UPDATE PersonaFamilia SET CUIT = '20-11111111-1' WHERE Nombre = 'Marcelo Díaz'")
+    dialogo.combo_emisor.setCurrentText("Marcelo Díaz")  # ya era la selección, pero fuerza la señal
+    dialogo._al_cambiar_emisor()
+    assert dialogo.campo_cuit_emisor.text() == "20-11111111-1"
+
+
+def test_dialogo_factura_propia_incluye_cuenta_receptora(qtbot, conn):
+    """Pedido explícito de la clienta: agregar "Cuenta receptora" al
+    cuadro de diálogo, reusando la `ListaEditable` ya usada en toda
+    Facturación mensual."""
+    dialogo = _DialogoFacturaPropiaITExpert(conn, "2026-11")
+    qtbot.addWidget(dialogo)
+    dialogo.combo_cuenta_receptora.setCurrentText("Marcelo - CA Banco Hipotecario")
+    assert dialogo.valores()["cuenta_receptora"] == "Marcelo - CA Banco Hipotecario"
 
 
 def test_dialogo_factura_propia_elegir_modelo_precarga_el_texto_resuelto(qtbot, conn):
@@ -595,10 +654,15 @@ def test_generar_facturas_traslada_las_facturas_familiares_a_facturas_para_emiti
     """Pedido explícito de la clienta: "Abajo del botón 'Exportar a
     PDF' agregame un botón que diga 'Generar facturas'... Tiene que
     pasar los datos de las facturas detalladas en la tabla 'Facturas
-    familiares'... a la solapa 'Facturas para emitir'"."""
+    familiares'... a la solapa 'Facturas para emitir'". Ronda posterior:
+    lo que se traslada es la identidad del DESTINATARIO (la empresa),
+    no la del Emisor — "que pase el nombre de la empresa en lugar del
+    mío, el cuit de la empresa en lugar del mío, la relación de la
+    empresa con nosotros"."""
     def _exec_falso(self):
         self.campo_comprobante.setText("00005-00000534")
         self.combo_emisor.setCurrentText("Marcelo Díaz")
+        self.combo_destinatario.setCurrentText("IT Expert SRL")
         self.spin_importe.setValue(2900000)
         return QDialog.DialogCode.Accepted
 
@@ -614,8 +678,10 @@ def test_generar_facturas_traslada_las_facturas_familiares_a_facturas_para_emiti
     panel_facturas = pantalla.panel_listado_periodo
     panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
     panel_facturas.actualizar()
-    nombres = {f.nombre_completo for f in panel_facturas._filas}
-    assert nombres == {"Marcelo Díaz"}
+    filas = panel_facturas._filas
+    assert {f.nombre_completo for f in filas} == {"IT Expert SRL"}
+    assert {f.cuit for f in filas} == {"30-71180511-3"}
+    assert {f.relacion for f in filas} == {"Empresa vinculada"}
 
 
 def test_generar_facturas_error_inesperado_muestra_cartel_critico(qtbot, conn, monkeypatch):

@@ -4894,3 +4894,174 @@ los ya documentados de calibración de fuentes del sandbox
 de_aisladas_quedan_igual_de_compactos_que_los_de_regulares`), ajenos a
 esta ronda.
 
+
+## Bug crítico: FK rota hacia "RegistroFacturacionMensual_vieja" + ajustes de Inquilinos/IT Expert SRL
+
+Pedido explícito de la clienta, varios puntos sobre Facturación mensual
+(con BD real adjuntada):
+
+> "Formulario 'Facturación mensual' - Solapa 'Inquilinos': Reducí el
+> alto de la tabla de manera que el botón 'Generar facturas' se vea
+> dentro de la pantalla sin necesidad de escrolear."
+>
+> "Formulario 'Facturación mensual' - Solapas 'Myrian Castro' e
+> 'Inquilinos': Pincho en el botón 'Generar facturas' y me sale un
+> alerta que dice 'No se pudieron genarar las facturas . No such
+> table: RegistroFacturaciónMensual_vieja'. Veo un registro en la
+> tabla de Myrian Castro por $720.000, el doble de $360.000, una de
+> las facturas, revisar. Veo un registro de Edgar por $812.000, la
+> suma de los inquilinos, revisar."
+
+**Causa raíz, confirmada contra la BD real adjuntada**: `_ampliar_
+estado_registro_facturacion_a_invalido` (`app/db/migraciones.py`, la
+migración que ensanchó `RegistroFacturacionMensual.Estado` para
+incluir 'Invalido', ronda de "Facturas para emitir: botón X") hacía el
+patrón estándar de este módulo (RENAME a "_vieja", CREATE con el CHECK
+nuevo, copiar, DROP) SIN el resguardo que ya tiene `_permitir_
+profesional_sin_apellido` para este mismo problema (`legacy_alter_
+table = ON` + `foreign_keys = OFF`, con `conn.commit()` antes para
+cerrar cualquier transacción implícita abierta — `PRAGMA foreign_keys`
+es un no-op en medio de una transacción). Sin ese resguardo, el propio
+`ALTER TABLE ... RENAME TO RegistroFacturacionMensual_vieja` reescribe
+SOLO (comportamiento de SQLite, no de este código) la FK de cualquier
+OTRA tabla que ya le apuntara en ese momento — confirmado contra
+`sqlite_master` de la BD real: `InstanciaFacturacionMyrianCastro`/
+`InstanciaFacturacionInquilino` (creadas en rondas ANTERIORES a esta
+migración) quedaron con su FK reescrita a `REFERENCES "RegistroFacturacion
+Mensual_vieja"(...)` — tabla que el DROP final de la migración borra
+para siempre. `InstanciaFacturacionITExpert` (creada en una ronda
+POSTERIOR a esta migración) nunca se vio afectada, por eso el error
+solo se reportó en Myrian Castro/Inquilinos.
+
+Con la FK rota, cada INSERT de rastreo en esas dos tablas (el mecanismo
+de idempotencia de "Generar facturas") tira "no such table" al validar
+la FK — pero el `RegistroFacturacionMensual` del concepto SÍ se llega
+a crear (commit propio de `Repositorio.crear`) ANTES de que falle el
+rastreo, así que cada click sin excepción visible (antes de la ronda
+de "endurecer manejo de excepciones") dejaba un registro MÁS, sin
+rastrear — exactamente los duplicados reportados ($720.000 = dos
+registros de $360.000 del concepto 1 de Myrian Castro, nunca se llegó
+a generar el concepto 2 completo; $812.000 = dos registros de
+$406.000 de Edgar/Inquilinos) — `_acumular_manuales` los mostraba
+fusionados por compartir CUIT+Estado, al no estar rastreados como
+`origen_generado_automaticamente`.
+
+**Fix de la causa**: `_ampliar_estado_registro_facturacion_a_invalido`
+suma el mismo resguardo que `_permitir_profesional_sin_apellido`.
+**Fix de lo ya roto**: `_corregir_fk_hacia_registro_facturacion_
+mensual_vieja` nueva (`app/db/migraciones.py`) — genérica sobre QUÉ
+tabla esté afectada (no hardcodea los dos nombres ya confirmados, por
+si otra quedó con el mismo problema sin notarse): busca en
+`sqlite_master` cualquier definición que mencione
+"RegistroFacturacionMensual_vieja" y la reconstruye con la FK
+corregida, mismo patrón rename-copiar-reemplazar con el mismo
+resguardo. Idempotente.
+
+**Fix de los duplicados hacia adelante**: `generar_facturas` de Myrian
+Castro (`app/negocio/facturacion_myrian_castro.py`) suma la misma
+"adopción de huérfanos" que ya tenía Inquilinos desde una ronda
+anterior (mismo bug de origen, por eso ya existía ahí) — antes de crear
+un registro nuevo para un concepto, busca un `RegistroFacturacionMensual`
+huérfano (mismo Fecha/CUIT/Relación, sin ninguna instancia que lo
+rastree) y lo ADOPTA. Verificado contra una copia de la BD real
+adjuntada: con la FK ya arreglada, un solo click de "Generar facturas"
+en Myrian Castro adopta los DOS huérfanos existentes (uno por
+concepto, sin crear ninguna fila nueva) y los deja bien rastreados; en
+Inquilinos, el mecanismo de adopción ya existente adopta uno de los
+dos huérfanos de Edgar (el otro queda para que la clienta lo borre a
+mano desde "Transferencias recibidas" → "Eliminar registro", mismo
+criterio ya establecido en la ronda que creó esa adopción — no se
+toca dato real sin confirmación explícita).
+
+**Alto de la tabla de Inquilinos**: el triplicado literal de una ronda
+anterior (`sizeHint() * 3`) dejaba "Generar facturas" fuera de pantalla
+— se reemplaza por `_alto_para_filas(self.tabla, 5)` (mismo mecanismo
+ya usado en Llaves/Reservas/IT Expert), un alto fijo en cantidad de
+filas en vez de un múltiplo del alto automático.
+
+Tests nuevos: `tests/test_migraciones.py` (3: la migración ensanchada
+no rompe la FK de una tabla ya existente que le apunta, repara una FK
+ya rota preservando los datos, idempotencia); `tests/test_facturacion_
+myrian_castro.py` (1: adopción de los dos huérfanos del caso real);
+`tests/test_gui_inquilinos.py` (actualizado: alto fijo de 5 filas en
+vez del triple). pyflakes limpio en los cuatro archivos tocados
+(`app/db/migraciones.py`, `app/negocio/facturacion_myrian_castro.py`,
+`app/gui/pantallas/facturacion_mensual.py`) + los tres archivos de
+test. Verificado paso a paso contra una copia de la BD real adjuntada
+(no solo con tests sintéticos) antes de dar el fix por bueno.
+
+### Rendición IT Expert SRL: diálogo de factura propia con Destinatario/CUIT destinatario/Cuenta receptora
+
+Pedidos explícitos de la clienta sobre la misma solapa:
+
+> "Cambiame el cuadro de diálogo de la primer tabla, que aparezca
+> comprobante, Emisor, CUIT emisor, Destinatario (por defecto IT
+> Expert SRL), CUIT destinatario (por defecto el CUIT de la empresa),
+> Cuenta receptora."
+>
+> "Agregame los botones en ese cuadro con los modelos de concepto que
+> te había pedido en las anteriores tareas." — ya estaban (combo
+> "Modelo de concepto" de una ronda anterior); se confirma que sigue
+> presente tras el rediseño, sin sacarlo.
+>
+> "Al ingresar a la solapa o al refrescar con F5 que por defecto el
+> período seleccionado sea el anterior." — "al ingresar a la solapa"
+> ya lo hacía `__init__`; esta solapa no tenía ningún `reiniciar()`
+> todavía (F5 no hacía nada) — se agrega, resetea el período a
+> "Anterior" (índice 1) sin tocar `showEvent` (que por diseño no
+> resetea filtros al reingresar, mismo criterio de CLAUDE.md).
+>
+> "Al pasar la info a 'Facturas para emitir' que pase el nombre de la
+> empresa en lugar del mío, el cuit de la empresa en lugar del mío, la
+> relación de la empresa con nosotros, y la cuenta receptora
+> vinculada."
+
+**Decisión de diseño investigada antes de escribir código**: "IT
+Expert SRL" YA está cargada como `PersonaFamilia` (catálogo "Empresas
+y comercios", Relación "Empresa vinculada", con su CUIT real) —
+confirmado contra la BD real adjuntada. Esto resuelve de raíz el
+pedido sin necesitar ninguna configuración nueva: `opciones_
+destinatario(conn)` nueva (`app/negocio/rendicion_it_expert.py`) lista
+los nombres de esa categoría, mismo criterio que `opciones_emisor`
+(Relación "Miembro de la familia") — "Destinatario" es un combo igual
+de criterio, default "IT Expert SRL" si está cargada. `datos_persona_
+familia(conn, nombre)` nueva resuelve CUIT/CondicionFiscal/Relacion en
+vivo contra la `PersonaFamilia` de ese nombre — usada para mostrar
+"CUIT emisor"/"CUIT destinatario" (dos `QLineEdit` de solo lectura en
+el diálogo, actualizados al cambiar cada combo) y, más importante,
+para `generar_facturas`.
+
+`FacturaPropiaITExpert` suma dos columnas (`Destinatario`/
+`CuentaReceptora`, vía `_COLUMNAS_NUEVAS` — ALTER TABLE simple, no
+hace falta el patrón de recrear tabla) — el nombre elegido se guarda
+por fila (igual criterio que `Emisor`: así un cambio futuro de cuál es
+el destinatario "default" no corre el piso de facturas ya emitidas);
+CUIT/CondicionFiscal/Relacion NUNCA se duplican, se resuelven siempre
+en vivo. "CUIT emisor"/"CUIT destinatario" tampoco se guardan — son
+de solo lectura, puramente informativos.
+
+`generar_facturas` (`app/negocio/rendicion_it_expert.py`) se reescribe
+para resolver Nombre/CUIT/CondicionFiscal/Relacion del DESTINATARIO
+(antes resolvía del Emisor) y `TitularCuentaReceptora` de la
+`CuentaReceptora` propia de la factura (antes quedaba siempre en
+blanco) — conceptualmente, estas facturas se le emiten A la empresa
+(quien tiene que devolver el reintegro), así que es su identidad la
+que tiene sentido rastrear en "Facturas para emitir" (a quién hay que
+cobrarle/reclamarle), no la del familiar que las emite.
+
+Tests nuevos/actualizados: `tests/test_rendicion_it_expert.py`
+(`_armar_it_expert` nuevo helper; los seis tests de `generar_facturas`
+reescritos para afirmar Nombre/CUIT/Relación del destinatario, no del
+emisor); `tests/test_gui_rendicion_it_expert.py` (6: default
+Destinatario "IT Expert SRL", CUIT emisor/destinatario de solo lectura
+y en vivo, Cuenta receptora en `valores()`, F5 resetea el período,
+traslado a "Facturas para emitir" con la identidad de la empresa).
+pyflakes limpio en los tres archivos de `app/` tocados (`app/db/
+schema.sql`, `app/negocio/rendicion_it_expert.py`, `app/gui/pantallas/
+facturacion_mensual.py`) + los tres archivos de test. Suite de
+`test_facturacion_mensual.py`/`test_gui_facturacion_mensual.py`/`test_
+facturacion_myrian_castro.py`/`test_gui_myrian_castro.py`/`test_
+facturacion_inquilinos.py`/`test_gui_inquilinos.py`/`test_rendicion_
+it_expert.py`/`test_gui_rendicion_it_expert.py`/`test_pdf_rendicion_
+it_expert.py`/`test_pdf_facturacion_mensual.py`/`test_migraciones.py`:
+403 passed.

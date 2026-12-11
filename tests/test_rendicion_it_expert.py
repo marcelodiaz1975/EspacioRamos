@@ -236,17 +236,36 @@ def _armar_marcelo(conn, *, cuit="20-11111111-1", condicion_fiscal="Responsable 
     )
 
 
+def _armar_it_expert(conn, *, cuit="30-71180511-3", condicion_fiscal="Responsable Inscripto"):
+    """Pedido explícito de la clienta (ronda de "Destinatario/CUIT
+    destinatario/Cuenta receptora"): "Al pasar la info a 'Facturas para
+    emitir' que pase el nombre de la empresa en lugar del mío, el cuit
+    de la empresa en lugar del mío, la relación de la empresa con
+    nosotros" — "IT Expert SRL" ya está cargada como `PersonaFamilia`
+    del catálogo "Empresas y comercios"."""
+    return obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="IT Expert SRL", Categoria="Empresas y comercios", Relacion="Empresa vinculada",
+        CUIT=cuit, CondicionFiscal=condicion_fiscal,
+    )
+
+
 def test_generar_facturas_crea_un_registro_por_factura_propia(conn):
     """Pedido explícito de la clienta: "Tiene que pasar los datos de
     las facturas detalladas en la tabla 'Facturas familiares'... a la
     solapa 'Facturas para emitir'... que pase todas las facturas y no
-    solo una"."""
+    solo una". Ronda posterior: el Nombre/CUIT/Relación trasladados son
+    los del DESTINATARIO (la empresa), no los del Emisor (el familiar)
+    — "que pase el nombre de la empresa en lugar del mío, el cuit de la
+    empresa en lugar del mío, la relación de la empresa con nosotros"."""
     _armar_marcelo(conn)
+    _armar_it_expert(conn)
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="x", importe=1000,
     )
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-20", comprobante="A-2", emisor="Marcelo Díaz", concepto="y", importe=2000,
+        conn, "2026-11", fecha="2026-11-20", comprobante="A-2", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="y", importe=2000,
     )
 
     generar_facturas(conn, "2026-11")
@@ -255,15 +274,16 @@ def test_generar_facturas_crea_un_registro_por_factura_propia(conn):
     assert len(filas) == 2
     importes = sorted(f.importe for f in filas)
     assert importes == [1000, 2000]
-    assert all(f.cuit == "20-11111111-1" for f in filas)
+    assert all(f.nombre_completo == "IT Expert SRL" for f in filas)
+    assert all(f.cuit == "30-71180511-3" for f in filas)
     assert all(f.condicion_fiscal == "Responsable Inscripto" for f in filas)
-    assert all(f.relacion == "Miembro de la familia" for f in filas)
+    assert all(f.relacion == "Empresa vinculada" for f in filas)
 
 
-def test_generar_facturas_sin_match_de_emisor_deja_cuit_en_blanco(conn):
+def test_generar_facturas_sin_match_de_destinatario_deja_cuit_en_blanco(conn):
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Alguien no cargado", concepto="x",
-        importe=1000,
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        destinatario="Alguien no cargado", concepto="x", importe=1000,
     )
     generar_facturas(conn, "2026-11")
     fila = listar_facturacion(conn, "2026-11")[0]
@@ -273,8 +293,10 @@ def test_generar_facturas_sin_match_de_emisor_deja_cuit_en_blanco(conn):
 
 def test_generar_facturas_un_segundo_click_actualiza_en_vez_de_duplicar(conn):
     _armar_marcelo(conn)
+    _armar_it_expert(conn)
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="x", importe=1000,
     )
     generar_facturas(conn, "2026-11")
     assert len(obtener_repositorio(conn, "RegistroFacturacionMensual").listar()) == 1
@@ -287,11 +309,14 @@ def test_generar_facturas_un_segundo_click_actualiza_en_vez_de_duplicar(conn):
 
 def test_generar_facturas_dos_periodos_no_se_mezclan(conn):
     _armar_marcelo(conn)
+    _armar_it_expert(conn)
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="x", importe=1000,
     )
     agregar_factura_propia(
-        conn, "2026-12", fecha="2026-12-10", comprobante="A-2", emisor="Marcelo Díaz", concepto="x", importe=2000,
+        conn, "2026-12", fecha="2026-12-10", comprobante="A-2", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="x", importe=2000,
     )
 
     generar_facturas(conn, "2026-11")
@@ -307,12 +332,12 @@ def test_generar_facturas_concepto_proviene_de_la_factura_propia_no_de_la_ficha(
     """Mismo criterio que Myrian Castro/Inquilinos — el contenido de la
     solapa especial "pisa" a lo cargado en la ficha de PersonaFamilia."""
     obtener_repositorio(conn, "PersonaFamilia").crear(
-        Nombre="Marcelo Díaz", Categoria="Personas de la familia", Relacion="Miembro de la familia",
-        CUIT="20-11111111-1", ConceptoAFacturar="Texto de la ficha, no debería verse",
+        Nombre="IT Expert SRL", Categoria="Empresas y comercios", Relacion="Empresa vinculada",
+        CUIT="30-71180511-3", ConceptoAFacturar="Texto de la ficha, no debería verse",
     )
     agregar_factura_propia(
         conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
-        concepto="Concepto propio de la factura", importe=1000,
+        destinatario="IT Expert SRL", concepto="Concepto propio de la factura", importe=1000,
     )
     generar_facturas(conn, "2026-11")
     fila = listar_facturacion(conn, "2026-11")[0]
@@ -326,8 +351,10 @@ def test_generar_facturas_registro_se_puede_revertir_con_deshacer(conn):
     Castro/Inquilinos (`origen_generado_automaticamente`/`deshacer_
     generacion`, `app.negocio.facturacion_mensual`)."""
     _armar_marcelo(conn)
+    _armar_it_expert(conn)
     agregar_factura_propia(
-        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        destinatario="IT Expert SRL", concepto="x", importe=1000,
     )
     generar_facturas(conn, "2026-11")
     fila = listar_facturacion(conn, "2026-11")[0]

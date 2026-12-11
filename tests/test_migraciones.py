@@ -1939,3 +1939,133 @@ def test_aplicar_migraciones_sin_tabla_persona_familia_no_rompe_concepto_pacient
     aplicar_migraciones(conn)  # no debe lanzar ninguna excepción
 
     conn.close()
+
+
+def test_aplicar_migraciones_ensancha_estado_registro_facturacion_sin_romper_fk_de_instancias(tmp_path):
+    """Bug real reportado por la clienta ("No se pudieron generar las
+    facturas . No such table: RegistroFacturacionMensual_vieja" al
+    usar "Generar facturas" de Myrian Castro/Inquilinos): simula una
+    base vieja con `InstanciaFacturacionMyrianCastro` YA creada (con su
+    FK hacia `RegistroFacturacionMensual`) desde ANTES de que el CHECK
+    de `Estado` se ensanche a incluir 'Invalido' — exactamente el orden
+    real en que se fueron agregando estas tablas. Confirma que
+    `_ampliar_estado_registro_facturacion_a_invalido` (ya con el mismo
+    resguardo `legacy_alter_table`/`foreign_keys` que
+    `_permitir_profesional_sin_apellido`) NO deja la FK de esa tabla
+    apuntando a "RegistroFacturacionMensual_vieja"."""
+    conn = sqlite3.connect(tmp_path / "vieja.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute(
+        "CREATE TABLE RegistroFacturacionMensual ("
+        "IdRegistroFacturacion INTEGER PRIMARY KEY AUTOINCREMENT, Fecha TEXT NOT NULL, "
+        "NombreCompleto TEXT NOT NULL, CUIT TEXT, Relacion TEXT, TitularCuentaReceptora TEXT, "
+        "Importe REAL NOT NULL, "
+        "Estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado')), "
+        "MotivoArchivado TEXT, CondicionFiscal TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE InstanciaFacturacionMyrianCastro ("
+        "IdInstancia INTEGER PRIMARY KEY AUTOINCREMENT, Periodo TEXT NOT NULL, "
+        "NumeroConcepto INTEGER NOT NULL CHECK (NumeroConcepto IN (1, 2)), "
+        "IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion), "
+        "UNIQUE (Periodo, NumeroConcepto))"
+    )
+    id_registro = conn.execute(
+        "INSERT INTO RegistroFacturacionMensual (Fecha, NombreCompleto, Importe) "
+        "VALUES ('2026-11-30', 'Lic. Myrian Castro', 360000)"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    definicion = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'InstanciaFacturacionMyrianCastro'"
+    ).fetchone()["sql"]
+    assert "RegistroFacturacionMensual_vieja" not in definicion
+    # La FK sigue activa de verdad (no quedó rota ni se desactivó para siempre).
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 1, ?)", (id_registro,),
+    )
+    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+            "VALUES ('2026-11', 2, 9999)"
+        )
+    conn.rollback()
+    conn.close()
+
+
+def test_aplicar_migraciones_corrige_fk_ya_rota_hacia_registro_facturacion_mensual_vieja(tmp_path):
+    """Repara una base que YA corrió la versión rota de la migración
+    anterior (el estado real en que llegó la BD adjuntada por la
+    clienta): `InstanciaFacturacionMyrianCastro`/`InstanciaFacturacion
+    Inquilino` con su FK apuntando a "RegistroFacturacionMensual_vieja"
+    (que ya no existe) — confirma que `_corregir_fk_hacia_registro_
+    facturacion_mensual_vieja` las deja insertables de nuevo, sin
+    perder los datos ya cargados."""
+    conn = init_database(tmp_path / "test.db")
+    id_registro = conn.execute(
+        "INSERT INTO RegistroFacturacionMensual (Fecha, NombreCompleto, Importe) "
+        "VALUES ('2026-11-30', 'Lic. Myrian Castro', 360000)"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-10', 1, ?)", (id_registro,),
+    )
+    conn.commit()
+    # Simula el daño ya hecho por la versión rota: reescribe a mano la FK
+    # de la tabla de instancia hacia el nombre que ya no existe.
+    definicion = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'InstanciaFacturacionMyrianCastro'"
+    ).fetchone()["sql"]
+    columnas = [f["name"] for f in conn.execute("PRAGMA table_info(InstanciaFacturacionMyrianCastro)").fetchall()]
+    columnas_sql = ", ".join(columnas)
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    conn.execute("ALTER TABLE InstanciaFacturacionMyrianCastro RENAME TO InstanciaFacturacionMyrianCastro_viejo")
+    conn.execute(definicion.replace("RegistroFacturacionMensual", "RegistroFacturacionMensual_vieja"))
+    conn.execute(
+        f"INSERT INTO InstanciaFacturacionMyrianCastro ({columnas_sql}) "
+        f"SELECT {columnas_sql} FROM InstanciaFacturacionMyrianCastro_viejo"
+    )
+    conn.execute("DROP TABLE InstanciaFacturacionMyrianCastro_viejo")
+    conn.commit()
+    conn.execute("PRAGMA legacy_alter_table = OFF")
+    conn.execute("PRAGMA foreign_keys = ON")
+    assert "RegistroFacturacionMensual_vieja" in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'InstanciaFacturacionMyrianCastro'"
+    ).fetchone()["sql"]
+
+    aplicar_migraciones(conn)
+
+    definicion_reparada = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'InstanciaFacturacionMyrianCastro'"
+    ).fetchone()["sql"]
+    assert "RegistroFacturacionMensual_vieja" not in definicion_reparada
+    # El dato ya cargado antes de la reparación sigue intacto.
+    assert conn.execute("SELECT COUNT(*) AS c FROM InstanciaFacturacionMyrianCastro").fetchone()["c"] == 1
+    # Y ahora SÍ se puede insertar una fila de rastreo nueva sin "no such table".
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 1, ?)", (id_registro,),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_aplicar_migraciones_es_idempotente_para_fk_de_instancia_facturacion_ya_corregida(tmp_path):
+    conn = init_database(tmp_path / "test.db")
+    conn.execute(
+        "INSERT INTO RegistroFacturacionMensual (Fecha, NombreCompleto, Importe) "
+        "VALUES ('2026-11-30', 'Lic. Myrian Castro', 360000)"
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)  # segunda vez, no debería fallar ni tocar nada
+
+    assert conn.execute("SELECT COUNT(*) AS c FROM RegistroFacturacionMensual").fetchone()["c"] == 1
+    conn.close()

@@ -67,6 +67,34 @@ def opciones_emisor(conn: sqlite3.Connection) -> list[str]:
     return [f["Nombre"] for f in filas]
 
 
+def opciones_destinatario(conn: sqlite3.Connection) -> list[str]:
+    """Pedido explícito de la clienta sobre el diálogo de "Facturas
+    propias" ("Destinatario (por defecto IT Expert SRL)"): lista
+    desplegable de las empresas/comercios ya cargados (catálogo
+    "Empresas y comercios") — "IT Expert SRL" ya está cargada ahí
+    (Relación "Empresa vinculada", con su CUIT real), así que no hace
+    falta ningún dato nuevo para resolver "el CUIT de la empresa" ni
+    "la relación de la empresa con nosotros" pedidos para el traslado a
+    "Facturas para emitir" — se resuelven en vivo contra esta misma
+    fila (`generar_facturas`), igual criterio que `opciones_emisor`."""
+    filas = conn.execute(
+        "SELECT Nombre FROM PersonaFamilia WHERE Categoria = 'Empresas y comercios' ORDER BY Nombre"
+    ).fetchall()
+    return [f["Nombre"] for f in filas]
+
+
+def datos_persona_familia(conn: sqlite3.Connection, nombre: str | None) -> sqlite3.Row | None:
+    """CUIT/CondicionFiscal/Relacion de la `PersonaFamilia` con ese
+    Nombre exacto — usada para mostrar en vivo "CUIT emisor"/"CUIT
+    destinatario" en el diálogo (de solo lectura, nunca se guardan por
+    separado) y para resolverlos de nuevo al generar las facturas."""
+    if not nombre:
+        return None
+    return conn.execute(
+        "SELECT CUIT, CondicionFiscal, Relacion FROM PersonaFamilia WHERE Nombre = ?", (nombre,)
+    ).fetchone()
+
+
 # Pedido explícito de la clienta sobre el diálogo de "Facturas propias":
 # "que en el cuadro de diálogo me deje elegir en alguno de los tres
 # modelos de conceptos prefijados mas uno de texto libre" — los tres
@@ -119,11 +147,13 @@ def listar_facturas_propias(conn: sqlite3.Connection, periodo: str) -> list[sqli
 def agregar_factura_propia(
     conn: sqlite3.Connection, periodo: str, *, fecha: str | None, comprobante: str | None,
     emisor: str | None, concepto: str | None, importe: float,
+    destinatario: str | None = None, cuenta_receptora: str | None = None,
 ) -> int:
     cursor = conn.execute(
-        "INSERT INTO FacturaPropiaITExpert (Periodo, Fecha, Comprobante, Emisor, Concepto, Importe) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (periodo, fecha, comprobante, emisor, concepto, importe),
+        "INSERT INTO FacturaPropiaITExpert "
+        "(Periodo, Fecha, Comprobante, Emisor, Destinatario, Concepto, Importe, CuentaReceptora) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (periodo, fecha, comprobante, emisor, destinatario, concepto, importe, cuenta_receptora),
     )
     conn.commit()
     return cursor.lastrowid
@@ -132,11 +162,12 @@ def agregar_factura_propia(
 def editar_factura_propia(
     conn: sqlite3.Connection, id_factura: int, *, fecha: str | None, comprobante: str | None,
     emisor: str | None, concepto: str | None, importe: float,
+    destinatario: str | None = None, cuenta_receptora: str | None = None,
 ) -> None:
     conn.execute(
-        "UPDATE FacturaPropiaITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, Concepto = ?, Importe = ? "
-        "WHERE IdFacturaPropiaITExpert = ?",
-        (fecha, comprobante, emisor, concepto, importe, id_factura),
+        "UPDATE FacturaPropiaITExpert SET Fecha = ?, Comprobante = ?, Emisor = ?, Destinatario = ?, "
+        "Concepto = ?, Importe = ?, CuentaReceptora = ? WHERE IdFacturaPropiaITExpert = ?",
+        (fecha, comprobante, emisor, destinatario, concepto, importe, cuenta_receptora, id_factura),
     )
     conn.commit()
 
@@ -168,24 +199,30 @@ def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
     "Facturas para emitir" (mismo mecanismo ya usado por Myrian Castro/
     Inquilinos).
 
-    El Emisor se resuelve contra `PersonaFamilia` (misma Relación
-    "Miembro de la familia" que ya usa `opciones_emisor`) para CUIT/
-    Condición fiscal — si no matchea a nadie (factura a nombre de
-    alguien no cargado todavía en esa BD), quedan en blanco sin impedir
-    la generación."""
+    Pedido explícito de la clienta, aclarando esta misma función en una
+    ronda posterior: "Al pasar la info a 'Facturas para emitir' que
+    pase el nombre de la empresa en lugar del mío, el cuit de la
+    empresa en lugar del mío, la relación de la empresa con nosotros,
+    y la cuenta receptora vinculada" — conceptualmente, estas facturas
+    se emiten A la empresa (`Destinatario`, quien tiene que devolver el
+    reintegro), no al familiar que las emite (`Emisor`), así que es la
+    identidad del Destinatario la que tiene sentido rastrear en
+    "Facturas para emitir" (a quién hay que cobrarle/reclamarle), no la
+    del Emisor. Nombre/CUIT/Relación del destinatario se resuelven EN
+    VIVO contra su propia `PersonaFamilia` (`datos_persona_familia`) —
+    si no matchea a nadie (destinatario a nombre de alguien no cargado
+    todavía en esa BD), quedan en blanco sin impedir la generación."""
     repo_registros = obtener_repositorio(conn, "RegistroFacturacionMensual")
     anio, mes = parsear_periodo(periodo)
     fecha_default = ultimo_dia_mes(anio, mes).isoformat()
     for factura in listar_facturas_propias(conn, periodo):
-        persona = conn.execute(
-            "SELECT CUIT, CondicionFiscal FROM PersonaFamilia WHERE Nombre = ? AND Relacion = 'Miembro de la familia'",
-            (factura["Emisor"],),
-        ).fetchone()
+        destinatario = datos_persona_familia(conn, factura["Destinatario"])
         valores = {
-            "Fecha": factura["Fecha"] or fecha_default, "NombreCompleto": factura["Emisor"] or "",
-            "CUIT": persona["CUIT"] if persona else None,
-            "CondicionFiscal": persona["CondicionFiscal"] if persona else None,
-            "Relacion": "Miembro de la familia", "TitularCuentaReceptora": None, "Importe": factura["Importe"],
+            "Fecha": factura["Fecha"] or fecha_default, "NombreCompleto": factura["Destinatario"] or "",
+            "CUIT": destinatario["CUIT"] if destinatario else None,
+            "CondicionFiscal": destinatario["CondicionFiscal"] if destinatario else None,
+            "Relacion": destinatario["Relacion"] if destinatario else None,
+            "TitularCuentaReceptora": factura["CuentaReceptora"], "Importe": factura["Importe"],
         }
         existente = conn.execute(
             "SELECT IdRegistroFacturacion FROM InstanciaFacturacionITExpert WHERE IdFacturaPropiaITExpert = ?",

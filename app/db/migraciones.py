@@ -140,6 +140,8 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("RegistroFacturacionMensual", "CondicionFiscal", "TEXT"),
     ("PersonaFamilia", "DisponibleParaAfectacion", "INTEGER NOT NULL DEFAULT 0"),
     ("FacturaTerceroITExpert", "Detalle", "TEXT"),
+    ("FacturaPropiaITExpert", "Destinatario", "TEXT"),
+    ("FacturaPropiaITExpert", "CuentaReceptora", "TEXT"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja
@@ -1191,9 +1193,26 @@ def _ampliar_estado_registro_facturacion_a_invalido(conn: sqlite3.Connection) ->
     copiar los datos, reemplazar — ver `_ampliar_alcance_gasto_a_
     consultorio` para el mismo patrón). Se lee la definición real de
     la tabla desde `sqlite_master` (en vez de hardcodear toda la
-    columna) y se reemplaza solo el CHECK viejo — mismo criterio que
-    `_permitir_profesional_sin_apellido`. Idempotente: si el CHECK ya
-    incluye 'Invalido', no hace nada."""
+    columna) y se reemplaza solo el CHECK viejo. Idempotente: si el
+    CHECK ya incluye 'Invalido', no hace nada.
+
+    Bug real (reportado por la clienta mucho después, al usar "Generar
+    facturas" de Myrian Castro/Inquilinos: "No se pudieron generar las
+    facturas . No such table: RegistroFacturacionMensual_vieja", más
+    los duplicados $720.000/$812.000 que esto arrastró — ver `_corregir_
+    fk_hacia_registro_facturacion_mensual_vieja` más abajo para el
+    arreglo de lo que esta versión ya rota dejó): a esta función le
+    faltaba el mismo resguardo que ya tiene `_permitir_profesional_sin_
+    apellido` para este mismo problema (`legacy_alter_table` +
+    `foreign_keys = OFF`) — sin él, el `RENAME TO ..._vieja` de abajo
+    reescribe SOLO (comportamiento de SQLite, no de este código) la FK
+    de cualquier OTRA tabla que ya le apuntara en ese momento
+    (`InstanciaFacturacionMyrianCastro`/`InstanciaFacturacionInquilino`,
+    creadas en rondas anteriores a esta migración) para que sigan
+    apuntando a "RegistroFacturacionMensual_vieja" — que el DROP final
+    de acá abajo borra para siempre. Cualquier INSERT posterior en esas
+    tablas (el rastreo de idempotencia de "Generar facturas") pasa a
+    tirar "no such table" al validar esa FK rota."""
     existe_tabla = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'RegistroFacturacionMensual'"
     ).fetchone()
@@ -1208,15 +1227,69 @@ def _ampliar_estado_registro_facturacion_a_invalido(conn: sqlite3.Connection) ->
         return  # ya migrada (o base más vieja que todavía no tiene ni la tabla)
     columnas = [f["name"] for f in conn.execute("PRAGMA table_info(RegistroFacturacionMensual)").fetchall()]
     columnas_sql = ", ".join(columnas)
-    conn.execute("ALTER TABLE RegistroFacturacionMensual RENAME TO RegistroFacturacionMensual_vieja")
-    conn.execute(
-        definicion.replace(check_viejo, "CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado', 'Invalido'))")
-    )
-    conn.execute(
-        f"INSERT INTO RegistroFacturacionMensual ({columnas_sql}) "
-        f"SELECT {columnas_sql} FROM RegistroFacturacionMensual_vieja"
-    )
-    conn.execute("DROP TABLE RegistroFacturacionMensual_vieja")
+    conn.commit()  # cierra cualquier transacción implícita abierta — ver _permitir_profesional_sin_apellido
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    try:
+        conn.execute("ALTER TABLE RegistroFacturacionMensual RENAME TO RegistroFacturacionMensual_vieja")
+        conn.execute(
+            definicion.replace(check_viejo, "CHECK (Estado IN ('Pendiente', 'Facturado', 'Archivado', 'Invalido'))")
+        )
+        conn.execute(
+            f"INSERT INTO RegistroFacturacionMensual ({columnas_sql}) "
+            f"SELECT {columnas_sql} FROM RegistroFacturacionMensual_vieja"
+        )
+        conn.execute("DROP TABLE RegistroFacturacionMensual_vieja")
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn: sqlite3.Connection) -> None:
+    """Repara lo que la versión rota (ver el docstring de arriba) de
+    `_ampliar_estado_registro_facturacion_a_invalido` ya dejó hecho en
+    cualquier base que haya corrido esa migración antes de este fix:
+    cualquier tabla con una FK reescrita hacia "RegistroFacturacion
+    Mensual_vieja" (una tabla que ya no existe desde el DROP final de
+    esa migración) queda incapaz de insertar una fila nueva para
+    siempre ("no such table" al validar la FK) — confirmado contra la
+    BD real adjuntada por la clienta: `InstanciaFacturacionMyrianCastro`/
+    `InstanciaFacturacionInquilino` (las dos ya existían antes de que
+    se agregara esa migración) quedaron así, completamente vacías.
+
+    Genérica sobre QUÉ tabla esté afectada (no hardcodea los dos
+    nombres ya confirmados) por si alguna otra, antes o después de
+    esta ronda, terminó con el mismo problema sin que todavía se haya
+    notado — busca en `sqlite_master` cualquier definición que
+    mencione el nombre roto y la reconstruye con la FK corregida,
+    mismo patrón rename-copiar-reemplazar con el mismo resguardo
+    (`legacy_alter_table` + `foreign_keys = OFF`) que ya corrigió la
+    causa. Idempotente: si ninguna tabla referencia ese nombre, no
+    hace nada."""
+    afectadas = conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+        "AND sql LIKE '%RegistroFacturacionMensual_vieja%'"
+    ).fetchall()
+    if not afectadas:
+        return
+    conn.commit()  # cierra cualquier transacción implícita abierta — ver _permitir_profesional_sin_apellido
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    try:
+        for fila in afectadas:
+            tabla = fila["name"]
+            definicion = fila["sql"]
+            columnas = [f["name"] for f in conn.execute(f"PRAGMA table_info({tabla})").fetchall()]
+            columnas_sql = ", ".join(columnas)
+            conn.execute(f"ALTER TABLE {tabla} RENAME TO {tabla}_con_fk_rota")
+            conn.execute(definicion.replace("RegistroFacturacionMensual_vieja", "RegistroFacturacionMensual"))
+            conn.execute(f"INSERT INTO {tabla} ({columnas_sql}) SELECT {columnas_sql} FROM {tabla}_con_fk_rota")
+            conn.execute(f"DROP TABLE {tabla}_con_fk_rota")
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
@@ -1267,4 +1340,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _fijar_concepto_a_facturar_default_para_todos(conn)
     _fijar_concepto_pacientes_de_celeste(conn)
     _ampliar_estado_registro_facturacion_a_invalido(conn)
+    _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn)
     conn.commit()

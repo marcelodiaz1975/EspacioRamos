@@ -279,7 +279,33 @@ def generar_facturas(
     demasiado específicos de este caso (dirección del consultorio,
     cantidad de horas, saldo restante) para forzarlos en ese mecanismo
     compartido — la pantalla "Myrian Castro" ya los muestra con su
-    propio botón de copiar, igual criterio que el "cuadro informativo"."""
+    propio botón de copiar, igual criterio que el "cuadro informativo".
+
+    Bug real reportado por la clienta ("Veo un registro en la tabla de
+    Myrian Castro por $720.000, el doble de $360.000, una de las
+    facturas, revisar"): causa raíz en `_ampliar_estado_registro_
+    facturacion_a_invalido` (`app.db.migraciones`, ya corregida) — cada
+    click de "Generar facturas" creaba el `RegistroFacturacionMensual`
+    del concepto 1 y SE QUEDABA TRABADO al intentar rastrearlo en
+    `InstanciaFacturacionMyrianCastro` (FK rota hacia una tabla
+    "_vieja" que ya no existe), así que nunca llegaba ni a generar el
+    concepto 2 ni a registrar el rastreo del 1 — el chequeo de
+    idempotencia de arriba (`existente`), al no encontrar nunca nada
+    rastreado, creaba OTRO concepto 1 en cada click siguiente.
+    "Facturas para emitir" fusionaba esos duplicados sin rastro
+    (`_acumular_manuales`, por CUIT+Estado) en una sola fila con el
+    importe sumado — el síntoma reportado. Con la FK ya arreglada,
+    mismo criterio de "adoptar un huérfano" ya usado en Inquilinos
+    (`facturacion_inquilinos.generar_facturas`, mismo bug de origen):
+    antes de crear un registro nuevo para un concepto, se busca primero
+    un `RegistroFacturacionMensual` huérfano (mismo Fecha/CUIT/Relación,
+    sin ninguna instancia que lo rastree todavía) y se lo ADOPTA — la
+    exclusión por subconsulta ve, dentro de la misma conexión/
+    transacción, el rastreo que recién se insertó para el concepto 1,
+    así que el concepto 2 adopta el OTRO huérfano en vez de repetir el
+    mismo. Con dos huérfanos preexistentes (el caso real de la
+    clienta), un solo llamado a "Generar facturas" los adopta a los
+    dos, uno por concepto, sin dejar ningún duplicado nuevo."""
     config = obtener_configuracion(conn)
     if not config["IdProfesional"]:
         raise ValueError("Elegí primero a qué profesional aplica esta solapa.")
@@ -302,13 +328,24 @@ def generar_facturas(
         ).fetchone()
         if existente is not None:
             repo_registros.actualizar(existente["IdRegistroFacturacion"], **valores)
+            continue
+        huerfano = conn.execute(
+            "SELECT IdRegistroFacturacion FROM RegistroFacturacionMensual "
+            "WHERE Fecha = ? AND CUIT = ? AND Relacion = 'Profesional del espacio' "
+            "AND IdRegistroFacturacion NOT IN (SELECT IdRegistroFacturacion FROM InstanciaFacturacionMyrianCastro) "
+            "ORDER BY IdRegistroFacturacion DESC LIMIT 1",
+            (fecha, profesional["CUIT"]),
+        ).fetchone()
+        if huerfano is not None:
+            repo_registros.actualizar(huerfano["IdRegistroFacturacion"], **valores)
+            id_registro = huerfano["IdRegistroFacturacion"]
         else:
             id_registro = repo_registros.crear(**valores)
-            conn.execute(
-                "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
-                "VALUES (?, ?, ?)",
-                (periodo, numero_concepto, id_registro),
-            )
+        conn.execute(
+            "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+            "VALUES (?, ?, ?)",
+            (periodo, numero_concepto, id_registro),
+        )
     conn.commit()
 
 

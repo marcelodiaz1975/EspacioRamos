@@ -103,6 +103,7 @@ from app.negocio.rendicion_it_expert import (
     agregar_factura_propia,
     agregar_factura_tercero,
     calcular_resumen,
+    datos_persona_familia,
     editar_factura_propia,
     editar_factura_tercero,
     eliminar_factura_propia,
@@ -112,6 +113,7 @@ from app.negocio.rendicion_it_expert import (
     listar_facturas_propias,
     listar_facturas_terceros,
     obtener_configuracion as obtener_configuracion_it_expert,
+    opciones_destinatario,
     opciones_emisor,
 )
 from app.pdf.rendicion_it_expert_pdf import generar_pdf_rendicion_it_expert
@@ -2193,10 +2195,19 @@ class _PanelInquilinos(QWidget):
         self.tabla.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabla.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tabla.itemSelectionChanged.connect(self._al_cambiar_seleccion)
-        # Pedido explícito de la clienta: "Dale el triple de alto a la
-        # tabla donde están los datos" — antes quedaba con el alto
-        # automático de Qt (unas pocas filas visibles sin scrollear).
-        self.tabla.setFixedHeight(self.tabla.sizeHint().height() * 3)
+        # Pedido explícito de la clienta ("Dale el triple de alto a la
+        # tabla", ronda anterior): el triplicado literal (`sizeHint() *
+        # 3`) dejaba la tabla tan alta que el botón "Generar facturas"
+        # de más abajo quedaba fuera de pantalla — pedido explícito de
+        # ESTA ronda: "Reducí el alto de la tabla de manera que el
+        # botón 'Generar facturas' se vea dentro de la pantalla sin
+        # necesidad de escrolear". Se reemplaza por un alto fijo en
+        # cantidad de filas (`_alto_para_filas`, mismo mecanismo ya
+        # usado en Llaves/Reservas/IT Expert) en vez de un múltiplo del
+        # alto automático — 5 filas entran cómodas sin escrolear para
+        # los inmuebles ya cargados, dejando lugar debajo para el resto
+        # del formulario.
+        self.tabla.setFixedHeight(_alto_para_filas(self.tabla, 5))
         layout.addWidget(self.tabla)
 
         layout.addWidget(_titulo_campo("Período"))
@@ -2322,16 +2333,28 @@ _TEXTO_LIBRE_CONCEPTO = "Texto libre"
 class _DialogoFacturaPropiaITExpert(QDialog):
     """"Agregar factura"/"Editar factura" de la tabla "Facturas
     familiares a IT Expert SRL" (solapa "Rendición IT Expert SRL") —
-    Fecha/Comprobante/Emisor/Concepto/Importe, todo editable ("los
-    conceptos que sean editables y los montos a facturar también").
-    `factura` (opcional) pasa este mismo diálogo a modo edición.
+    Fecha/Comprobante/Emisor/CUIT emisor/Destinatario/CUIT destinatario/
+    Cuenta receptora/Concepto/Importe. `factura` (opcional) pasa este
+    mismo diálogo a modo edición.
 
-    Pedido explícito de la clienta: Emisor como lista desplegable de
-    "Miembro de la familia" (default "Marcelo Díaz"); Concepto elegible
-    entre los tres modelos prefijados (con "{mm-yyyy}" ya resuelto
-    contra `periodo`) o un texto libre; Fecha por defecto el último día
-    de `periodo`; diálogo más grande para que entren los modelos
-    completos."""
+    Pedido explícito de la clienta (dos rondas): Emisor como lista
+    desplegable de "Miembro de la familia" (default "Marcelo Díaz");
+    Concepto elegible entre los tres modelos prefijados (con "{mm-yyyy}"
+    ya resuelto contra `periodo`) o un texto libre; Fecha por defecto
+    el último día de `periodo`. Ronda nueva: "Cambiame el cuadro de
+    diálogo... que aparezca comprobante, Emisor, CUIT emisor,
+    Destinatario (por defecto IT Expert SRL), CUIT destinatario (por
+    defecto el CUIT de la empresa), Cuenta receptora" — "IT Expert SRL"
+    ya está cargada como `PersonaFamilia` (catálogo "Empresas y
+    comercios", Relación "Empresa vinculada", con su CUIT real), así
+    que Destinatario es un combo igual de criterio que Emisor
+    (`opciones_destinatario`), default "IT Expert SRL" si está cargada.
+    "CUIT emisor"/"CUIT destinatario" son de solo lectura — se resuelven
+    EN VIVO contra la `PersonaFamilia` elegida en cada combo
+    (`datos_persona_familia`), nunca se guardan por separado (mismo
+    criterio ya usado en todo el sistema: el origen es la fuente de
+    verdad). "Cuenta receptora" reusa la `ListaEditable` ya usada en
+    toda Facturación mensual."""
 
     def __init__(
         self, conn: sqlite3.Connection, periodo: str, factura: sqlite3.Row | None = None, parent=None,
@@ -2355,7 +2378,32 @@ class _DialogoFacturaPropiaITExpert(QDialog):
         self.combo_emisor = QComboBox()
         for nombre in opciones_emisor(conn):
             self.combo_emisor.addItem(nombre)
+        self.combo_emisor.currentTextChanged.connect(self._al_cambiar_emisor)
         layout.addWidget(self.combo_emisor)
+
+        layout.addWidget(_titulo_campo("CUIT emisor"))
+        self.campo_cuit_emisor = QLineEdit()
+        self.campo_cuit_emisor.setReadOnly(True)
+        layout.addWidget(self.campo_cuit_emisor)
+
+        layout.addWidget(_titulo_campo("Destinatario"))
+        self.combo_destinatario = QComboBox()
+        for nombre in opciones_destinatario(conn):
+            self.combo_destinatario.addItem(nombre)
+        self.combo_destinatario.currentTextChanged.connect(self._al_cambiar_destinatario)
+        layout.addWidget(self.combo_destinatario)
+
+        layout.addWidget(_titulo_campo("CUIT destinatario"))
+        self.campo_cuit_destinatario = QLineEdit()
+        self.campo_cuit_destinatario.setReadOnly(True)
+        layout.addWidget(self.campo_cuit_destinatario)
+
+        layout.addWidget(_titulo_campo("Cuenta receptora"))
+        self.combo_cuenta_receptora = QComboBox()
+        self.combo_cuenta_receptora.setEditable(True)
+        for valor, etiqueta in opciones_lista("CuentaReceptora")(conn):
+            self.combo_cuenta_receptora.addItem(etiqueta, valor)
+        layout.addWidget(self.combo_cuenta_receptora)
 
         layout.addWidget(_titulo_campo("Modelo de concepto"))
         self.combo_modelo_concepto = QComboBox()
@@ -2382,6 +2430,10 @@ class _DialogoFacturaPropiaITExpert(QDialog):
             self.campo_comprobante.setText(factura["Comprobante"] or "")
             if factura["Emisor"]:
                 self.combo_emisor.setCurrentText(factura["Emisor"])
+            if factura["Destinatario"]:
+                self.combo_destinatario.setCurrentText(factura["Destinatario"])
+            if factura["CuentaReceptora"]:
+                self.combo_cuenta_receptora.setCurrentText(factura["CuentaReceptora"])
             self.texto_concepto.setPlainText(factura["Concepto"] or "")
             self.spin_importe.setValue(factura["Importe"])
         else:
@@ -2390,6 +2442,11 @@ class _DialogoFacturaPropiaITExpert(QDialog):
             indice_marcelo = self.combo_emisor.findText("Marcelo Díaz")
             if indice_marcelo >= 0:
                 self.combo_emisor.setCurrentIndex(indice_marcelo)
+            indice_it_expert = self.combo_destinatario.findText("IT Expert SRL")
+            if indice_it_expert >= 0:
+                self.combo_destinatario.setCurrentIndex(indice_it_expert)
+        self._al_cambiar_emisor()
+        self._al_cambiar_destinatario()
 
         botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         botones.accepted.connect(self.accept)
@@ -2397,11 +2454,25 @@ class _DialogoFacturaPropiaITExpert(QDialog):
         layout.addWidget(botones)
         self._foco = instalar_enter_avanza_foco(
             [
-                self.campo_fecha, self.campo_comprobante, self.combo_emisor, self.combo_modelo_concepto,
-                self.texto_concepto, self.spin_importe, botones.button(QDialogButtonBox.StandardButton.Ok),
+                self.campo_fecha, self.campo_comprobante, self.combo_emisor, self.combo_destinatario,
+                self.combo_cuenta_receptora, self.combo_modelo_concepto, self.texto_concepto, self.spin_importe,
+                botones.button(QDialogButtonBox.StandardButton.Ok),
             ],
             parent=self,
         )
+
+    def _al_cambiar_emisor(self) -> None:
+        """"CUIT emisor" se resuelve en vivo contra la `PersonaFamilia`
+        elegida — de solo lectura, nunca se guarda por separado."""
+        persona = datos_persona_familia(self.conn, self.combo_emisor.currentText().strip() or None)
+        self.campo_cuit_emisor.setText((persona["CUIT"] if persona else None) or "")
+
+    def _al_cambiar_destinatario(self) -> None:
+        """"CUIT destinatario" se resuelve en vivo contra la
+        `PersonaFamilia` elegida (catálogo "Empresas y comercios") — de
+        solo lectura, nunca se guarda por separado."""
+        persona = datos_persona_familia(self.conn, self.combo_destinatario.currentText().strip() or None)
+        self.campo_cuit_destinatario.setText((persona["CUIT"] if persona else None) or "")
 
     def _al_elegir_modelo_concepto(self) -> None:
         """Pedido explícito de la clienta: elegir uno de los tres
@@ -2423,6 +2494,8 @@ class _DialogoFacturaPropiaITExpert(QDialog):
             "fecha": self.campo_fecha.date().toString("yyyy-MM-dd"),
             "comprobante": self.campo_comprobante.text().strip() or None,
             "emisor": self.combo_emisor.currentText().strip() or None,
+            "destinatario": self.combo_destinatario.currentText().strip() or None,
+            "cuenta_receptora": self.combo_cuenta_receptora.currentText().strip() or None,
             "concepto": self.texto_concepto.toPlainText().strip() or None,
             "importe": self.spin_importe.value(),
         }
@@ -2582,6 +2655,17 @@ class _PanelRendicionITExpert(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self.actualizar()
+
+    def reiniciar(self) -> None:
+        """F5: pedido explícito de la clienta ("Al ingresar a la solapa
+        o al refrescar con F5 que por defecto el período seleccionado
+        sea el anterior") — "al ingresar a la solapa" ya lo hacía
+        `__init__` (índice 1, "Período anterior"); F5 no tenía ningún
+        `reiniciar()` todavía (mismo criterio de CLAUDE.md, F5 ≠
+        `showEvent`: F5 sí resetea, reingresar a la solapa no tiene por
+        qué perder lo ya elegido)."""
+        self.combo_periodo.setCurrentIndex(1)
         self.actualizar()
 
     def _periodo_elegido(self) -> str:

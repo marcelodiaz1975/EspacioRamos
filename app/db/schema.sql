@@ -1354,15 +1354,27 @@ CREATE TABLE IF NOT EXISTS ConfiguracionRendicionITExpert (
 -- Comprobante/Emisor/Concepto/Importe, todo editable, "los conceptos
 -- que sean editables y los montos a facturar también"). El Comprobante
 -- es el número de la factura real ya emitida (texto libre, no se
--- auto-genera).
+-- auto-genera). `Destinatario` (pedido explícito: "Destinatario (por
+-- defecto IT Expert SRL)") es el NOMBRE de la `PersonaFamilia` elegida
+-- (catálogo "Empresas y comercios") a la que se le factura — se guarda
+-- el nombre, igual criterio que `Emisor`, para que un cambio futuro del
+-- destinatario "default" no corra el piso de facturas ya emitidas.
+-- `CuentaReceptora` (pedido explícito: "la cuenta receptora vinculada"
+-- al trasladar a "Facturas para emitir") es la `ListaEditable`
+-- "CuentaReceptora" ya usada en toda Facturación mensual. CUIT/
+-- Condición fiscal/Relación del emisor Y del destinatario se resuelven
+-- siempre EN VIVO contra su propia `PersonaFamilia` (`generar_facturas`),
+-- nunca se duplican acá.
 CREATE TABLE IF NOT EXISTS FacturaPropiaITExpert (
     IdFacturaPropiaITExpert INTEGER PRIMARY KEY AUTOINCREMENT,
     Periodo TEXT NOT NULL,
     Fecha TEXT,
     Comprobante TEXT,
     Emisor TEXT,
+    Destinatario TEXT,
     Concepto TEXT,
-    Importe REAL NOT NULL DEFAULT 0
+    Importe REAL NOT NULL DEFAULT 0,
+    CuentaReceptora TEXT
 );
 
 -- 3.46 FacturaTerceroITExpert: fila de la tabla "FACTURAS POR COMPRAS
