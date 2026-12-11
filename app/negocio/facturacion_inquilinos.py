@@ -216,6 +216,13 @@ def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
             "SELECT Nombre, CUIT, CondicionFiscal, Relacion FROM PersonaFamilia WHERE IdPersonaFamilia = ?",
             (config.id_persona_familia,),
         ).fetchone()
+        if persona is None:
+            # Defensivo: el inquilino vinculado se borró de la base
+            # después de configurar el local (no debería pasar desde la
+            # GUI, que no ofrece borrar un `PersonaFamilia` en uso, pero
+            # sin este chequeo esto rompía con un `TypeError` sin
+            # mensaje claro en vez de un aviso legible).
+            raise ValueError(f"El inquilino vinculado al inmueble «{config.direccion}» ya no existe en la base.")
         valores = {
             "Fecha": fecha, "NombreCompleto": persona["Nombre"], "CUIT": persona["CUIT"],
             "CondicionFiscal": persona["CondicionFiscal"], "Relacion": persona["Relacion"],

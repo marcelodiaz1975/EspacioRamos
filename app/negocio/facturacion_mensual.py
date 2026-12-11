@@ -326,6 +326,53 @@ class FilaFacturacion:
     origen_tipo: str | None = None
 
 
+def _concepto_caso_especial(conn: sqlite3.Connection, id_registro: int, periodo: str) -> str | None:
+    """Pedido explícito de la clienta: "si yo toco ese botón de copiar
+    concepto me trae lo cargado en la ficha del profesional y no lo
+    generado desde la solapa 'Myrian Castro'... este es un caso
+    especial, por eso tiene una solapa distinta, en este caso el
+    contenido de la solapa especial 'pisa' a lo cargado en la ficha del
+    profesional" — para un `RegistroFacturacionMensual` rastreado por
+    cualquiera de las tablas de un caso especial (`_TABLAS_INSTANCIA_
+    CASO_ESPECIAL` — Myrian Castro/Inquilinos/Rendición IT Expert SRL),
+    resuelve el concepto EN VIVO contra la fórmula propia de esa solapa
+    especial en vez de caer a
+    `_concepto_desde_origen_por_cuit` (que solo mira `ConceptoAFacturar`
+    de la ficha). Import local (no al principio del módulo) para evitar
+    un import circular: `facturacion_myrian_castro.py`/`facturacion_
+    inquilinos.py` ya importan de este módulo."""
+    fila_mc = conn.execute(
+        "SELECT NumeroConcepto FROM InstanciaFacturacionMyrianCastro WHERE IdRegistroFacturacion = ?",
+        (id_registro,),
+    ).fetchone()
+    if fila_mc is not None:
+        from app.negocio.facturacion_myrian_castro import calcular_datos
+
+        datos = calcular_datos(conn, periodo)
+        return datos.texto_concepto1 if fila_mc["NumeroConcepto"] == 1 else datos.texto_concepto2
+    fila_inq = conn.execute(
+        "SELECT IdConfiguracionInquilino FROM InstanciaFacturacionInquilino WHERE IdRegistroFacturacion = ?",
+        (id_registro,),
+    ).fetchone()
+    if fila_inq is not None:
+        from app.negocio.facturacion_inquilinos import listar_configuraciones, texto_concepto_resuelto
+
+        for config in listar_configuraciones(conn):
+            if config.id_configuracion == fila_inq["IdConfiguracionInquilino"]:
+                return texto_concepto_resuelto(config, periodo)
+    fila_itexpert = conn.execute(
+        "SELECT IdFacturaPropiaITExpert FROM InstanciaFacturacionITExpert WHERE IdRegistroFacturacion = ?",
+        (id_registro,),
+    ).fetchone()
+    if fila_itexpert is not None:
+        factura = conn.execute(
+            "SELECT Concepto FROM FacturaPropiaITExpert WHERE IdFacturaPropiaITExpert = ?",
+            (fila_itexpert["IdFacturaPropiaITExpert"],),
+        ).fetchone()
+        return factura["Concepto"] if factura is not None else None
+    return None
+
+
 def _concepto_desde_origen_por_cuit(conn: sqlite3.Connection, cuit: str | None, periodo: str) -> str | None:
     """Pedido explícito de la clienta: "quiero que los conceptos
     cargados en las fichas de los profesionales o bien en las
@@ -351,7 +398,10 @@ def _concepto_desde_origen_por_cuit(conn: sqlite3.Connection, cuit: str | None, 
 
 
 def _fila_desde_registro(conn: sqlite3.Connection, registro: sqlite3.Row) -> FilaFacturacion:
-    concepto = _concepto_desde_origen_por_cuit(conn, registro["CUIT"], registro["Fecha"][:7])
+    periodo_registro = registro["Fecha"][:7]
+    concepto = _concepto_caso_especial(conn, registro["IdRegistroFacturacion"], periodo_registro)
+    if concepto is None:
+        concepto = _concepto_desde_origen_por_cuit(conn, registro["CUIT"], periodo_registro)
     return FilaFacturacion(
         tipo="manual", id=registro["IdRegistroFacturacion"], fecha=registro["Fecha"],
         nombre_completo=registro["NombreCompleto"], cuit=registro["CUIT"],
@@ -424,7 +474,10 @@ def _acumular_manuales(conn: sqlite3.Connection, filas: list[FilaFacturacion]) -
     agrupables: dict[tuple[str, str], list[FilaFacturacion]] = {}
     resultado: list[FilaFacturacion] = []
     for fila in filas:
-        if fila.tipo != "manual" or not fila.cuit or not acumula_relacion_facturacion(conn, fila.relacion):
+        if (
+            fila.tipo != "manual" or not fila.cuit or not acumula_relacion_facturacion(conn, fila.relacion)
+            or origen_generado_automaticamente(conn, fila)
+        ):
             resultado.append(fila)
             continue
         agrupables.setdefault((fila.cuit, fila.estado), []).append(fila)
@@ -541,7 +594,9 @@ def deshacer(conn: sqlite3.Connection, tipo: str, id_fila: int | list[int]) -> N
 # vez de una `InstanciaFacturacionMensual` propia — `origen_generado_
 # automaticamente`/`deshacer_generacion` necesitan reconocerlas para
 # poder "ungenerar" ese tipo de fila también.
-_TABLAS_INSTANCIA_CASO_ESPECIAL = ("InstanciaFacturacionMyrianCastro", "InstanciaFacturacionInquilino")
+_TABLAS_INSTANCIA_CASO_ESPECIAL = (
+    "InstanciaFacturacionMyrianCastro", "InstanciaFacturacionInquilino", "InstanciaFacturacionITExpert",
+)
 
 
 def origen_generado_automaticamente(conn: sqlite3.Connection, fila: FilaFacturacion) -> bool:

@@ -221,6 +221,26 @@ def test_generar_facturas_sin_inquilino_vinculado_avisa_sin_romper(qtbot, conn, 
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
 
 
+def test_generar_facturas_error_inesperado_muestra_cartel_critico(qtbot, conn, monkeypatch):
+    """Mismo criterio que "Myrian Castro" — ver ahí la cita de la
+    clienta sobre el botón que "no hace nada, ni cartel alerta"."""
+    import app.gui.pantallas.facturacion_mensual as modulo
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_inquilinos
+    monkeypatch.setattr(
+        modulo, "generar_facturas_inquilinos", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: llamadas.append(a)))
+
+    panel._generar_facturas()
+
+    assert len(llamadas) == 1
+    assert "boom" in llamadas[0][-1]
+
+
 def test_cambiar_periodo_actualiza_el_concepto_resuelto_en_la_tabla(qtbot, conn, monkeypatch):
     id_inmueble = _armar_inmueble_venezuela(conn)
 
@@ -263,3 +283,15 @@ def test_showevent_refresca_la_tabla_sin_tocar_el_periodo(qtbot, conn, monkeypat
 
     assert panel.tabla.rowCount() == 1
     assert panel.combo_periodo.currentData() == "2026-11"
+
+
+def test_tabla_tiene_el_triple_del_alto_automatico_de_qt(qtbot, conn):
+    """Pedido explícito de la clienta: "Dale el triple de alto a la
+    tabla donde están los datos"."""
+    from PySide6.QtWidgets import QTableWidget
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    tabla = pantalla.panel_inquilinos.tabla
+    tabla_referencia = QTableWidget(0, tabla.columnCount())
+    assert tabla.height() == tabla_referencia.sizeHint().height() * 3

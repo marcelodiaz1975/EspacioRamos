@@ -1092,3 +1092,61 @@ def test_invalidar_fila_acumulada_invalida_todos_los_ids_agrupados(conn):
     assert repo.obtener(id_dos)["Estado"] == "Invalido"
     total = next(f for f in listar_facturacion(conn, periodo) if f.nombre_completo == "Total para CF")
     assert total.importe == 1500
+
+
+# ------------------------------------------------------------------- caso especial: no fusionar, concepto propio
+
+
+def test_listar_facturacion_no_fusiona_filas_de_un_caso_especial_con_el_mismo_cuit(conn):
+    """Bug real reportado por la clienta: las dos facturas de "Myrian
+    Castro" (concepto 1/concepto 2) comparten CUIT/Relación/Estado —
+    sin este chequeo, `_acumular_manuales` las fusionaba en una sola
+    fila con el importe sumado ("me trasladó solo la del primer
+    concepto, no la del segundo"), cuando en realidad las dos ya se
+    habían generado bien por separado."""
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    id_concepto1 = repo.crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", CUIT="27-23594045-6",
+        Relacion="Profesional del espacio", Importe=60000, Estado="Pendiente",
+    )
+    id_concepto2 = repo.crear(
+        Fecha="2026-11-30", NombreCompleto="Lic. Myrian Castro", CUIT="27-23594045-6",
+        Relacion="Profesional del espacio", Importe=154782, Estado="Pendiente",
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 1, ?)", (id_concepto1,),
+    )
+    conn.execute(
+        "INSERT INTO InstanciaFacturacionMyrianCastro (Periodo, NumeroConcepto, IdRegistroFacturacion) "
+        "VALUES ('2026-11', 2, ?)", (id_concepto2,),
+    )
+    conn.commit()
+    filas = listar_facturacion(conn, "2026-11")
+    assert len(filas) == 2
+    assert {f.importe for f in filas} == {60000, 154782}
+    assert all(not isinstance(f.id, list) for f in filas)
+
+
+def test_concepto_de_fila_myrian_castro_pisa_al_de_la_ficha_del_profesional(conn):
+    """Pedido explícito de la clienta: "si yo toco ese botón de copiar
+    concepto me trae lo cargado en la ficha del profesional y no lo
+    generado desde la solapa 'Myrian Castro'... en este caso el
+    contenido de la solapa especial 'pisa' a lo cargado en la ficha del
+    profesional"."""
+    from app.negocio.facturacion_myrian_castro import generar_facturas, guardar_configuracion
+
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", IdCodigo="R54", Tratamiento="Lic.", NombrePila="Myrian", Apellido="Castro",
+        CUIT="27-23594045-6", CondicionFiscal="Responsable Inscripto",
+        ConceptoAFacturar="Texto de la ficha, no debería verse acá",
+    )
+    guardar_configuracion(conn, IdProfesional=id_profesional)
+    generar_facturas(conn, "2026-11", importe_concepto1=1000, importe_concepto2=2000)
+
+    filas = listar_facturacion(conn, "2026-11")
+    assert len(filas) == 2
+    por_importe = {f.importe: f.concepto_a_facturar or "" for f in filas}
+    assert "ficha" not in por_importe[1000]
+    assert "Servicios por módulo" in por_importe[1000]
+    assert "saldo restante" in por_importe[2000]

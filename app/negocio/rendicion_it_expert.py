@@ -41,6 +41,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from app.negocio.dias import parsear_periodo, ultimo_dia_mes
+from app.repositorio.registro import obtener_repositorio
+
 
 def obtener_configuracion(conn: sqlite3.Connection) -> sqlite3.Row:
     conn.execute(
@@ -140,6 +143,63 @@ def editar_factura_propia(
 
 def eliminar_factura_propia(conn: sqlite3.Connection, id_factura: int) -> None:
     conn.execute("DELETE FROM FacturaPropiaITExpert WHERE IdFacturaPropiaITExpert = ?", (id_factura,))
+    conn.commit()
+
+
+def generar_facturas(conn: sqlite3.Connection, periodo: str) -> None:
+    """Pedido explícito de la clienta: "Abajo del botón 'Exportar a
+    PDF' agregame un botón que diga 'Generar facturas'... Tiene que
+    pasar los datos de las facturas detalladas en la tabla 'Facturas
+    familiares'... a la solapa 'Facturas para emitir'. En el proceso
+    que tenga las precauciones que estoy pidiendo en las solapas de
+    'Myrian Castro' e 'Inquilinos', que pase todas las facturas y no
+    solo una, si por un bug se pasó algo que quedó mal y luego se
+    corrige que ese registro mal generado se pueda revertir."
+
+    Traslada TODAS las facturas de "Facturas familiares" de `periodo` a
+    "Facturas para emitir" (`RegistroFacturacionMensual`), idempotente
+    por factura (`InstanciaFacturacionITExpert` — a diferencia de Myrian
+    Castro/Inquilinos, acá no hace falta rastrear por período: cada fila
+    de `FacturaPropiaITExpert` YA pertenece a un único período propio,
+    así que un `IdFacturaPropiaITExpert` nunca se reusa entre períodos
+    distintos). Esta misma tabla de rastreo, sumada a `_TABLAS_INSTANCIA_
+    CASO_ESPECIAL` (`app.negocio.facturacion_mensual`), es lo que permite
+    "revertir" un registro mal generado con el botón "Deshacer" de
+    "Facturas para emitir" (mismo mecanismo ya usado por Myrian Castro/
+    Inquilinos).
+
+    El Emisor se resuelve contra `PersonaFamilia` (misma Relación
+    "Miembro de la familia" que ya usa `opciones_emisor`) para CUIT/
+    Condición fiscal — si no matchea a nadie (factura a nombre de
+    alguien no cargado todavía en esa BD), quedan en blanco sin impedir
+    la generación."""
+    repo_registros = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    anio, mes = parsear_periodo(periodo)
+    fecha_default = ultimo_dia_mes(anio, mes).isoformat()
+    for factura in listar_facturas_propias(conn, periodo):
+        persona = conn.execute(
+            "SELECT CUIT, CondicionFiscal FROM PersonaFamilia WHERE Nombre = ? AND Relacion = 'Miembro de la familia'",
+            (factura["Emisor"],),
+        ).fetchone()
+        valores = {
+            "Fecha": factura["Fecha"] or fecha_default, "NombreCompleto": factura["Emisor"] or "",
+            "CUIT": persona["CUIT"] if persona else None,
+            "CondicionFiscal": persona["CondicionFiscal"] if persona else None,
+            "Relacion": "Miembro de la familia", "TitularCuentaReceptora": None, "Importe": factura["Importe"],
+        }
+        existente = conn.execute(
+            "SELECT IdRegistroFacturacion FROM InstanciaFacturacionITExpert WHERE IdFacturaPropiaITExpert = ?",
+            (factura["IdFacturaPropiaITExpert"],),
+        ).fetchone()
+        if existente is not None:
+            repo_registros.actualizar(existente["IdRegistroFacturacion"], **valores)
+            continue
+        id_registro = repo_registros.crear(**valores)
+        conn.execute(
+            "INSERT INTO InstanciaFacturacionITExpert (IdFacturaPropiaITExpert, IdRegistroFacturacion) "
+            "VALUES (?, ?)",
+            (factura["IdFacturaPropiaITExpert"], id_registro),
+        )
     conn.commit()
 
 

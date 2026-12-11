@@ -328,3 +328,26 @@ def test_generar_facturas_tira_valueerror_si_un_local_activo_no_tiene_inquilino(
     )
     with pytest.raises(ValueError, match="Venezuela 2796"):
         generar_facturas(conn, "2026-11")
+
+
+def test_generar_facturas_tira_valueerror_si_el_inquilino_vinculado_ya_no_existe(conn):
+    """Defensivo: si el `PersonaFamilia` vinculado se borró de la base
+    después de configurar el local (no debería pasar desde la GUI, pero
+    sin este chequeo esto rompía con un `TypeError` sin mensaje claro en
+    vez de un `ValueError` legible)."""
+    id_inmueble = _armar_inmueble_venezuela(conn)
+    id_guanco = _armar_inquilino_guanco(conn)
+    agregar_configuracion(
+        conn, id_inmueble=id_inmueble, id_persona_familia=id_guanco,
+        concepto_a_facturar=concepto_default(conn, id_inmueble), importe=150000, cuenta_receptora="Marcelo",
+    )
+    # `IdPersonaFamilia` tiene FK propia (no debería poder quedar
+    # huérfana desde la GUI) — se simula el caso límite apagando el
+    # chequeo un instante, mismo patrón ya usado en `test_migraciones.
+    # py` para reproducir una base con datos huérfanos preexistentes.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("DELETE FROM PersonaFamilia WHERE IdPersonaFamilia = ?", (id_guanco,))
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = ON")
+    with pytest.raises(ValueError, match="Venezuela 2796"):
+        generar_facturas(conn, "2026-11")

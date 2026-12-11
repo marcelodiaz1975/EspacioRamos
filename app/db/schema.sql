@@ -1392,3 +1392,23 @@ CREATE TABLE IF NOT EXISTS FacturaTerceroITExpert (
     CostoEnvios REAL NOT NULL DEFAULT 0,
     OtrosImpuestos REAL NOT NULL DEFAULT 0
 );
+
+-- 3.47 InstanciaFacturacionITExpert: rastrea qué `RegistroFacturacionMensual`
+-- ("Facturas para emitir") corresponde a cada fila de `FacturaPropiaITExpert`
+-- ("Facturas familiares") ya trasladada con el botón "Generar facturas" de
+-- la solapa "Rendición IT Expert SRL" — pedido explícito de la clienta:
+-- "que pase todas las facturas y no solo una, si por un bug se pasó algo
+-- que quedó mal y luego se corrige que ese registro mal generado se pueda
+-- revertir". A diferencia de `InstanciaFacturacionMyrianCastro`/
+-- `InstanciaFacturacionInquilino` (que rastrean por Período porque un
+-- mismo Profesional/local se repite período tras período), acá alcanza
+-- con `IdFacturaPropiaITExpert` solo: cada fila de "Facturas familiares"
+-- ya pertenece a un único período propio y nunca se reusa para otro.
+-- Sumada a `_TABLAS_INSTANCIA_CASO_ESPECIAL` (`app.negocio.facturacion_
+-- mensual`), habilita de rebote el mismo mecanismo de "Deshacer" (revertir
+-- la generación) ya usado por esos dos casos especiales.
+CREATE TABLE IF NOT EXISTS InstanciaFacturacionITExpert (
+    IdInstancia INTEGER PRIMARY KEY AUTOINCREMENT,
+    IdFacturaPropiaITExpert INTEGER NOT NULL UNIQUE REFERENCES FacturaPropiaITExpert(IdFacturaPropiaITExpert),
+    IdRegistroFacturacion INTEGER NOT NULL REFERENCES RegistroFacturacionMensual(IdRegistroFacturacion)
+);

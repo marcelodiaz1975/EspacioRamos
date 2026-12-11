@@ -4582,3 +4582,246 @@ Suite completa de la ronda: sin regresiones nuevas más allá de los
 fallos ya documentados del sandbox/contenedor ("Fallos conocidos, del
 sandbox/contenedor y no de la app", más arriba en este archivo).
 
+## Myrian Castro/Inquilinos: bug real — las facturas generadas se fusionaban en una sola fila
+
+Dos reportes de la clienta, con la misma causa de fondo:
+
+> "Me hizo bien los cálculos, pero cuando pinche en el botón para
+> generar las facturas me trasladó solo la del primer concepto, no la
+> del segundo, me tendría que haber pasado ambas en registros
+> distintos." (Myrian Castro)
+>
+> "Tengo bien precargados los inquilinos... Toco el botón y no hace
+> nada, ni cartel alerta ni pasa los dos conceptos a la otra solapa."
+> (Inquilinos)
+
+Investigado contra el código real (no se pudo reproducir el segundo
+reporte con un script aislado — el negocio de Inquilinos funciona bien
+incluso con el escenario de huérfano ya documentado): el primero sí
+tenía una causa concreta y reproducible. Las DOS facturas de Myrian
+Castro (concepto 1/concepto 2) comparten CUIT, Relación ("Profesional
+del espacio") y Estado ("Pendiente") — `_acumular_manuales`
+(`app.negocio.facturacion_mensual`, pensada para "si un mismo CUIT
+tiene varios movimientos... mostrar un solo registro con el
+acumulado") las agrupaba en una sola fila con el importe sumado, sin
+que ninguna de las dos se hubiera perdido realmente en la base — el
+síntoma reportado ("me trasladó solo la del primer concepto") era
+puramente de VISUALIZACIÓN, no de datos: las dos filas ya estaban bien
+generadas y rastreadas por separado en `InstanciaFacturacionMyrianCastro`,
+solo que `listar_facturacion` las mostraba fusionadas.
+
+**Fix:** `_acumular_manuales` ahora excluye de la agrupación cualquier
+fila rastreada por un caso especial (`origen_generado_automaticamente`,
+ya existente — Myrian Castro/Inquilinos/Rendición IT Expert SRL, ver
+`_TABLAS_INSTANCIA_CASO_ESPECIAL`) — estas filas ya son, por diseño,
+conceptos a facturar individuales e independientes, nunca deben
+fusionarse entre sí. Con el fix, no hizo falta ningún arreglo manual de
+datos para este mes: las dos facturas de Myrian Castro ya estaban bien
+generadas, solo mal mostradas — van a aparecer como dos filas
+separadas la próxima vez que se abra "Facturas para emitir", sin tener
+que volver a generar nada.
+
+Sobre el reporte de Inquilinos ("no hace nada, ni cartel alerta"): no
+se encontró una causa reproducible en el código — un script aislado con
+el escenario exacto que describe la clienta (dos inquilinos
+configurados, un registro huérfano con el importe de ambos sumado)
+generó las dos facturas correctamente, sin excepciones. Posible que sea
+el mismo síntoma de fusión visual que Myrian Castro (si el registro
+huérfano terminó con el mismo CUIT que uno de los dos inquilinos
+configurados) — ya resuelto de rebote por el mismo fix de arriba. Para
+que CUALQUIER error futuro, sea cual sea su causa, se vea en vez de
+desaparecer en silencio, los dos botones "Generar facturas" (y el nuevo
+de "Rendición IT Expert SRL", ver más abajo) pasan de capturar solo
+`ValueError` a capturar cualquier excepción y mostrarla con
+`QMessageBox.critical` — un error no manejado en un slot de Qt no
+propaga ni crashea, simplemente desaparece sin dejar rastro, que es
+exactamente lo que describía la clienta. También se suma un chequeo
+defensivo en `generar_facturas` de Inquilinos (`app.negocio.
+facturacion_inquilinos`): si el inquilino vinculado a un local se borró
+de la base (FK, no debería pasar desde la GUI), tira un `ValueError`
+legible en vez de un `TypeError` críptico.
+
+Sobre "No tengo opción de eliminar ese registro mal hecho, si lo
+podría editar" — no es un bug: "Facturas para emitir" nunca tuvo un
+botón "Eliminar" (solo Editar/Facturado/Archivar/X/Deshacer/CUIT/
+Concepto) — eliminar un registro manual siempre se hizo desde
+"Transferencias recibidas" (seleccionando la fila → "Eliminar
+registro"). Se le aclara a la clienta en vez de agregar un botón
+nuevo — no lo pidió explícitamente, y ya existe ese camino.
+
+## Facturas para emitir: el botón "Concepto" ahora respeta el contenido de la solapa especial
+
+Pedido explícito de la clienta:
+
+> "En la solapa 'Facturas para emitir' si yo toco ese botón de copiar
+> concepto me trae lo cargado en la ficha del profesional y no lo
+> generado desde la solapa 'Myrian Castro'. Este es un caso especial,
+> por eso tiene una solapa distinta, en este caso el contenido de la
+> solapa especial 'pisa' a lo cargado en la ficha del profesional."
+
+`_concepto_caso_especial(conn, id_registro, periodo)` nueva
+(`app.negocio.facturacion_mensual`) — para un `RegistroFacturacionMensual`
+rastreado por cualquiera de las tablas de un caso especial, resuelve el
+concepto EN VIVO contra la fórmula propia de esa solapa (Myrian Castro:
+`calcular_datos(conn, periodo).texto_concepto1`/`texto_concepto2` según
+`NumeroConcepto`; Inquilinos: `texto_concepto_resuelto` de la
+`ConfiguracionInquilino` vinculada; Rendición IT Expert SRL: el
+`Concepto` ya guardado en la fila de `FacturaPropiaITExpert`) ANTES de
+caer a `_concepto_desde_origen_por_cuit` (que solo mira
+`ConceptoAFacturar` de la ficha). Import local a cada función (no al
+principio del módulo) para evitar un import circular — los tres
+módulos de los casos especiales ya importan de `facturacion_mensual.py`.
+`_fila_desde_registro` pasa a intentar primero `_concepto_caso_especial`.
+
+Tests nuevos: `tests/test_facturacion_mensual.py`
+(`test_listar_facturacion_no_fusiona_filas_de_un_caso_especial_con_el_
+mismo_cuit`, el caso real de Myrian Castro con el fix de arriba;
+`test_concepto_de_fila_myrian_castro_pisa_al_de_la_ficha_del_
+profesional`); `tests/test_facturacion_inquilinos.py` (el chequeo
+defensivo del inquilino borrado); `tests/test_gui_myrian_castro.py`/
+`tests/test_gui_inquilinos.py` (cartel crítico ante un error
+inesperado). pyflakes limpio en `app/negocio/facturacion_mensual.py`/
+`facturacion_inquilinos.py`/`app/gui/pantallas/facturacion_mensual.py`
+y los cuatro archivos de test.
+
+## Inquilinos: triple de alto en la tabla
+
+Pedido explícito de la clienta: "Dale el triple de alto a la tabla
+donde están los datos." `_PanelInquilinos.tabla` pasa de el alto
+automático de Qt (sin ningún `setFixedHeight`, quedaba en unas pocas
+filas visibles) a `self.tabla.sizeHint().height() * 3`, calculado una
+sola vez al construir la tabla. Test nuevo: `tests/test_gui_
+inquilinos.py` (`test_tabla_tiene_el_triple_del_alto_automatico_de_qt`).
+
+## Rendición IT Expert SRL: comprobante en "Facturas familiares", previsualización ampliable, renombres, resumen alineado y botón "Generar facturas"
+
+Pedidos explícitos de la clienta, varios sobre la misma solapa:
+
+> "Que los botones de arriba de la tabla 'Facturas familiares a IT
+> Expert SRL' sean los mismo e iguales que los que están arriba de
+> 'Facturas por compras varias hechas por Marcelo'. Es decir agregá el
+> botón de 'Subir comprobante' con el mismo comportamiento arriba de
+> la primer tabla."
+
+`_nombre_base_comprobante_propia_it_expert`/`ruta_comprobante_propia_
+it_expert`/`subir_comprobante_propia_it_expert` nuevas (`app.negocio.
+archivos_generados`) — mismo patrón exacto que las ya existentes para
+"Facturas de terceros", identificando la fila por Comprobante (el
+número de factura, hace ese rol de "Detalle" acá) + Emisor en vez de
+Detalle + Emisor. Columna nueva "Comprobante" (Sí/No) en
+`tabla_propias` (`_COL_P_COMPROBANTE_SUBIDO`) + botón
+`boton_subir_comprobante_propia` (el viejo `boton_subir_comprobante`
+de terceros se renombra a `boton_subir_comprobante_tercero` para
+distinguirlos). El cuadro de previsualización, antes exclusivo de
+"Facturas de terceros", ahora sirve a las dos tablas —
+`self._preview_origen` (`("propia"|"tercero", fila)` o `None`) guarda
+cuál de las dos cambió su selección por última vez; seleccionar en una
+tabla sin deseleccionar la otra no pierde la previsualización vigente a
+menos que las dos queden sin selección a la vez.
+
+> "En el cuadro de previsualización de la factura lo mas que se pueda
+> me gustaría si se puede que cuando paso el cursor por arriba
+> preferentemente o si pincho en la imagen si no queda otra que
+> seleccionarlo que se abra un cuadro flotante grande que ocupe el
+> alto de la pantalla para ver la imagen mas grande, si luego corro el
+> punto afuera de la imagen ahi ese cuadro vuelve a su estado
+> original."
+
+Hover elegido sobre click (la clienta lo marcó como preferencia:
+"preferentemente"). `_EtiquetaPreviewAmpliable` nueva (`app.gui.
+pantallas.facturacion_mensual`) — subclase de `QLabel` que dispara dos
+callbacks del panel contenedor en `enterEvent`/`leaveEvent`:
+`_mostrar_preview_ampliada` (usa el PIXMAP COMPLETO guardado por
+`_actualizar_preview` en `self._pixmap_preview_completo`, no la
+versión ya achicada a 180x180 del cuadro chico, que perdería calidad al
+agrandarla — una ventana `QLabel` con `Qt.WindowType.ToolTip` sin
+marco, escalada al 90% del alto de la pantalla y CENTRADA en ella, no
+pegada al cuadro chico: si se superpusiera con él, el cursor "saldría"
+del cuadro chico en cuanto la ventana grande aparece encima,
+disparando `leaveEvent` y cerrándola de inmediato) / `_ocultar_preview_
+ampliada` (cierra esa ventana al salir el cursor).
+
+> "La etiqueta 'Facturas por compras varias hechas por Marcelo'
+> cambiala a 'Facturas de terceros'." + (segundo mensaje) "la tabla
+> 'Facturas familiares a IT Expert SRL' (renombrala a 'Facturas
+> familiares' de paso esa tabla)."
+
+Los dos subtítulos de tabla (`_subtitulo_seccion`) se renombran tal
+cual se pidió — ningún cambio de columna/clave interna, solo texto
+visible.
+
+> "La alineación de los importes de la cuenta realizada en la sección
+> 'Resumen general' que sea a la derecha, es decir todos los importes
+> que se vean bien encolumnados, los centavos arriba de los centavos."
+> + "El subtitulo final que dice 'SUBTOTAL ITEMS ANTERIORES' pasalo a
+> fuente blanca."
+
+`_recalcular_resumen` (`_PanelRendicionITExpert`) pasa de un `QLabel`
+RichText con líneas de texto libre separadas por `<br>` (nunca alinea
+columnas de verdad, por más que las etiquetas sean de distinto largo)
+a una TABLA HTML (sí soportada por el subconjunto RichText de Qt) con
+los importes en su propia celda `align="right"` — "los centavos arriba
+de los centavos" resuelto de raíz, no con un truco de espaciado. La
+fila final ("SUBTOTAL ITEMS ANTERIORES", en mayúsculas igual que el
+PDF) usa `bgcolor="{COLOR_NARANJA}"` + texto en `<span style="color:
+#FFFFFF;">` — mismo criterio visual exacto que ya tiene esa misma fila
+en el PDF (`COLOR_NARANJA` == `COLOR_NIVEL_2` del PDF, confirmado que
+son el mismo valor hex).
+
+> (segundo mensaje) "Abajo del botón 'Exportar a PDF' agregame un
+> botón que diga 'Generar facturas'. Similar comportamiento al de las
+> solapas 'Myrian Castro' e 'Inquilinos'. Tiene que pasar los datos de
+> las facturas detalladas en la tabla 'Facturas familiares a IT Expert
+> SRL'... a la solapa 'Facturas para emitir'. En el proceso que tenga
+> las precauciones que estoy pidiendo en las solapas de 'Myrian
+> Castro' e 'Inquilinos', que pase todas las facturas y no solo una,
+> si por un bug se pasó algo que quedó mal y luego se corrige que ese
+> registro mal generado se pueda revertir, etc."
+
+Tabla nueva `InstanciaFacturacionITExpert` (`IdFacturaPropiaITExpert`
+ÚNICO, sin período en la clave — a diferencia de Myrian Castro/
+Inquilinos, que repiten su propio Profesional/local período tras
+período, cada fila de `FacturaPropiaITExpert` YA pertenece a un único
+período propio y nunca se reusa para otro, así que alcanza con rastrear
+por su id solo). `generar_facturas(conn, periodo)` nueva
+(`app.negocio.rendicion_it_expert`) traslada TODAS las facturas de
+"Facturas familiares" de ese período a `RegistroFacturacionMensual`,
+idempotente por factura (un segundo click actualiza en vez de
+duplicar) — el Emisor se resuelve contra `PersonaFamilia` (misma
+Relación "Miembro de la familia" que ya usa `opciones_emisor`) para
+CUIT/Condición fiscal; si no matchea a nadie, quedan en blanco sin
+impedir la generación. Sumar esta tabla nueva a `_TABLAS_INSTANCIA_
+CASO_ESPECIAL` (`app.negocio.facturacion_mensual`) habilita de rebote,
+sin código adicional, tanto la exclusión de la fusión de filas (ver
+arriba) como el "Deshacer" reversible que pidió la clienta ("que ese
+registro mal generado se pueda revertir") — mismo mecanismo ya
+construido para Myrian Castro/Inquilinos. Botón `boton_generar_
+facturas` nuevo, debajo de "Exportar a PDF", mismo criterio defensivo
+de excepciones (`QMessageBox.critical` ante cualquier error, no solo
+`ValueError`) que los otros dos casos especiales.
+
+Tests nuevos: `tests/test_archivos_generados.py` (6: carpeta/subir/leer
+comprobante de factura propia); `tests/test_gui_rendicion_it_expert.py`
+(9: botón nuevo habilitado/columna Comprobante, previsualización sirve
+a las dos tablas, hover real vía `QEnterEvent`/`QEvent.Type.Leave`
+abre/cierra el cuadro flotante, sin comprobante no hace nada, tabla con
+importes alineados `align="right"`, subtotal con fondo naranja/texto
+blanco, "Generar facturas" traslada a "Facturas para emitir", cartel
+crítico ante error inesperado); `tests/test_rendicion_it_expert.py` (7:
+`generar_facturas` crea un registro por factura/sin match de emisor
+deja CUIT en blanco/idempotente/no mezcla períodos/concepto propio pisa
+a la ficha/reversible con Deshacer). pyflakes limpio en los seis
+archivos de `app/` tocados (`app/db/schema.sql`, `app/negocio/
+archivos_generados.py`, `app/negocio/rendicion_it_expert.py`,
+`app/negocio/facturacion_mensual.py`, `app/gui/pantallas/facturacion_
+mensual.py`, `app/gui/estilos.py` — sin cambios, solo reusado
+`COLOR_NARANJA` ya existente) + los cuatro archivos de test.
+
+Suite de `test_facturacion_mensual.py`/`test_facturacion_myrian_
+castro.py`/`test_facturacion_inquilinos.py`/`test_rendicion_it_
+expert.py`/`test_gui_facturacion_mensual.py`/`test_gui_myrian_castro.
+py`/`test_gui_inquilinos.py`/`test_gui_rendicion_it_expert.py`/`test_
+archivos_generados.py`: 423 passed. Suite completa del proyecto: sin
+regresiones nuevas más allá de los 10 fallos ya documentados del
+sandbox/contenedor.
+

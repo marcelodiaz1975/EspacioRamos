@@ -1154,6 +1154,53 @@ def subir_comprobante_tercero_it_expert(
     return destino
 
 
+def _nombre_base_comprobante_propia_it_expert(periodo: str, comprobante: str | None, emisor: str | None) -> str:
+    """Pedido explícito de la clienta: "que los botones de arriba de la
+    tabla 'Facturas familiares' sean los mismos e iguales que los que
+    están arriba de 'Facturas de terceros'... agregá el botón de
+    'Subir comprobante' con el mismo comportamiento arriba de la
+    primer tabla" — mismo criterio que `_nombre_base_comprobante_
+    tercero_it_expert`, pero identificando la fila por Comprobante+
+    Emisor (esta tabla no tiene columna "Detalle", "Comprobante" ya es
+    el número de factura que distingue una fila de otra)."""
+    partes = [periodo] + [parte for parte in (comprobante, emisor) if parte]
+    texto = " - ".join(partes)
+    return _CARACTERES_INVALIDOS_CARPETA.sub("_", texto).strip()
+
+
+def ruta_comprobante_propia_it_expert(
+    conn: sqlite3.Connection, periodo: str, comprobante: str | None, emisor: str | None,
+) -> Path | None:
+    """El comprobante ya subido para esta fila de "Facturas familiares"
+    (identificada por Período+Comprobante+Emisor), o `None` si todavía
+    no se subió ninguno — mismo criterio que `ruta_comprobante_tercero_
+    it_expert`: nunca falla ni crea ninguna carpeta de la nada."""
+    base = carpeta_base(conn)
+    if base is None:
+        return None
+    carpeta = base / SUBCARPETA_MODULO_PERSONAL / "Rendición IT Expert SRL" / periodo.split("-")[0] / periodo
+    if not carpeta.is_dir():
+        return None
+    prefijo = _nombre_base_comprobante_propia_it_expert(periodo, comprobante, emisor)
+    return next((a for a in carpeta.iterdir() if a.is_file() and a.stem == prefijo), None)
+
+
+def subir_comprobante_propia_it_expert(
+    conn: sqlite3.Connection, periodo: str, comprobante: str | None, emisor: str | None, ruta_origen: Path,
+) -> Path:
+    """Sube/reemplaza el comprobante de una fila de "Facturas
+    familiares" — mismo criterio que `subir_comprobante_tercero_it_
+    expert` (un único archivo por fila, reemplaza al anterior)."""
+    anterior = ruta_comprobante_propia_it_expert(conn, periodo, comprobante, emisor)
+    if anterior is not None:
+        anterior.unlink()
+    carpeta = carpeta_rendicion_it_expert(conn, periodo)
+    prefijo = _nombre_base_comprobante_propia_it_expert(periodo, comprobante, emisor)
+    destino = carpeta / f"{prefijo}{ruta_origen.suffix}"
+    shutil.move(str(ruta_origen), str(destino))
+    return destino
+
+
 # ------------------------------------------------------------------- sonidos de alerta (Configuración general)
 
 # Literal, coincide con `gui_main.categoria_sistema` — mismo criterio que

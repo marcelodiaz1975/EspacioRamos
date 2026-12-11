@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.gui.estilos import COLOR_NARANJA
 from app.gui.pantallas.facturacion_mensual import (
     PantallaFacturacionMensual,
     _DialogoFacturaPropiaITExpert,
@@ -58,7 +59,8 @@ def test_tablas_vacias_deshabilitan_editar_y_eliminar(qtbot, conn):
     assert not panel.boton_eliminar_propia.isEnabled()
     assert not panel.boton_editar_tercero.isEnabled()
     assert not panel.boton_eliminar_tercero.isEnabled()
-    assert not panel.boton_subir_comprobante.isEnabled()
+    assert not panel.boton_subir_comprobante_propia.isEnabled()
+    assert not panel.boton_subir_comprobante_tercero.isEnabled()
 
 
 def test_agregar_factura_propia_la_suma_a_la_tabla(qtbot, conn, monkeypatch):
@@ -191,6 +193,34 @@ def test_resumen_general_se_recalcula_contra_el_modelo_adjuntado(qtbot, conn, mo
     assert "949.770,25" in panel.etiqueta_resumen.text()
 
 
+def test_resumen_general_arma_una_tabla_con_importes_alineados_a_la_derecha(qtbot, conn):
+    """Pedido explícito de la clienta: "La alineación de los importes
+    de la cuenta realizada en la sección 'Resumen general' que sea a
+    la derecha... los centavos arriba de los centavos" — un `QLabel`
+    con texto libre nunca alinea columnas de verdad, así que se pasa a
+    una tabla HTML con los importes en su propia celda `align="right"`."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    texto = panel.etiqueta_resumen.text()
+    assert texto.count("<table") == 1
+    assert texto.count('align="right"') == 6  # 5 líneas del resumen + el subtotal
+
+
+def test_resumen_general_subtotal_en_fuente_blanca_sobre_fondo_naranja(qtbot, conn):
+    """Pedido explícito de la clienta: "El subtitulo final que dice
+    'SUBTOTAL ITEMS ANTERIORES' pasalo a fuente blanca" — mismo
+    criterio visual que ya tiene esa fila en el PDF (fondo naranja,
+    texto blanco)."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    texto = panel.etiqueta_resumen.text()
+    assert "SUBTOTAL ITEMS ANTERIORES" in texto
+    assert f'bgcolor="{COLOR_NARANJA}"' in texto
+    assert texto.count("color:#FFFFFF;") == 2  # etiqueta + importe de esa misma fila
+
+
 def test_cambiar_porcentaje_se_persiste_y_recalcula(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
@@ -225,7 +255,7 @@ def test_subir_comprobante_marca_la_fila_y_reselecciona(qtbot, conn, monkeypatch
         staticmethod(lambda *a, **k: (str(archivo_origen), "")),
     )
 
-    panel._subir_comprobante()
+    panel._subir_comprobante_tercero()
 
     assert panel.tabla_terceros.item(0, panel._COL_T_COMPROBANTE_SUBIDO).text() == "Sí"
     assert len(panel.tabla_terceros.selectionModel().selectedRows()) == 1
@@ -384,7 +414,7 @@ def test_subir_comprobante_tercero_usa_periodo_detalle_y_emisor_en_el_nombre(qtb
         staticmethod(lambda *a, **k: (str(archivo_origen), "")),
     )
 
-    panel._subir_comprobante()
+    panel._subir_comprobante_tercero()
 
     archivos = list(tmp_path.rglob("*.pdf"))
     assert [a.name for a in archivos] == ["2026-11 - Insumos de oficina - DisByte.pdf"]
@@ -422,6 +452,188 @@ def test_preview_muestra_miniatura_de_un_pdf_subido(qtbot, conn, monkeypatch, tm
         staticmethod(lambda *a, **k: (str(archivo_origen), "")),
     )
 
-    panel._subir_comprobante()
+    panel._subir_comprobante_tercero()
 
     assert not panel.etiqueta_preview.pixmap().isNull()
+
+
+def test_subir_comprobante_propia_usa_periodo_comprobante_y_emisor_en_el_nombre(qtbot, conn, monkeypatch, tmp_path):
+    """Pedido explícito de la clienta: "que los botones de arriba de la
+    tabla 'Facturas familiares' sean los mismos e iguales que los que
+    están arriba de 'Facturas de terceros'... agregá el botón de
+    'Subir comprobante'"."""
+    def _exec_falso(self):
+        self.campo_comprobante.setText("00005-00000534")
+        self.combo_emisor.setCurrentText("Marcelo Díaz")
+        self.spin_importe.setValue(2900000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaPropiaITExpert, "exec", _exec_falso)
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
+    conn.commit()
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel._agregar_propia()
+    panel.tabla_propias.selectRow(0)
+
+    archivo_origen = tmp_path / "comprobante.pdf"
+    archivo_origen.write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setattr(
+        "app.gui.pantallas.facturacion_mensual.QFileDialog.getOpenFileName",
+        staticmethod(lambda *a, **k: (str(archivo_origen), "")),
+    )
+
+    panel._subir_comprobante_propia()
+
+    archivos = list(tmp_path.rglob("*.pdf"))
+    assert [a.name for a in archivos] == ["2026-11 - 00005-00000534 - Marcelo Díaz.pdf"]
+    assert panel.tabla_propias.item(0, panel._COL_P_COMPROBANTE_SUBIDO).text() == "Sí"
+
+
+def test_seleccionar_fila_de_facturas_familiares_actualiza_la_previsualizacion(qtbot, conn, monkeypatch, tmp_path):
+    """El cuadro de previsualización, antes exclusivo de "Facturas de
+    terceros", ahora sirve a las dos tablas — seleccionar una fila de
+    "Facturas familiares" sin comprobante subido muestra "Sin
+    comprobante subido.", no el placeholder genérico de "sin
+    selección"."""
+    def _exec_falso(self):
+        self.combo_emisor.setCurrentText("Marcelo Díaz")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaPropiaITExpert, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel._agregar_propia()
+
+    panel.tabla_propias.selectRow(0)
+
+    assert panel.etiqueta_preview.text() == "Sin comprobante subido."
+
+
+def test_deseleccionar_ambas_tablas_vuelve_al_placeholder_de_previsualizacion(qtbot, conn, monkeypatch):
+    def _exec_falso(self):
+        self.combo_emisor.setCurrentText("Marcelo Díaz")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaPropiaITExpert, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel._agregar_propia()
+    panel.tabla_propias.selectRow(0)
+
+    panel.tabla_propias.clearSelection()
+
+    assert panel.etiqueta_preview.text() == "Seleccioná una factura con comprobante para verlo acá."
+
+
+def test_hover_sobre_preview_con_comprobante_abre_cuadro_flotante_y_al_salir_lo_cierra(
+    qtbot, conn, monkeypatch, tmp_path,
+):
+    """Pedido explícito de la clienta: "cuando paso el cursor por
+    arriba preferentemente... que se abra un cuadro flotante grande
+    que ocupe el alto de la pantalla para ver la imagen más grande, si
+    luego corro el punto afuera de la imagen ahi ese cuadro vuelve a su
+    estado original" — dispara `enterEvent`/`leaveEvent` reales sobre
+    el widget (no una llamada directa a los métodos del panel, que no
+    probaría el enganche hover→acción) vía `QEvent` sintético; `QTest.
+    mouseMove` no es confiable para esto bajo la plataforma offscreen
+    (no siempre dispara Enter/Leave sin un cursor real)."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent, QImage
+
+    def _exec_falso(self):
+        self.campo_emisor.setText("DisByte")
+        self.spin_total_facturado.setValue(100)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaTerceroITExpert, "exec", _exec_falso)
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path),))
+    conn.commit()
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel._agregar_tercero()
+    panel.tabla_terceros.selectRow(0)
+
+    archivo_origen = tmp_path / "comprobante.jpg"
+    imagen = QImage(50, 50, QImage.Format.Format_RGB32)
+    imagen.fill(0xFFFFFF)
+    imagen.save(str(archivo_origen))
+    monkeypatch.setattr(
+        "app.gui.pantallas.facturacion_mensual.QFileDialog.getOpenFileName",
+        staticmethod(lambda *a, **k: (str(archivo_origen), "")),
+    )
+    panel._subir_comprobante_tercero()
+    assert panel._pixmap_preview_completo is not None
+
+    punto = QPointF(0, 0)
+    panel.etiqueta_preview.enterEvent(QEnterEvent(punto, punto, punto))
+    assert panel._ventana_preview_ampliada is not None
+    assert panel._ventana_preview_ampliada.isVisible()
+
+    panel.etiqueta_preview.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert panel._ventana_preview_ampliada is None
+
+
+def test_hover_sobre_preview_sin_comprobante_no_hace_nada(qtbot, conn):
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+
+    panel._mostrar_preview_ampliada()
+
+    assert panel._ventana_preview_ampliada is None
+
+
+def test_generar_facturas_traslada_las_facturas_familiares_a_facturas_para_emitir(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Abajo del botón 'Exportar a
+    PDF' agregame un botón que diga 'Generar facturas'... Tiene que
+    pasar los datos de las facturas detalladas en la tabla 'Facturas
+    familiares'... a la solapa 'Facturas para emitir'"."""
+    def _exec_falso(self):
+        self.campo_comprobante.setText("00005-00000534")
+        self.combo_emisor.setCurrentText("Marcelo Díaz")
+        self.spin_importe.setValue(2900000)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(_DialogoFacturaPropiaITExpert, "exec", _exec_falso)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    panel.combo_periodo.setCurrentIndex(panel.combo_periodo.findData("2026-11"))
+    panel._agregar_propia()
+
+    panel._generar_facturas()
+
+    panel_facturas = pantalla.panel_listado_periodo
+    panel_facturas.combo_periodo.setCurrentIndex(panel_facturas.combo_periodo.findData("2026-11"))
+    panel_facturas.actualizar()
+    nombres = {f.nombre_completo for f in panel_facturas._filas}
+    assert nombres == {"Marcelo Díaz"}
+
+
+def test_generar_facturas_error_inesperado_muestra_cartel_critico(qtbot, conn, monkeypatch):
+    """Mismo criterio que "Myrian Castro"/"Inquilinos" — ver esas
+    solapas para la cita de la clienta sobre nunca dejar un error sin
+    mostrar."""
+    import app.gui.pantallas.facturacion_mensual as modulo
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_rendicion_it_expert
+    monkeypatch.setattr(
+        modulo, "generar_facturas_it_expert", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: llamadas.append(a)))
+
+    panel._generar_facturas()
+
+    assert len(llamadas) == 1
+    assert "boom" in llamadas[0][-1]

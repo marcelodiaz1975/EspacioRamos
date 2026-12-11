@@ -204,6 +204,26 @@ def test_generar_facturas_sin_profesional_avisa_sin_romper(qtbot, conn):
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
 
 
+def test_generar_facturas_error_inesperado_muestra_cartel_critico(qtbot, conn, monkeypatch):
+    """Pedido explícito de la clienta: "Toco el botón y no hace nada,
+    ni cartel alerta ni pasa los dos conceptos a la otra solapa" — un
+    error que no sea `ValueError` (los únicos que ya avisaban con
+    "warning") tiene que mostrarse igual, nunca quedar en silencio."""
+    import app.gui.pantallas.facturacion_mensual as modulo
+
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_myrian_castro
+    monkeypatch.setattr(modulo, "generar_facturas", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: llamadas.append(a)))
+
+    panel._generar_facturas()
+
+    assert len(llamadas) == 1
+    assert "boom" in llamadas[0][-1]
+
+
 def test_boton_copiar_concepto1_copia_al_portapapeles(qtbot, conn, monkeypatch):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)

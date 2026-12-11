@@ -11,12 +11,15 @@ from app.negocio.rendicion_it_expert import (
     editar_factura_tercero,
     eliminar_factura_propia,
     eliminar_factura_tercero,
+    generar_facturas,
     guardar_configuracion,
     listar_facturas_propias,
     listar_facturas_terceros,
     obtener_configuracion,
     opciones_emisor,
 )
+from app.negocio.facturacion_mensual import deshacer_generacion, listar_facturacion, origen_generado_automaticamente
+from app.repositorio.registro import obtener_repositorio
 
 
 @pytest.fixture
@@ -221,3 +224,116 @@ def test_calcular_resumen_sin_datos_da_todo_cero(conn):
     assert resumen.total_facturas_propias == 0
     assert resumen.monto_reintegro_propias == 0
     assert resumen.subtotal == 0
+
+
+# ------------------------------------------------------------------- generar_facturas
+
+
+def _armar_marcelo(conn, *, cuit="20-11111111-1", condicion_fiscal="Responsable Inscripto"):
+    return obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Marcelo Díaz", Categoria="Personas de la familia", Relacion="Miembro de la familia",
+        CUIT=cuit, CondicionFiscal=condicion_fiscal,
+    )
+
+
+def test_generar_facturas_crea_un_registro_por_factura_propia(conn):
+    """Pedido explícito de la clienta: "Tiene que pasar los datos de
+    las facturas detalladas en la tabla 'Facturas familiares'... a la
+    solapa 'Facturas para emitir'... que pase todas las facturas y no
+    solo una"."""
+    _armar_marcelo(conn)
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+    )
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-20", comprobante="A-2", emisor="Marcelo Díaz", concepto="y", importe=2000,
+    )
+
+    generar_facturas(conn, "2026-11")
+
+    filas = listar_facturacion(conn, "2026-11")
+    assert len(filas) == 2
+    importes = sorted(f.importe for f in filas)
+    assert importes == [1000, 2000]
+    assert all(f.cuit == "20-11111111-1" for f in filas)
+    assert all(f.condicion_fiscal == "Responsable Inscripto" for f in filas)
+    assert all(f.relacion == "Miembro de la familia" for f in filas)
+
+
+def test_generar_facturas_sin_match_de_emisor_deja_cuit_en_blanco(conn):
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Alguien no cargado", concepto="x",
+        importe=1000,
+    )
+    generar_facturas(conn, "2026-11")
+    fila = listar_facturacion(conn, "2026-11")[0]
+    assert fila.cuit is None
+    assert fila.nombre_completo == "Alguien no cargado"
+
+
+def test_generar_facturas_un_segundo_click_actualiza_en_vez_de_duplicar(conn):
+    _armar_marcelo(conn)
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+    )
+    generar_facturas(conn, "2026-11")
+    assert len(obtener_repositorio(conn, "RegistroFacturacionMensual").listar()) == 1
+
+    generar_facturas(conn, "2026-11")
+    registros = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+    assert len(registros) == 1
+    assert registros[0]["Importe"] == 1000
+
+
+def test_generar_facturas_dos_periodos_no_se_mezclan(conn):
+    _armar_marcelo(conn)
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+    )
+    agregar_factura_propia(
+        conn, "2026-12", fecha="2026-12-10", comprobante="A-2", emisor="Marcelo Díaz", concepto="x", importe=2000,
+    )
+
+    generar_facturas(conn, "2026-11")
+
+    assert len(obtener_repositorio(conn, "RegistroFacturacionMensual").listar()) == 1
+    assert len(listar_facturacion(conn, "2026-12")) == 0
+
+    generar_facturas(conn, "2026-12")
+    assert len(obtener_repositorio(conn, "RegistroFacturacionMensual").listar()) == 2
+
+
+def test_generar_facturas_concepto_proviene_de_la_factura_propia_no_de_la_ficha(conn):
+    """Mismo criterio que Myrian Castro/Inquilinos — el contenido de la
+    solapa especial "pisa" a lo cargado en la ficha de PersonaFamilia."""
+    obtener_repositorio(conn, "PersonaFamilia").crear(
+        Nombre="Marcelo Díaz", Categoria="Personas de la familia", Relacion="Miembro de la familia",
+        CUIT="20-11111111-1", ConceptoAFacturar="Texto de la ficha, no debería verse",
+    )
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz",
+        concepto="Concepto propio de la factura", importe=1000,
+    )
+    generar_facturas(conn, "2026-11")
+    fila = listar_facturacion(conn, "2026-11")[0]
+    assert fila.concepto_a_facturar == "Concepto propio de la factura"
+
+
+def test_generar_facturas_registro_se_puede_revertir_con_deshacer(conn):
+    """Pedido explícito de la clienta: "si por un bug se pasó algo que
+    quedó mal y luego se corrige que ese registro mal generado se
+    pueda revertir" — mismo mecanismo de Deshacer ya usado por Myrian
+    Castro/Inquilinos (`origen_generado_automaticamente`/`deshacer_
+    generacion`, `app.negocio.facturacion_mensual`)."""
+    _armar_marcelo(conn)
+    agregar_factura_propia(
+        conn, "2026-11", fecha="2026-11-10", comprobante="A-1", emisor="Marcelo Díaz", concepto="x", importe=1000,
+    )
+    generar_facturas(conn, "2026-11")
+    fila = listar_facturacion(conn, "2026-11")[0]
+
+    assert origen_generado_automaticamente(conn, fila)
+    deshacer_generacion(conn, fila.id)
+
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
+    assert conn.execute("SELECT * FROM InstanciaFacturacionITExpert").fetchall() == []
