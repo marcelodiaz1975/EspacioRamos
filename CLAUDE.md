@@ -4825,3 +4825,72 @@ archivos_generados.py`: 423 passed. Suite completa del proyecto: sin
 regresiones nuevas más allá de los 10 fallos ya documentados del
 sandbox/contenedor.
 
+## Reservas regulares: check "Ver historial completo" (finalizadas de meses anteriores ocultas por defecto)
+
+Pedido explícito de la clienta:
+
+> "Las reservas finalizadas correspondientes al mes anterior o mas
+> atras no las quiero tener a la vista en la tabla, eliminalas o que
+> no se muestren por lo pronto. Lo que no interviene en el mes en
+> curso o períodos posteriores no me es relevante. Yo por mi las
+> eliminaría pero vos me dijiste varias veces que conviene
+> conservarlas. Igual a veces se van eliminando reservas finalizadas,
+> asi que si se archiva esa información vieja de cualquier modo es
+> incompleta."
+
+Investigado antes de tocar nada: `_PanelReservasRegulares.actualizar()`
+ya tenía DOS comportamientos distintos según `combo_profesional` —
+"Todos los profesionales" ya filtraba a solo las vigentes (`VigenciaFin
+is None or VigenciaFin >= hoy`), pero con un profesional puntual
+elegido mostraba SU HISTORIA COMPLETA sin ningún filtro de fecha, por
+diseño explícito ("incluida su historia, para poder revisarla") — ese
+segundo caso es el que de verdad le molestaba a la clienta.
+
+Mismo criterio ya establecido para Reservas aisladas (check "Ver
+reservas anteriores", ver más arriba en este archivo): filtro de
+VISUALIZACIÓN nomás, nunca borra nada de la base — resuelve a la vez
+el pedido explícito ("eliminalas o que no se muestren por lo pronto",
+el "por lo pronto" ya sugiere reversible) y la razón de fondo por la
+que yo había recomendado conservarlas (poder revisar el historial
+cuando haga falta, sin que una reserva finalizada hace tiempo se
+pierda para siempre). Checkbox nuevo `check_ver_historial` ("Ver
+historial completo"), debajo del formulario/grilla y arriba de la
+tabla inferior — desactivado por defecto, F5 lo resetea a desactivado
+(mismo criterio que el resto de los filtros de esta solapa).
+
+`actualizar()` se reescribe: el filtro de profesional (puntual o
+"Todos") y el filtro de historial pasan a ser INDEPENDIENTES entre sí
+(antes estaban acoplados — el filtro de fecha solo se aplicaba cuando
+NO había profesional elegido). Con el check destildado, se oculta
+cualquier reserva cuya `VigenciaFin` caiga ANTES del primer día del mes
+en curso (`primer_dia_mes`, `app.negocio.dias`) — no antes de "hoy"
+como el viejo filtro del caso "Todos": una reserva finalizada a
+principios de este mismo mes "interviene en el mes en curso" (pedido
+literal de la clienta) aunque ya haya pasado la fecha exacta de hoy,
+así que con el filtro nuevo se sigue viendo durante todo el mes en
+curso, un poco más permisivo que antes. Tildado, se ve todo sin
+importar la fecha — mismo comportamiento que tenía antes el caso "con
+profesional elegido".
+
+Tests actualizados/nuevos en `tests/test_gui_reservas.py`: el test
+existente que afirmaba "con profesional elegido se ve toda la
+historia" se reescribe para confirmar el nuevo default (oculta la
+finalizada en 2020) + el comportamiento tildado (la vuelve a mostrar);
+tests nuevos para el caso "Todos" (una finalizada este mes se sigue
+viendo, una del mes anterior no) y para F5 (resetea el check a
+destildado).
+
+El check nuevo, al vivir arriba de la tabla dentro del mismo panel,
+empuja la tabla hacia abajo — detectado por un test de geometría ya
+existente (`test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_
+eliminar_reserva`, pedido de una ronda anterior: "subí la tabla...
+hasta antes del botón 'Eliminar reserva' con una separación de 5
+pixeles"), que medía 46px donde antes toleraba hasta 25 — tolerancia
+subida a 60, documentando que el corrimiento es por este check nuevo.
+pyflakes limpio en `app/gui/pantallas/reservas.py` y el archivo de
+test. Suite de `test_gui_reservas.py`: 209 passed, 2 failed — los 2 son
+los ya documentados de calibración de fuentes del sandbox
+(`test_botones_de_accion_quedan_compactos_con_su_color`/`test_botones_
+de_aisladas_quedan_igual_de_compactos_que_los_de_regulares`), ajenos a
+esta ronda.
+

@@ -57,7 +57,7 @@ from app.gui.widgets.orden_tabla import OrdenTabla, clave_orden_codigo, clave_or
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
 from app.pdf.estilos import clave_orden_unidad
 from app.negocio.ausencias import crear_ausencia
-from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual, sumar_meses
+from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual, primer_dia_mes, sumar_meses
 from app.negocio.estadisticas import regenerar_snapshot_si_corresponde
 from app.negocio.formato import formatear_moneda, parsear_moneda
 from app.negocio.lista_espera import GrupoCobertura, marcar_resuelto
@@ -1781,6 +1781,18 @@ class _PanelReservasRegulares(QWidget):
         # inferior se queda igual, para no pegar el resto del contenido a
         # los otros tres bordes.
         layout_tabla.setContentsMargins(9, 0, 9, 9)
+        # Pedido explícito de la clienta: "Las reservas finalizadas
+        # correspondientes al mes anterior o mas atras no las quiero
+        # tener a la vista en la tabla... Lo que no interviene en el
+        # mes en curso o períodos posteriores no me es relevante" —
+        # filtro de VISUALIZACIÓN nomás (mismo criterio ya usado en
+        # Reservas aisladas, "Ver reservas anteriores"): nunca se
+        # borran de la base (las reservas finalizadas siguen pudiendo
+        # hacer falta para revisar un historial puntual), desactivado
+        # por defecto. F5 lo resetea a desactivado.
+        self.check_ver_historial = QCheckBox("Ver historial completo")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        layout_tabla.addWidget(self.check_ver_historial)
         self.tabla = QTableWidget()
         excluir_tabla_del_tab(self.tabla)
         self.tabla.setColumnCount(9)
@@ -1825,22 +1837,29 @@ class _PanelReservasRegulares(QWidget):
         self._actualizar_botones()
 
     def actualizar(self) -> None:
-        """Sin profesional elegido, muestra todas las reservas regulares
-        VIGENTES de todos los profesionales (no tiene sentido alargar la
-        lista con lo que ya terminó); con uno elegido, se acota a las de
-        ese profesional únicamente (incluida su historia, para poder
-        revisarla). Orden por defecto: categoría del profesional (B, R,
-        E, en ese orden fijo — no alfabético), número de profesional,
-        día de la semana y hora de inicio del bloque — overridable
-        haciendo click en el título de una columna (ver `OrdenTabla`)."""
+        """Filtro de profesional y filtro de historial son independientes
+        entre sí: el primero recorta a un profesional puntual (o
+        "Todos"), el segundo (`check_ver_historial`, pedido explícito de
+        la clienta: "lo que no interviene en el mes en curso o períodos
+        posteriores no me es relevante") oculta, desactivado por
+        defecto, cualquier reserva ya finalizada antes del mes en curso
+        — tildado, muestra el historial completo (antes el único
+        comportamiento posible con un profesional elegido). Orden por
+        defecto: categoría del profesional (B, R, E, en ese orden fijo —
+        no alfabético), número de profesional, día de la semana y hora
+        de inicio del bloque — overridable haciendo click en el título
+        de una columna (ver `OrdenTabla`)."""
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         todas = obtener_repositorio(self.conn, "ReservaRegular").listar()
         if id_profesional_filtro is not None:
-            filtradas = [r for r in todas if r["IdProfesional"] == id_profesional_filtro]
+            todas = [r for r in todas if r["IdProfesional"] == id_profesional_filtro]
+        if self.check_ver_historial.isChecked():
+            filtradas = todas
         else:
-            hoy = fecha_actual(self.conn).isoformat()
-            filtradas = [r for r in todas if not r["VigenciaFin"] or r["VigenciaFin"] >= hoy]
+            hoy = fecha_actual(self.conn)
+            primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+            filtradas = [r for r in todas if not r["VigenciaFin"] or r["VigenciaFin"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None, sqlite3.Row | None]] = []
         for r in filtradas:
@@ -2041,6 +2060,7 @@ class _PanelReservasRegulares(QWidget):
         self._orden.reiniciar()
         self._cargar_combo_profesional()
         self.combo_profesional.setCurrentIndex(0)
+        self.check_ver_historial.setChecked(False)
         self._resetear_formulario()
         self.grilla.combo_modo.setCurrentIndex(self.grilla.combo_modo.findData("regular"))
         self.actualizar()

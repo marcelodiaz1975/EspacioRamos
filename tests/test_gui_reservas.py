@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QFontMetrics
@@ -906,10 +908,13 @@ def test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_eliminar_reserva(qtbo
 
     pie_eliminar = panel_r.boton_eliminar.mapToGlobal(panel_r.boton_eliminar.rect().bottomLeft()).y()
     techo_tabla = panel_r.tabla.mapToGlobal(panel_r.tabla.rect().topLeft()).y()
-    # Tolerancia subida de 15 a 25 (+5, mismo colchón bajado de 5 a 10
-    # en `_MARGEN_SCROLL_SUPERIOR_REGULARES`, pedido explícito de la
-    # clienta: "baja la posición de la tabla 5px").
-    assert 0 <= techo_tabla - pie_eliminar <= 25
+    # Tolerancia subida de 25 a 60: el check nuevo "Ver historial
+    # completo" (pedido explícito de la clienta, "Reservas regulares:
+    # ocultar finalizadas de meses anteriores") se agrega dentro del
+    # mismo panel, arriba de la tabla — su propia fila de alto empuja
+    # la tabla hacia abajo esa misma distancia. Sigue "cerca" del
+    # botón, solo que ahora con el check de por medio.
+    assert 0 <= techo_tabla - pie_eliminar <= 60
 
 
 def test_regulares_con_grilla_densa_no_muestra_scroll_vertical_de_la_solapa(qtbot, conn):
@@ -3924,7 +3929,13 @@ def test_tabla_regulares_sin_profesional_muestra_solo_vigentes_de_todos(qtbot, c
     assert dias == {"Lunes"}  # la de Martes ya terminó en 2020 -> no aparece
 
 
-def test_tabla_regulares_con_profesional_muestra_toda_su_historia(qtbot, conn):
+def test_tabla_regulares_con_profesional_oculta_finalizadas_de_meses_anteriores_por_defecto(qtbot, conn):
+    """Pedido explícito de la clienta: "Las reservas finalizadas
+    correspondientes al mes anterior o mas atras no las quiero tener a
+    la vista en la tabla... Lo que no interviene en el mes en curso o
+    períodos posteriores no me es relevante" — por defecto
+    (`check_ver_historial` destildado) una reserva ya finalizada hace
+    mucho tiempo queda afuera, aunque se elija ese profesional."""
     _preparar(conn)
     id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
     id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
@@ -3944,7 +3955,54 @@ def test_tabla_regulares_con_profesional_muestra_toda_su_historia(qtbot, conn):
     panel = pantalla.panel_regulares
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     dias = {panel.tabla.item(f, 5).text() for f in range(panel.tabla.rowCount())}
-    assert dias == {"Lunes", "Martes"}  # incluye la ya finalizada, para poder revisar su historia
+    assert dias == {"Lunes"}  # la finalizada en 2020 queda afuera, destildado por defecto
+
+    panel.check_ver_historial.setChecked(True)
+    dias_con_historial = {panel.tabla.item(f, 5).text() for f in range(panel.tabla.rowCount())}
+    assert dias_con_historial == {"Lunes", "Martes"}  # tildado, se ve el historial completo
+
+
+def test_tabla_regulares_sin_profesional_mantiene_finalizada_del_mes_en_curso(qtbot, conn):
+    """Mismo pedido ("lo que no interviene en el mes en curso o
+    períodos posteriores no me es relevante"), ahora con "Todos los
+    profesionales": una finalizada ANTES de este mes queda afuera, una
+    finalizada DENTRO de este mes (aunque sea antes de hoy) se sigue
+    viendo — "interviene" en el mes en curso aunque ya haya terminado."""
+    _preparar(conn)
+    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
+    id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
+    hoy = fecha_actual(conn)
+    primer_dia_mes_actual = hoy.replace(day=1)
+    anio_ant, mes_ant = (hoy.year, hoy.month - 1) if hoy.month > 1 else (hoy.year - 1, 12)
+    mes_anterior = date(anio_ant, mes_ant, 1)
+    repo = obtener_repositorio(conn, "ReservaRegular")
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=9, HoraFin=10, VigenciaInicio="2020-01-01", VigenciaFin=primer_dia_mes_actual.isoformat(),
+    )
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio, DiaSemana="Martes",
+        HoraInicio=9, HoraFin=10, VigenciaInicio="2020-01-01", VigenciaFin=mes_anterior.isoformat(),
+    )
+    conn.commit()
+
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_regulares
+    dias = {panel.tabla.item(f, 5).text() for f in range(panel.tabla.rowCount())}
+    assert dias == {"Lunes"}
+
+
+def test_f5_en_regulares_resetea_check_ver_historial(qtbot, conn):
+    _preparar(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_regulares
+    panel.check_ver_historial.setChecked(True)
+
+    panel.reiniciar()
+
+    assert not panel.check_ver_historial.isChecked()
 
 
 def test_tabla_regulares_orden_por_defecto_categoria_numero_dia_hora(qtbot, conn):
