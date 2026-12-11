@@ -1029,20 +1029,24 @@ class _PanelCargaControl(QWidget):
             QMessageBox.information(self, "Editar concepto", "Concepto actualizado con éxito.")
 
     def _clave_orden_instancia(self, fila: tuple) -> tuple:
-        """Orden pedido explícitamente por la clienta: arriba las filas
-        Pendientes sin vencimiento o sin importe cargados (ordenadas por
-        Nombre y Afectación); luego las Pendientes con ambos datos
-        cargados (por Período más próximo, Vencimiento, Nombre,
-        Afectación); al final, en gris, las Abonadas/Archivadas —
-        mismo criterio que Centro de mensajería (lo ya resuelto se hunde
-        al fondo)."""
+        """Orden pedido explícitamente por la clienta: "Los items sin
+        cargar, en blanco, queden entre los verdes y los grises, que
+        vayan quedando arriba los que ya están cargados, en este
+        orden, violeta, rojo, amarillo, verde" — arriba las Pendientes
+        con ambos datos cargados (por Período más próximo, Vencimiento,
+        Nombre, Afectación — ordenar por Vencimiento ascendente ya
+        produce exactamente esa secuencia de color: vencido/violeta,
+        hoy/rojo, mañana/amarillo, después/verde); luego, en blanco, las
+        Pendientes sin vencimiento o sin importe cargados; al final, en
+        gris, las Abonadas/Archivadas — mismo criterio que Centro de
+        mensajería (lo ya resuelto se hunde al fondo)."""
         instancia, concepto, afectacion = fila
         nombre = concepto["Nombre"] if concepto else ""
         if instancia["Estado"] in ("Abonado", "Archivado"):
             return (2, "", "", nombre, afectacion)
         if not instancia["Vencimiento"] or instancia["Importe"] is None:
-            return (0, "", "", nombre, afectacion)
-        return (1, instancia["Periodo"], instancia["Vencimiento"], nombre, afectacion)
+            return (1, "", "", nombre, afectacion)
+        return (0, instancia["Periodo"], instancia["Vencimiento"], nombre, afectacion)
 
     @staticmethod
     def _clave_orden_columna(columna: int):

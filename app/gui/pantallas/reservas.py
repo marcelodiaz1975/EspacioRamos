@@ -1792,7 +1792,17 @@ class _PanelReservasRegulares(QWidget):
         # por defecto. F5 lo resetea a desactivado.
         self.check_ver_historial = QCheckBox("Ver historial completo")
         self.check_ver_historial.stateChanged.connect(self.actualizar)
-        layout_tabla.addWidget(self.check_ver_historial)
+        # Pedido explícito de la clienta en una ronda posterior: "El
+        # check de ver historial completo ponelo a la derecha del
+        # cuadro de visualización arriba de la grilla, para que la
+        # tabla suba bien arriba pegada a los botones y a la referencia
+        # de colores como estaba antes de la incorporación de este
+        # check" — en vez de su propia fila acá arriba de `self.tabla`
+        # (que la empujaba hacia abajo), se suma a la fila "Período/
+        # Visualización" de `self.grilla` (`agregar_widget_fila_
+        # controles`, nuevo en `GrillaOperativaWidget`), a la derecha
+        # del combo "Visualización".
+        self.grilla.agregar_widget_fila_controles(self.check_ver_historial)
         self.tabla = QTableWidget()
         excluir_tabla_del_tab(self.tabla)
         self.tabla.setColumnCount(9)

@@ -295,6 +295,38 @@ def test_colores_de_fila_segun_proximidad_del_vencimiento(qtbot, conn, unidad):
     assert colores_por_nombre["Lejos"] == QColor(COLOR_VERDE)
 
 
+def test_sin_cargar_queda_entre_verdes_y_grises(qtbot, conn, unidad):
+    """Pedido explícito de la clienta: "Los items sin cargar, en
+    blanco, queden entre los verdes y los grises, que vayan quedando
+    arriba los que ya están cargados, en este orden, violeta, rojo,
+    amarillo, verde." Antes, "sin cargar" quedaba primero de todos (por
+    encima incluso de Violeta) — ahora el orden tiene que ser: Violeta,
+    Rojo, Amarillo, Verde, Sin cargar (blanco), Gris."""
+    from datetime import date, timedelta
+
+    from app.negocio.control_pagos import actualizar_instancia
+
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    hoy = date.today()
+    for nombre, dias in (("Vencida", -1), ("Hoy", 0), ("Mañana", 1), ("Lejos", 5)):
+        _crear_concepto_unidad(panel, unidad, nombre=nombre)
+        fila = next(f for f in range(panel.tabla.rowCount()) if panel.tabla.item(f, panel._COL_NOMBRE).text() == nombre)
+        instancia = panel._registros[fila]
+        vencimiento = (hoy + timedelta(days=dias)).isoformat()
+        actualizar_instancia(conn, instancia["IdInstancia"], vencimiento=vencimiento, importe=100)
+        panel.actualizar()
+    _crear_concepto_unidad(panel, unidad, nombre="SinCargar")
+    fila_abonar = next(
+        f for f in range(panel.tabla.rowCount()) if panel.tabla.item(f, panel._COL_NOMBRE).text() == "Vencida"
+    )
+    panel.tabla.cellWidget(fila_abonar, panel._COL_ABONAR).click()
+
+    nombres_en_orden = [panel.tabla.item(f, panel._COL_NOMBRE).text() for f in range(panel.tabla.rowCount())]
+    assert nombres_en_orden == ["Hoy", "Mañana", "Lejos", "SinCargar", "Vencida"]
+
+
 def test_reiniciar_resetea_formulario_y_actualiza(qtbot, conn, unidad):
     pantalla = PantallaControlPagos(conn)
     qtbot.addWidget(pantalla)

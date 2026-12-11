@@ -838,6 +838,7 @@ class GrillaOperativaWidget(QWidget):
         self._panel_grilla = panel_grilla
 
         fila_controles = QHBoxLayout()
+        self._fila_controles = fila_controles
         fila_controles.addWidget(QLabel("Período:"))
         self.combo_periodo = QComboBox()
         periodo_base = periodo_actual(self.conn)
@@ -1540,6 +1541,19 @@ class GrillaOperativaWidget(QWidget):
         self._espacio_antes_detalle.setFixedHeight(espacio)
         indice = self._layout_grilla.indexOf(self.etiqueta_detalle)
         self._layout_grilla.insertWidget(indice, self._espacio_antes_detalle)
+
+    def agregar_widget_fila_controles(self, widget: QWidget) -> None:
+        """Suma `widget` al final de la fila "Período/Visualización"
+        (`fila_controles`), antes del `addStretch()` final — queda a la
+        derecha del combo "Visualización". Pensado para Reservas
+        regulares: "El check de ver historial completo ponelo a la
+        derecha del cuadro de visualización arriba de la grilla, para
+        que la tabla suba bien arriba pegada a los botones y a la
+        referencia de colores como estaba antes de la incorporación de
+        este check" — el check vivía en su propia fila encima de la
+        tabla de abajo (`_PanelReservasRegulares`), empujándola; movido
+        acá no agrega ninguna fila nueva al layout de esa tabla."""
+        self._fila_controles.insertWidget(self._fila_controles.count() - 1, widget)
 
     def ocultar_etiqueta_detalle(self) -> None:
         """Saca la etiqueta "Detalle:" de `layout_grilla` por completo

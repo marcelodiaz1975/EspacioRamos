@@ -5065,3 +5065,55 @@ facturacion_inquilinos.py`/`test_gui_inquilinos.py`/`test_rendicion_
 it_expert.py`/`test_gui_rendicion_it_expert.py`/`test_pdf_rendicion_
 it_expert.py`/`test_pdf_facturacion_mensual.py`/`test_migraciones.py`:
 403 passed.
+
+## Control de pagos: "sin cargar" entre verdes y grises + Reservas regulares: reubicar check "Ver historial completo"
+
+Pedidos explícitos de la clienta, dos pantallas distintas:
+
+> "Formulario 'Control de pagos' - Solapa 'Carga y control': Los items
+> sin cargar, en blanco, queden entre los verdes y los grises, que
+> vayan quedando arriba los que ya están cargados, en este orden,
+> violeta, rojo, amarillo, verde."
+
+`_PanelCargaControl._clave_orden_instancia` (`app/gui/pantallas/
+control_pagos.py`) tenía el grupo "sin cargar" (Pendiente sin
+Vencimiento/Importe) en el índice 0 (arriba de TODO, incluso de
+Violeta) — pasa al índice 1 (entre el grupo "con vencimiento cargado",
+que ya ordena solo en la secuencia violeta→rojo→amarillo→verde por
+Vencimiento ascendente, y el grupo "Abonado/Archivado" en gris, índice
+2, sin cambios). Ningún cambio en `_color_fila` (sigue devolviendo
+`None`/blanco para este caso) — solo el orden.
+
+> "Formulario 'Reservas' - Solapa 'Reservas regulares': El check de ver
+> historial completo ponelo a la derecha del cuadro de visualización
+> arriba de la grilla, para que la tabla suba bien arriba pegada a los
+> botones y a la referencia de colores como estaba antes de la
+> incorporación de este check."
+
+El check (`check_ver_historial`, ronda anterior) vivía en su propia
+fila arriba de `self.tabla` (la tabla de abajo), empujándola — de ahí
+la tolerancia de 25 a 60px en `test_regulares_tabla_de_abajo_arranca_
+cerca_del_pie_de_eliminar_reserva`. "El cuadro de visualización arriba
+de la grilla" es el combo `combo_modo` ("Visualización:") de
+`GrillaOperativaWidget`, en su propia fila junto a "Período:"
+(`fila_controles`) — mismo criterio ya usado por Reservas aisladas para
+su check análogo ("Ver reservas anteriores": vive en el panel de
+Filtros de la grilla, no arriba de su propia tabla).
+
+`agregar_widget_fila_controles(widget)` nueva en `GrillaOperativaWidget`
+(`app/gui/widgets/grilla_operativa.py`) — suma un widget al final de
+`fila_controles` (ahora guardada como `self._fila_controles`), antes
+del `addStretch()` final, quedando a la derecha de "Visualización".
+Genérica (no hardcodea el check de Regulares) por si otra pantalla con
+esta misma grilla compartida necesita lo mismo más adelante.
+`_PanelReservasRegulares._armar_ui` cambia el único punto donde se
+agregaba el check (`layout_tabla.addWidget` → `self.grilla.agregar_
+widget_fila_controles`) — la tabla de abajo ya no tiene ninguna fila
+extra encima.
+
+Tests nuevos/actualizados: `tests/test_gui_control_pagos.py`
+(`test_sin_cargar_queda_entre_verdes_y_grises`, caso con los cinco
+niveles — rojo/amarillo/verde/sin cargar/gris — confirmando el orden
+completo). pyflakes limpio en los cuatro archivos tocados
+(`app/gui/pantallas/control_pagos.py`, `app/gui/widgets/grilla_
+operativa.py`, `app/gui/pantallas/reservas.py`) + el archivo de test.
