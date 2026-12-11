@@ -5114,6 +5114,12 @@ extra encima.
 Tests nuevos/actualizados: `tests/test_gui_control_pagos.py`
 (`test_sin_cargar_queda_entre_verdes_y_grises`, caso con los cinco
 niveles — rojo/amarillo/verde/sin cargar/gris — confirmando el orden
-completo). pyflakes limpio en los cuatro archivos tocados
-(`app/gui/pantallas/control_pagos.py`, `app/gui/widgets/grilla_
-operativa.py`, `app/gui/pantallas/reservas.py`) + el archivo de test.
+completo); `tests/test_gui_reservas.py`
+(`test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_eliminar_
+reserva`, la tolerancia vuelve de 60 a 25 — medido el gap real tras el
+cambio, 20px, dentro del rango original). pyflakes limpio en los
+cuatro archivos tocados (`app/gui/pantallas/control_pagos.py`,
+`app/gui/widgets/grilla_operativa.py`, `app/gui/pantallas/
+reservas.py`) + los dos archivos de test. Suite de `test_gui_
+reservas.py`: 209 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox, ajenos a esta ronda.

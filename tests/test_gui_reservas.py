@@ -908,13 +908,15 @@ def test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_eliminar_reserva(qtbo
 
     pie_eliminar = panel_r.boton_eliminar.mapToGlobal(panel_r.boton_eliminar.rect().bottomLeft()).y()
     techo_tabla = panel_r.tabla.mapToGlobal(panel_r.tabla.rect().topLeft()).y()
-    # Tolerancia subida de 25 a 60: el check nuevo "Ver historial
-    # completo" (pedido explícito de la clienta, "Reservas regulares:
-    # ocultar finalizadas de meses anteriores") se agrega dentro del
-    # mismo panel, arriba de la tabla — su propia fila de alto empuja
-    # la tabla hacia abajo esa misma distancia. Sigue "cerca" del
-    # botón, solo que ahora con el check de por medio.
-    assert 0 <= techo_tabla - pie_eliminar <= 60
+    # Tolerancia de vuelta a 25 (había subido a 60 en la ronda que
+    # agregó el check "Ver historial completo" arriba de esta misma
+    # tabla, empujándola — pedido explícito de una ronda posterior:
+    # "ponelo a la derecha del cuadro de visualización arriba de la
+    # grilla, para que la tabla suba bien arriba... como estaba antes
+    # de la incorporación de este check" — el check se movió a la fila
+    # "Visualización" de la grilla, ver `GrillaOperativaWidget.
+    # agregar_widget_fila_controles`, así que ya no empuja esta tabla).
+    assert 0 <= techo_tabla - pie_eliminar <= 25
 
 
 def test_regulares_con_grilla_densa_no_muestra_scroll_vertical_de_la_solapa(qtbot, conn):
