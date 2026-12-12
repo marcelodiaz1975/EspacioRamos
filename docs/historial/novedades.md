@@ -890,3 +890,213 @@ hoy_mientras_este_en_sin_fecha` (`tests/test_gui_novedades.py`). No
 hacía falta ningún cambio de código — este pedido coincide exactamente
 con ese fix ya cerrado.
 
+
+## Vacaciones/Licencias: agendar para un mes futuro no tiene que regenerar la liquidación del período en curso
+
+Bug real reportado por la clienta:
+
+> "Parado en diciembre agendé unas vacaciones a R49 Yazmin para enero,
+> me puso a la liquidación en el centro de mensajería como para mandar
+> en amarillo. No tendría que haber tocado eso."
+
+Investigado: `_PanelVacaciones._crear`/`_cancelar_registro` y
+`_PanelLicencias._crear`/`_cancelar_registro` (`app/gui/pantallas/
+novedades.py`) llamaban a `regenerar_si_corresponde(..., periodo=
+periodo_actual(conn))` SIEMPRE, sin mirar si la vacación/licencia
+recién creada o anulada caía dentro del período en curso — y
+`regenerar_si_corresponde` siempre regenera (deja "no enviada") cuando
+se la llama, sin comparar contra nada (ese es justamente su trabajo
+para los casos en que sí corresponde). Una vacación agendada para un
+mes FUTURO no afecta en nada el cálculo del período en curso
+(`_prorratear_valor_bonificado` daría 0 de por sí, por no solaparse los
+rangos), así que regenerar esa liquidación era un no-op económico que
+de todas formas la dejaba "no enviada" — el síntoma exacto reportado.
+
+**Fix:** `_rango_afecta_periodo_actual(conn, fecha_desde, fecha_hasta)`
+nueva (`novedades.py`) — mismo criterio de intersección de rangos que
+`liquidaciones._prorratear_valor_bonificado`, aplicado ANTES de llamar
+a `regenerar_si_corresponde` en los cuatro call sites (Vacaciones
+Crear/Anular, Licencias Crear/Anular) — si no hay intersección con el
+mes del período operativo vigente, ni se regenera ni se vuelve a
+marcar "no enviada". `fecha_hasta=None` (licencia sin fecha de fin)
+se trata como abierta hacia adelante.
+
+Tests nuevos: `tests/test_gui_novedades.py`
+(`test_crear_vacacion_de_mes_futuro_no_regenera_liquidacion_del_
+periodo_actual`, el caso real de R49 Yazmin; `test_crear_licencia_de_
+mes_futuro_no_regenera_liquidacion_del_periodo_actual`, mismo criterio
+para Licencias). Los dos tests preexistentes `test_crear_vacacion_
+regenera_liquidacion_enviada`/`test_crear_licencia_regenera_
+liquidacion_enviada` tenían las fechas hardcodeadas a "2026-09" (ya no
+coincide con `periodo_actual(conn)` en el sandbox actual, dependencia
+del reloj real ya documentada en otros archivos) — se corrigen para
+derivar las fechas de `periodo_actual(conn)` en vez de un literal fijo,
+sin cambiar la garantía que prueban. pyflakes limpio en `app/gui/
+pantallas/novedades.py` y el archivo de test. Suite de `test_gui_
+novedades.py`: 157 passed.
+
+
+## Vacaciones: el valor de un consultorio ya no queda congelado para una vacación agendada a futuro
+
+Aclaración explícita de la clienta, cargando vacaciones para el año
+que viene:
+
+> "Estoy cargando vacaciones para el año que viene, al final de cada
+> registro, si excede el cupo sale un alerta avisando que x cantidad se
+> va a cobrar normalmente. Esa x cantidad es a ese momento, no se
+> tiene que congelar el valor ya que puede haber cambios en los
+> valores de los consultorios para el momento de las vacaciones, por
+> las dudas te hago esta aclaración, y aplica a cuando excede el cupo
+> y cuando no también."
+
+Investigado: `crear_vacacion` (`app/negocio/vacaciones.py`) congela
+`ValorSemanalAlMomentoDelRegistro`/`ValorBonificado` (y los derivados
+del cupo) contra la reserva/tarifa VIGENTE al momento de cargar la
+vacación — ya existía `recalcular_vacaciones_profesional` (ronda
+anterior) para el caso de "el profesional modifica su reserva regular
+después de agendar una vacación", enganchado desde "Modificar reserva"
+en `reservas.py`. Pero faltaba el caso que describe la clienta: si lo
+que cambia es el VALOR del consultorio (`Consultorio.
+ValorHoraRegularActual`), nada volvía a tocar las vacaciones ya
+agendadas — mismo gap que ya se había encontrado y resuelto para las
+reservas aisladas agendadas (`recalcular_valor_aisladas_agendadas`,
+`app.negocio.aumentos`) pero nunca para vacaciones. Confirmado que
+`ValorHoraRegularActual` solo cambia desde DOS lugares del código:
+`aumentos.confirmar_aumento` (un aumento general) y la edición directa
+del campo en el catálogo "Consultorios" (`PantallaCRUD`/
+`_al_actualizar_consultorio`).
+
+**Fix:** `recalcular_vacaciones_consultorio(conn, id_consultorio)`
+nueva (`app/negocio/vacaciones.py`) — recalcula toda vacación agendada
+de cualquier profesional con una `ReservaRegular` en ese consultorio
+(reusa `recalcular_vacaciones_profesional` ya existente, uno por
+profesional). Enganchada en los dos lugares que tocan el valor:
+`confirmar_aumento` (justo al lado de `recalcular_valor_aisladas_
+agendadas`, mismo criterio) y `_al_actualizar_consultorio`
+(`app/gui/pantallas/catalogos.py`, solo si `ValorHoraRegularActual`
+realmente cambió respecto al registro anterior). Con esto, el "x
+cantidad" del alerta de cupo excedido —y el `ValorBonificado` en
+general, exceda o no el cupo, como pidió la clienta ("aplica a cuando
+excede el cupo y cuando no también")— ya no queda congelado con el
+valor de hoy: si el consultorio cambia de tarifa antes de que la
+vacación realmente ocurra, se recalcula solo con la tarifa nueva.
+
+Pendiente, no resuelto en esta ronda (gap pre-existente, no pedido
+explícitamente): Licencias tiene el mismo mecanismo de congelamiento
+(`ValorBonificado`, "mismo criterio que vacaciones" según su propio
+docstring) pero ni siquiera tiene el recálculo por cambio de RESERVA
+que Vacaciones ya tenía desde antes — no existe ningún `recalcular_
+licencia`/`recalcular_licencias_profesional`. Si la clienta lo pide,
+es una ronda aparte (crear esas funciones desde cero y engancharlas en
+los mismos tres lugares: modificar reserva, aumento, edición de
+catálogo).
+
+Tests nuevos: `tests/test_vacaciones.py`
+(`test_recalcular_vacaciones_consultorio_refleja_el_valor_hora_nuevo`,
+`test_recalcular_vacaciones_consultorio_no_toca_profesionales_de_otro_
+consultorio`); `tests/test_aumentos.py`
+(`test_confirmar_aumento_recalcula_vacaciones_agendadas_del_
+consultorio`); `tests/test_catalogos.py`
+(`test_editar_valor_hora_regular_consultorio_recalcula_vacaciones_
+agendadas`). pyflakes limpio en los tres archivos de `app/` tocados
+(`app/negocio/vacaciones.py`, `app/negocio/aumentos.py`, `app/gui/
+pantallas/catalogos.py`) + los tres archivos de test. Suite de
+`test_vacaciones.py`/`test_aumentos.py`/`test_gui_aumentos.py`/`test_
+catalogos.py`/`test_gui_novedades.py`/`test_reservas.py`: 423 passed.
+
+
+## Licencias/Aisladas: mismo criterio de "no congelar" que Vacaciones + Facturas para emitir (Acumular/Importe/F5) + foco visible en "Aceptar" de Control de pagos
+
+Respuesta de la clienta sobre el gap pendiente de la ronda anterior
+(Licencias sin ningún recálculo, ni siquiera por cambio de reserva):
+
+> "Si, hace lo mismo para licencias y para todo lo que hoy por hoy
+> congele un valor para el futuro. Lo que siempre cuenta es el valor
+> al momento del evento, ya sea vacación, licencia, hora aisalada,
+> etc.
+>
+> Formulario 'Facturación mensual' - Solapa 'Facturas para emitir'
+> * Conforme con el cambio a doble alto de las filas, está mucho mas
+>   legible
+> * Redistribuímos un poco los botones y cerramos la tarea.
+> * La etiqueta del botón 'X' cambiala a 'Acumular'
+> * Abajo del botón 'Concepto' agregame uno que diga 'Importe' con el
+>   símbolo de copiar también adelante como en los otros botones. Al
+>   presionar ahi me copia el importe en números, sin signo de moneda
+>   ni separadores de miles"
+
+Seguido, en el mismo hilo: "Agregame a las tareas, a presionar F5 en
+'Facturas para emitir' que esté seleccionado el período anterior, no
+el actual."
+
+Y, sobre "Carga y control" (Control de pagos): "que el foco de N°
+Transacción pase por el botón 'Subir comprobante de pago' antes de
+llegar al botón 'Aceptar', y que cuando esté en el botón 'Aceptar' se
+visualice de alguna manera que está haciendo foco en él."
+
+**Licencias: recálculo completo, mismo patrón que Vacaciones.**
+Investigado antes de escribir código: exactamente tres columnas del
+esquema representan "un valor congelado para un evento futuro" —
+`ReservaAislada.ValorHoraAlMomentoDeLaReserva`, `Vacacion.
+ValorSemanalAlMomentoDelRegistro`, `Licencia.ValorSemanalAlMomentoDel
+Registro` (más el propio `ValorBonificado` de cada una) — y tres
+caminos distintos pueden cambiar el valor hora de un consultorio
+(modificar una reserva regular, un aumento, o editar el catálogo
+"Consultorios" directo). `app/negocio/licencias.py` se reescribe:
+`simular_licencia(conn, *, id_profesional, id_tipo_licencia,
+fecha_desde, fecha_hasta, porcentaje_bonificacion=None,
+fecha_referencia_horas=None)` nueva (`SimulacionLicencia`, dataclass)
+extrae TODO el cálculo que antes vivía inline en `crear_licencia`
+(validación de tipo/duración máxima, `horas_semanales_vigentes`/
+`obtener_porcentaje_descuento`/`calcular_valor_semanal_regular` —
+ahora contra `fecha_referencia_horas`, no siempre "hoy") —
+`crear_licencia` pasa a ser un wrapper fino sobre esta función que
+persiste el resultado. `recalcular_licencia(conn, id_licencia)` nueva
+vuelve a simular con `fecha_referencia_horas=licencia["FechaDesde"]` y
+actualiza solo `ValorSemanalAlMomentoDelRegistro`/`ValorBonificado`,
+sin tocar fechas/porcentaje. `recalcular_licencias_profesional(conn,
+id_profesional)` recalcula toda Licencia "agendada" (`FechaHasta >=
+fecha_actual(conn)`) de ese profesional — a diferencia de Vacaciones,
+Licencias NO tiene cupo anual, así que no hace falta ningún orden
+cronológico ni exclusión de la propia fila al recalcular (docstring
+propio del módulo ya lo aclaraba: "A diferencia de vacaciones no hay
+cupo anual"). `recalcular_licencias_consultorio(conn, id_consultorio)`
+reusa el helper nuevo compartido `ids_profesional_con_reserva_en_
+consultorio(conn, id_consultorio)` (`app/negocio/valores.py`,
+factorizado de la SQL que antes vivía duplicada inline en
+`vacaciones.recalcular_vacaciones_consultorio`, ahora reusada por los
+dos módulos).
+
+Los tres puntos de enganche, mismo patrón que ya tenía Vacaciones:
+`reservas.py::_modificar_seleccionada` (al lado de `recalcular_
+vacaciones_profesional`, ahora también `recalcular_licencias_
+profesional`); `aumentos.confirmar_aumento` (al lado de `recalcular_
+vacaciones_consultorio`, ahora también `recalcular_licencias_
+consultorio`); `catalogos._al_actualizar_consultorio` (mismo chequeo
+"¿`ValorHoraRegularActual` cambió de verdad?" ya usado para
+Vacaciones, ahora dispara los dos recálculos).
+
+**Aisladas: mismo gap, para la edición directa del catálogo.**
+`recalcular_valor_aisladas_agendadas` (`app/negocio/reservas.py`) ya
+existía — pero solo se llamaba desde `confirmar_aumento`, nunca desde
+una edición DIRECTA de "Valor hora aislada actual" en el catálogo
+"Consultorios". `_al_actualizar_consultorio` suma el mismo chequeo
+("¿`ValorHoraAisladaActual` cambió de verdad?") y llama a esa función
+tratando la edición como "un aumento que rige desde el período actual
+en adelante" (`periodo_actual(conn)` — una edición de catálogo no
+tiene ningún período propio).
+
+Tests nuevos: `tests/test_licencias.py` (17 en total, 5 nuevos:
+`recalcular_licencia` tras modificar la reserva, `recalcular_
+licencias_profesional` solo toca las agendadas, `recalcular_licencias_
+consultorio` en sus dos casos — refleja el valor nuevo/no toca otro
+consultorio); `tests/test_catalogos.py` (2 nuevos:
+`test_editar_valor_hora_regular_consultorio_recalcula_licencias_
+agendadas`, `test_editar_valor_hora_aislada_consultorio_actualiza_
+tarifa_congelada_de_aisladas_agendadas`). pyflakes limpio en los seis
+archivos de `app/` tocados (`app/negocio/valores.py`, `vacaciones.py`,
+`licencias.py`, `app/gui/pantallas/reservas.py`, `app/negocio/
+aumentos.py`, `app/gui/pantallas/catalogos.py`) + los dos archivos de
+test. Suite de `test_licencias.py`/`test_catalogos.py`/`test_
+vacaciones.py`/`test_aumentos.py`/`test_reservas.py`: 156 passed.
+

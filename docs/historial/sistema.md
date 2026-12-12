@@ -3142,3 +3142,528 @@ dudas de que el avance haya destrabado el aviso de "avance adelantado")
 en los tests, sin ventana principal real detrás (mismo criterio que
 `lista_espera.py`/`self.window()`).
 
+
+## Panel de control (Vista rápida): línea "Coincidencias en lista de espera" en el cuadro Profesionales
+
+Pedido explícito de la clienta:
+
+> "En el cuadro 'Profesionales' agregame una primer linea que diga
+> 'Coincidencias en lista de espera' y la cantidad al lado. Si es cero
+> fuente normal, si es 1 o más todo en negrita y en fuente roja."
+
+`calcular_estadisticas_profesionales` (`app/negocio/panel_control.py`)
+suma el campo `coincidencias_lista_espera`, calculado con
+`listar_pedidos_con_coincidencia(conn, anio, mes)` (`app.negocio.
+lista_espera`, ya resuelto contra `periodo_actual`) contando cualquier
+pedido Activo con coincidencia no nula — cualquier color (verde/
+amarillo/naranja/rojo) cuenta igual, mismo criterio que la propia
+pantalla de Lista de espera. `_armar_tarjeta_profesionales`/
+`actualizar()` (`app/gui/pantallas/panel_control.py`) pasan
+`etiqueta_profesionales` a RichText y antepone la nueva línea,
+envuelta en `<span style="color:{COLOR_ROJO}; font-weight:bold;">...
+</span>` cuando el conteo es ≥ 1 — mismo patrón ya usado por "Con
+vencimiento hoy/mañana" en el cuadro de Control de pagos, más arriba
+en la misma pantalla. El resto de las líneas del cuadro pasan de `\n`
+a `<br>` (necesario por el cambio a RichText).
+
+Tests nuevos: `tests/test_panel_control.py`
+(`test_estadisticas_profesionales_cuenta_coincidencias_de_lista_de_
+espera`, agrega la aserción a `test_estadisticas_profesionales_sin_
+datos`); `tests/test_gui_panel_control.py`
+(`test_tarjeta_profesionales_coincidencias_en_cero_queda_en_fuente_
+normal`, `test_tarjeta_profesionales_coincidencias_resalta_en_rojo_y_
+negrita`). pyflakes limpio en los cuatro archivos. Suite de `test_
+panel_control.py`/`test_gui_panel_control.py`: 112 passed.
+
+
+## F2 Planilla auxiliar: el ancho de columna elegido a mano ahora se conserva al reabrir el sistema
+
+Pregunta explícita de la clienta:
+
+> "Si yo amplio el ancho de la columna, es posible que me lo guarde y
+> si cierro el sistema y lo vuelvo a abrir conserve ese ancho que le
+> dí?"
+
+Investigado: NO, hasta esta ronda. `PlanillaFlotante` (`app/gui/
+widgets/planilla_flotante.py`) nunca leía ni guardaba el ancho de
+columna — `CeldaPlanilla` (la tabla de persistencia de esta pantalla)
+solo tiene contenido/estilo POR CELDA, nada a nivel columna. Como la
+ventana nunca se destruye durante la sesión (`VentanaPrincipal` la
+reusa con `show()`/`hide()`, ver el docstring del módulo), el ancho SÍ
+sobrevivía a cerrar/abrir con F2 dentro de la misma sesión — pero se
+perdía siempre al cerrar TODO el sistema y abrirlo de nuevo (proceso
+nuevo = instancia nueva = anchos default de Qt), que es justo el caso
+que preguntó la clienta.
+
+**Fix:** tabla nueva `AnchoColumnaPlanilla` (`app/db/schema.sql`,
+Columna → Ancho, una fila por columna con ancho elegido a mano) — no
+necesita entrada en `migraciones.py` porque `init_database` corre
+`schema.sql` completo con `CREATE TABLE IF NOT EXISTS` en cada
+arranque, así que una base existente también la recibe sola. Dos
+funciones nuevas en `app.negocio.planilla_flotante`
+(`leer_anchos_columnas`/`guardar_ancho_columna`, mismo patrón que
+`leer_celdas`/`guardar_celda`). En la GUI: `_aplicar_anchos_guardados()`
+(llamada una vez en el constructor, ANTES de conectar la señal de
+resize — si no, este mismo `setColumnWidth` inicial se guardaría a sí
+mismo de nuevo) aplica lo guardado, y `horizontalHeader().
+sectionResized` persiste cualquier ancho que la clienta elija a mano,
+sin esperar a cerrar la ventana.
+
+Tests nuevos: `tests/test_planilla_flotante.py`
+(`test_leer_anchos_columnas_sin_nada_guardado_devuelve_vacio`, `test_
+guardar_y_leer_ancho_columna`, `test_guardar_ancho_columna_dos_veces_
+actualiza_la_misma_fila`); `tests/test_gui_widget_planilla_flotante.py`
+(`test_redimensionar_una_columna_persiste_el_ancho`, `test_aplicar_
+anchos_guardados_los_carga_en_la_tabla` — llama al método directamente
+sobre la instancia compartida del archivo, en vez de reconstruir la
+ventana, mismo criterio que el resto de ese archivo por el bug de
+PySide6/shiboken ya documentado). pyflakes limpio en los cuatro
+archivos tocados. Suite de ambos archivos de test: 82 passed (más el
+abort de shutdown ya documentado, ajeno a esta ronda).
+
+
+## Configuración: solapa "Sonidos de alerta" (un sonido por tipo, configurable y subible desde el sistema)
+
+Pedido explícito de la clienta:
+
+> "Quiero una solapa en el que me permita seleccionar si se puede el
+> sonido de alerta por proceso exitoso, por error, etc, si se puede
+> configurar por sectores. Subirlo desde el mismo sistema sería lo
+> ideal."
+
+Dos preguntas abiertas antes de empezar — confirmadas con la clienta:
+qué tipos de alerta ("los cuatro tipos": éxito, error, advertencia,
+confirmación/pregunta — hoy `QMessageBox.information/critical/warning/
+question`, los cuatro mecanismos ya establecidos en toda la app) y qué
+significa "por sectores" ("por ahora, nada — un sonido por tipo, igual
+en todo el sistema"; queda afuera de esta ronda).
+
+Ronda anterior (ver "General: sonido custom..." archivado) solo
+cubría Éxito, con un único archivo fijo (`RUTA_SONIDO_PROCESO_
+COMPLETADO`) que había que reemplazar a mano en el lugar — sin forma
+de subirlo desde la app ni de cubrir los otros tres tipos.
+
+**Implementado:**
+- 4 columnas nuevas en `Configuracion` (`SonidoExito`/`SonidoError`/
+  `SonidoAdvertencia`/`SonidoConfirmacion`, TEXT nullable) — mismo
+  mecanismo de ruta que `RutaLogo` (no se copia el archivo a ningún
+  lado, se guarda la ruta elegida tal cual — mismo criterio ya
+  aceptado por la clienta para RutaLogo).
+- Nueva solapa "Sonidos de alerta" en `ConfiguracionGeneral` (`app/gui/
+  pantallas/configuracion.py`): 4 campos `_CAMPOS_TEXTO` con botón
+  "Elegir" (`_CampoRuta`, filtro `*.wav`) — reutiliza por completo el
+  mecanismo genérico de `_PanelCampos`/`actualizar()`/`_guardar()`, sin
+  ninguna clase ni lógica nueva del lado de la pantalla.
+- `app/gui/widgets/sonidos.py` reescrito: `instalar_sonidos_alerta()`
+  (antes `instalar_sonido_proceso_completado`, cubría solo Éxito) ahora
+  parchea los cuatro métodos de `QMessageBox`. Cada tipo resuelve su
+  sonido contra `Configuracion` en el momento de mostrarse (no al
+  instalar el parche) — `establecer_conexion(conn)`, llamada una sola
+  vez en `gui_main.main` justo antes de construir `VentanaPrincipal`
+  (ya pasado todo el reemplazo posible de `conn` del arranque: detección
+  de base desactualizada, solo lectura, etc. — de ahí en más `conn` no
+  vuelve a cambiar en la sesión, una restauración de backup en caliente
+  cierra todo el programa en vez de reabrir una conexión nueva). Sin
+  override configurado: Éxito cae al audio embebido de siempre (cero
+  cambio de comportamiento para quien no toca la pestaña nueva); los
+  otros tres quedan en silencio, igual que siempre (nunca tuvieron
+  sonido propio antes de esta ronda). Cada `QSoundEffect` se cachea por
+  tipo y se recarga sola si la ruta configurada cambió desde la última
+  vez (sin reiniciar el programa).
+
+Tests nuevos: `tests/test_gui_widget_sonidos.py` (reescrito para los
+4 tipos — sin conexión/sin override, con override, recarga al
+cambiar el archivo configurado); `tests/test_gui_configuracion.py`
+(`test_sonido_error_tiene_boton_elegir_que_abre_selector_de_archivo`,
+`test_guardar_persiste_los_cuatro_sonidos_de_alerta`, `test_guardar_
+con_sonidos_vacios_persiste_null`; `test_tiene_formato_solapa_con_las_
+siete_pestanas` renombrado a "las_nueve_pestanas", ya venía derivando
+el conteo de `_GRUPOS` dinámicamente así que no hubo que tocar su
+lógica, solo el nombre/docstring desactualizados). pyflakes limpio en
+los seis archivos tocados (`app/db/schema.sql`, `app/db/migraciones.py`,
+`app/gui/pantallas/configuracion.py`, `app/gui/widgets/sonidos.py`,
+`gui_main.py`, los dos archivos de test). Suite de `test_migraciones.
+py`/`test_gui_configuracion.py`/`test_gui_widget_sonidos.py`/`test_gui_
+main.py`: 113 passed.
+
+Pendiente, a pedido explícito de la clienta (no se resuelve en esta
+ronda): investigar por qué el audio que subió en la ronda anterior
+("Igualmente no lo resuelvas revisando qué pasó antes, primero fijate
+si se puede hacer lo que te indiqué recién") no se cargó — con la
+pestaña nueva ya puede volver a intentarlo desde la propia app
+(botón "Elegir" de "Sonido de proceso exitoso"); si el problema
+persiste, retomar esa investigación puntual en una ronda aparte.
+
+
+## Sonido de sistema: elegir si se mantiene también el sonido por defecto
+
+Pedido explícito de la clienta, al subir un sonido propio por primera
+vez y notar que sonaban los dos:
+
+> "Ahi cargué un archivo y funcionó, lo único me reprodujo el sonido
+> prefijado de sistema también, o sea primero sonó el 'plium', no se
+> como decirlo y a la par el sonido que carqué. Me gustaría identificar
+> con un check para las cuatro posibilidades si quiero mantener además
+> ese sonido por defecto que viene con el sistema. De esa manera elijo
+> yo si quiero los dos, el que yo cargo solo, el que viene con el
+> sistema solo, o sin sonido alguno. Avisame si se puede."
+
+Sí se puede, y queda implementado: 4 columnas nuevas en `Configuracion`
+(`Sonido{Exito,Error,Advertencia,Confirmacion}MantenerDefault`, booleano,
+default apagado) + un check nuevo "Mantener también el sonido por
+defecto del sistema" debajo de cada campo de ruta en la solapa "Sonidos
+de alerta" (`_CAMPOS_BOOLEANOS`/`_GRUPOS` en `app/gui/pantallas/
+configuracion.py` — mecanismo 100% genérico ya existente, no hizo
+falta ninguna clase nueva). `app/gui/widgets/sonidos.py`
+(`_efectos_a_reproducir`) reproduce, en orden, el default (si existe
+para ese tipo Y el check está tildado) y DESPUÉS el propio, en vez de
+que el propio pise por completo al default como hasta esta ronda.
+
+Investigado antes de tocar nada: no hay ningún otro lugar del código
+que reproduzca `RUTA_SONIDO_PROCESO_COMPLETADO` ni ningún otro sonido
+por fuera de `sonidos.py` — con el check apagado (default), el
+mecanismo actual YA reproduce un solo sonido genuino por vez (el propio
+pisa al default, nunca los dos a la vez). Con esto en cuenta, hay dos
+explicaciones posibles para el "plium" que describió la clienta,
+**no excluyentes entre sí**:
+
+1. Lo que escuchaba era el propio sonido embebido de Éxito (`RUTA_
+   SONIDO_PROCESO_COMPLETADO`) sonando ADEMÁS del nuevo que acababa de
+   cargar — posible si en esa sesión ya se había disparado un cartel
+   de Éxito ANTES de guardar el archivo nuevo en Configuración (quedó
+   en el buffer de reproducción un instante) — en ese caso, el check
+   nuevo resuelve el pedido directamente.
+2. Es el sonido nativo que el sistema operativo (Windows) dispara solo,
+   por fuera de Qt/este código, al mostrarse un `QMessageBox` con
+   ícono — un comportamiento de la plataforma, no de esta app, que
+   ningún `QMessageBox.information/critical/warning/question` de Qt
+   expone un flag para desactivar (reemplazarlos por un diálogo propio
+   sin ícono nativo sería un cambio de arquitectura mucho más grande
+   que lo pedido, y quedaría fuera de esta ronda). Si después de esta
+   ronda la clienta sigue escuchando un sonido de más con el check
+   APAGADO, es probablemente este caso — a confirmar con ella en la
+   próxima revisión.
+
+Tests nuevos: `tests/test_gui_widget_sonidos.py` (los dos sonidos en
+orden default→propio con el check tildado; sin duplicar nada con el
+check tildado pero sin override, o en un tipo sin default propio;
+cache de `_rutas_cargadas` separado en `"{columna}:default"`/
+`"{columna}:override"` ahora que pueden convivir los dos a la vez);
+`tests/test_gui_configuracion.py`
+(`test_guardar_persiste_el_check_de_mantener_sonido_por_defecto`).
+pyflakes limpio en los cinco archivos tocados (`app/db/schema.sql`,
+`app/db/migraciones.py`, `app/gui/pantallas/configuracion.py`,
+`app/gui/widgets/sonidos.py`, los dos archivos de test). Suite de
+`test_migraciones.py`/`test_gui_widget_sonidos.py`/`test_gui_
+configuracion.py`/`test_gui_main.py`: 118 passed.
+
+
+## Sonido de sistema: el "plium" que persiste con el check destildado es el beep nativo de Windows
+
+Pregunta explícita de la clienta:
+
+> "A pesar el de check destildado en la configuración, me sigue
+> haciendo el sonido por defecto del sistema. No se si ese sonido forma
+> parte de Windows o del sistema en sí, pero te hago el comentario."
+
+Investigado contra `_efectos_a_reproducir` (`app/gui/widgets/sonidos.
+py`, ronda anterior): con el check "Mantener también el sonido por
+defecto" DESTILDADO y un sonido propio cargado, la función devuelve
+ÚNICAMENTE el efecto propio — el default embebido (que solo existe para
+el tipo Éxito) ni se evalúa. Confirmado leyendo el código línea por
+línea, no hay ningún otro lugar del sistema que reproduzca un sonido por
+fuera de este mecanismo (ver el docstring del módulo, auditado en la
+ronda de "mantener default"). Con el check apagado, el sistema reproduce
+UN solo sonido genuino por vez — el que la clienta sigue escuchando de
+más es, por descarte, el beep nativo de Windows (`MessageBeep`/el
+esquema de "Sonidos" de Windows asociado a los íconos Asterisco/
+Exclamación/Alto crítico/Pregunta), que el estilo visual "Windows
+Vista" de Qt dispara solo al dibujar el ícono de un `QMessageBox` — por
+fuera de Qt/esta app, sin ningún flag que lo desactive desde el código.
+Ya documentado como hipótesis en CLAUDE.md (ronda "Sonido de sistema:
+elegir si se mantiene...", caso 2) antes de esta confirmación.
+
+Dos caminos, ninguno aplicado todavía (a definir con la clienta):
+1. **Desde Windows** (inmediato, sin tocar la app): Panel de control →
+   Sonido → solapa "Sonidos" → en "Eventos de programa" buscar
+   "Asterisco"/"Exclamación"/"Alto crítico"/"Pregunta" (los cuatro
+   eventos del sistema que Windows asocia a esos íconos) y poner cada
+   uno en "(Ninguno)".
+2. **Desde la app** (cambio de arquitectura más grande, no entra en
+   esta ronda): reemplazar los cuatro `QMessageBox.information/
+   critical/warning/question` por un diálogo propio sin ícono nativo
+   (`QMessageBox.Icon.NoIcon` evita el beep, a costa de perder la
+   distinción visual por ícono en todos los carteles del sistema).
+
+Ningún cambio de código en esta ronda — queda pendiente de que la
+clienta confirme si prefiere resolverlo por Windows o pedir la opción 2.
+
+
+## Sonido de sistema: confirmado — es el beep nativo de Windows, no esta app
+
+Pregunta explícita de la clienta:
+
+> "A pesar el de check destildado en la configuración, me sigue
+> haciendo el sonido por defecto del sistema. No se si ese sonido
+> forma parte de Windows o del sistema en sí, pero te hago el
+> comentario."
+
+Ya investigado y documentado como hipótesis en una ronda anterior
+("Sonido de sistema: el 'plium' que persiste con el check destildado
+es el beep nativo de Windows") — esta vuelta confirma la conclusión
+sin encontrar ningún código nuevo que la contradiga: con el check
+"Mantener también el sonido por defecto" DESTILDADO, `_efectos_a_
+reproducir` (`app/gui/widgets/sonidos.py`) reproduce ÚNICAMENTE el
+sonido propio cargado — ningún otro lugar del sistema reproduce un
+sonido por fuera de ese mecanismo (confirmado de nuevo, línea por
+línea). El sonido de más que sigue escuchando la clienta es, por
+descarte, el beep nativo de Windows que el estilo "Windows Vista" de
+Qt dispara solo al dibujar el ícono de un `QMessageBox` — por fuera de
+Qt/esta app, sin ningún flag que lo desactive desde el código.
+
+Ningún cambio de código en esta ronda — se le reitera a la clienta la
+respuesta ya documentada, con los dos caminos posibles (desactivar los
+cuatro eventos de sonido de Windows en Panel de control → Sonido; o
+reemplazar los `QMessageBox` por un diálogo propio sin ícono nativo,
+cambio de arquitectura más grande, fuera de esta ronda) para que
+decida cuál prefiere.
+
+
+## Reinicio de prueba: botón "Ajustar saldo actual"
+
+Pedido explícito de la clienta: "Agregame en la solapa 'Saldos
+iniciales' un botón principal que diga 'Ajustar saldo actual' debajo
+del botón 'Ajustar saldo anterior'."
+
+`ajustar_saldo_actual(conn, id_profesional, nuevo_saldo)` nueva
+(`app/negocio/reinicio_prueba.py`) — mismo criterio que `ajustar_saldo_
+anterior`, para `Profesional.SaldoCuentaActual`; el docstring del
+módulo se actualiza para dejar constancia de que esta ronda habilita
+explícitamente tocar esa columna a pedido de la clienta (hasta acá el
+diseño documentado era "NUNCA la toca"). `_DialogoAjustarSaldo`
+(`app/gui/pantallas/reinicio_prueba.py`) suma el parámetro `etiqueta:
+str = "Saldo anterior"` (título de la ventana y de la fila del
+formulario se arman desde ahí) para reusar la misma clase para los dos
+botones en vez de duplicarla — `boton_ajustar_actual` (`botonPrimario`,
+"Ajustar saldo actual") queda debajo de `boton_ajustar` tanto en el
+layout como en la cadena de foco, con su propio método `_ajustar_
+actual_seleccionado` (mismo patrón que `_ajustar_seleccionado`, leyendo/
+escribiendo `SaldoCuentaActual` en vez de `SaldoCuentaAnterior`).
+
+Tests nuevos en `tests/test_reinicio_prueba.py`/`tests/test_gui_
+reinicio_prueba.py`. pyflakes limpio en los dos archivos tocados.
+
+
+## Vista rápida: sacar el título de "Estadísticas principales mes en curso"
+
+Pedido explícito de la clienta: "Dejá todo el cuadro así como está,
+pero sacále ese título, que quede todo igual pero más arriba sin ese
+título para que no haya que escrolear."
+
+`_tarjeta()` (`app/gui/pantallas/vista_rapida_espacio.py`) se separa en
+`_tarjeta_base()` (el `QFrame`/estilo/tamaño compartido) + `_tarjeta()`
+(agrega el encabezado en itálica/negrita, como hasta ahora, para el
+resto de los ocho cuadritos) + `_tarjeta_sin_titulo()` (nueva, sin esa
+etiqueta) — `_armar_tarjeta_estadisticas_principales` pasa a usar esta
+última, sin tocar el resto del contenido del cuadro.
+
+Test nuevo: `tests/test_gui_vista_rapida_espacio.py`
+(`test_tarjeta_estadisticas_principales_no_tiene_titulo`). pyflakes
+limpio.
+
+
+## Sonidos de alerta: beep nativo de Windows, varios sonidos por evento al azar, y carpeta de sistema
+
+Tres pedidos explícitos de la clienta en el mismo mensaje, sobre la
+solapa "Sonidos de alerta":
+
+> "¿No hay forma de desactivar con el sistema los sonidos por defecto
+> de Windows?"
+>
+> "En el caso de que se pueda hacer algo con eso, me gustaría ver si se
+> pueden poner varios sonidos por evento, como para que al azar el
+> sistema seleccione uno de los elegidos, por ejemplo si tengo 10
+> cargados por proceso exitoso va ejecutando al azar uno de ellos cada
+> vez."
+>
+> "No sé si los sonidos conviene cargarlos en una carpeta con el nombre
+> de la sección como los otras, y dentro de esa carpeta una carpeta que
+> diga 'Sonidos de sistema' y adentro de ella otras subcarpetas por
+> cada evento."
+
+**Beep nativo de Windows:** sí se puede, de forma experimental — un
+check nuevo "Suprimir sonido nativo de Windows en los carteles
+(experimental)" (`Configuracion.SuprimirSonidoNativoWindows`, booleano,
+default apagado) al final de "Sonidos de alerta". El beep está atado a
+que Qt muestre un `QMessageBox` con un ícono real (Information/Warning/
+Critical/Question) — con el check tildado, en vez de llamar al método
+original de `QMessageBox`, se arma una caja con `setIcon(NoIcon)` +
+`setIconPixmap(...)` (el pixmap se calcula de un `QMessageBox`
+descartable, nunca mostrado, con el ícono real — el cálculo del pixmap
+no depende de mostrar la caja, pero el beep sí) y se la muestra con
+`.exec()` — mismo texto/botones que el original, sin el ícono nativo
+que dispara el sonido del sistema operativo. Queda apagado por default
+para no romper el contrato ya existente de "siempre delega sin tocar
+nada" que tenía el mecanismo de sonidos — se suma como flag opt-in, no
+como reemplazo.
+
+**Varios sonidos por evento, al azar:** cada uno de los cuatro tipos
+(Éxito/Error/Advertencia/Confirmación) pasa de "una ruta de archivo" a
+"una carpeta administrada" con sus propios botones Agregar/Eliminar
+(`_PanelSonidoEvento`, `app/gui/pantallas/configuracion.py`) — se
+mueven las columnas `Sonido{Tipo}` de `_CAMPOS_TEXTO` a `_CAMPOS_
+ESPECIALES` (actúan directo, sin pasar por "Guardar", mismo criterio
+que Contraseña maestra). Al mostrar un cartel, `elegir_sonido_al_azar`
+(`app/negocio/archivos_generados.py`, `random.choice`) elige uno de los
+archivos cargados para ese tipo — el mecanismo de caché por ruta que ya
+tenía `sonidos.py` (`_efecto_para_ruta`) ya soporta esto sin cambios: si
+la ruta elegida esta vez difiere de la cacheada, recrea el
+`QSoundEffect` solo.
+
+**Carpeta de sistema:** `carpeta_sonidos_evento(conn, tipo)` nueva —
+`{base}/Parámetros del sistema/Sonidos de sistema/{Éxito|Error|
+Advertencia|Confirmación}/` (la única carpeta de este módulo que NO
+vive bajo "{Espacio}" ni "Módulo personal y familiar" — es de
+sistema, no de ningún módulo puntual). `listar_sonidos_evento`/`subir_
+sonido_evento` (copia, no mueve — a diferencia de Comprobante de pago,
+un sonido puede ser un archivo de referencia que la clienta quiere
+conservar en su ubicación original)/`eliminar_sonido_evento` siguen el
+mismo patrón de funciones ya establecido para Comprobantes de pago/
+Factura maestra.
+
+Tests nuevos: `tests/test_archivos_generados.py` (8, las funciones de
+carpeta/listar/subir/eliminar/elegir al azar); `tests/test_gui_widget_
+sonidos.py` (6, beep suprimido + selección al azar — cuidado especial
+con pytest-qt acá: un test que construye un `QMessageBox`/`QSoundEffect`
+real necesita el fixture `qtbot` aunque no lo use directamente, o
+revienta con "QEventLoop: Cannot be used without QCoreApplication"; y
+un archivo de audio falso en disco tiene que ser `b""` vacío, nunca
+bytes inválidos como `b"x"`, o el backend de QtMultimedia puede
+segfaultear en un teardown no relacionado más adelante en la suite);
+`tests/test_gui_configuracion.py` (3). pyflakes limpio en los seis
+archivos tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/
+gui/pantallas/configuracion.py`, `app/gui/widgets/sonidos.py`, `app/
+negocio/archivos_generados.py`, los tres archivos de test).
+
+
+## Configuración general: fondo de la solapa seleccionada, y solapa nueva "Secciones activas"
+
+Dos pedidos explícitos de la clienta, reportados sobre dos pantallas
+distintas pero con la misma causa de fondo:
+
+> "El fondo de las solapas seleccionadas tiene que ser claro como el de
+> la pestaña seleccionada, del mismo color de fondo tiene que quedar."
+> (dicho sobre "Configuración general" de "Parámetros del sistema" y,
+> por separado, sobre "Vista rápida y configuración" de "Espacio Ramos
+> Consultorios".)
+
+Investigado: el mismo bug de "Panel izquierdo gris" ya documentado como
+regla general en CLAUDE.md (ver "Jerarquía de títulos" más arriba) —
+`_PanelCampos` (`app/gui/pantallas/configuracion.py`), el widget que
+arma el contenido de cada solapa de las dos pantallas afectadas, tenía
+`objectName="panelSolapa"` en el widget de MÁS AFUERA pasado a
+`addTab(...)` pero no en su propio contenido interno, así que la regla
+QSS no cascadeaba y quedaba en el gris default de Qt. **Un solo cambio
+en el mecanismo compartido** (`_PanelCampos.__init__`, suma `contenido.
+setObjectName("panelSolapa")`) resuelve las dos pantallas a la vez —
+las comparten porque las dos arman sus solapas con esta misma clase.
+
+> "Agregar una solapa más que diga 'Secciones activas', en la misma que
+> estén enumeradas las secciones del sistema con un check en cada una
+> por defecto activado. Si lo desactivo en alguna sección esa sección
+> no se muestra más en el sistema."
+
+`SeccionActiva` (tabla nueva, `app/db/schema.sql`) — clave `(Nombre
+Seccion, Categoria)`, NO `NombreSeccion` sola (a diferencia de
+`PermisoPantalla`, que sí colisiona en esto — ver su comentario en
+schema.sql): desde la reestructuración de formularios hay nombres
+repetidos entre categorías ("Vista rápida y configuración"/"Base de
+datos", una Seccion por categoría) que tienen que poder activarse/
+desactivarse de forma independiente, y la nueva tabla no repite ese
+problema a propósito. `app/negocio/secciones_activas.py` (nuevo):
+`asegurar_secciones_activas`/`secciones_inactivas`/`establecer_seccion_
+activa`. `_PanelSeccionesActivas` (`app/gui/pantallas/configuracion.py`)
+— un check por Seccion real del menú, actúa directo sobre la base sin
+pasar por "Guardar" (mismo criterio que Contraseña maestra/Sonidos de
+alerta). `gui_main.construir_secciones` llama a `asegurar_secciones_
+activas` y filtra la lista `secciones` IN PLACE (`secciones[:] = [...]`,
+no reasignación) porque formularios ya construidos antes en la misma
+función ("Archivos y listas"/"Base de datos", para el Manual del
+usuario) ya capturaron ese mismo objeto lista por referencia en sus
+lambdas — reasignar a una lista nueva los hubiera dejado sin filtrar.
+
+Decisión propia, no pedida: "Configuración general" (la Seccion que
+aloja este mismo check) nunca se puede desactivar desde acá
+(`NOMBRE_SECCION_PROTEGIDA`) — para que nadie se quede sin forma de
+volver a activar una Seccion que desactivó por error, ya que sin
+"Configuración general" visible no habría cómo volver a esta misma
+solapa.
+
+Tests nuevos: `tests/test_secciones_activas.py` (NUEVO, 4); `tests/
+test_gui_configuracion.py` (6, incluye el caso de nombres repetidos
+entre categorías activándose por separado). pyflakes limpio en los
+cinco archivos tocados (`app/db/schema.sql`, `app/negocio/secciones_
+activas.py`, `app/gui/pantallas/configuracion.py`, `gui_main.py`, el
+archivo de test nuevo).
+
+
+## Secciones activas: control también por solapa (parte de una ronda más grande con otros pedidos sobre Facturación mensual — ver `docs/historial/facturacion_mensual.md`)
+
+> "Aparte del formulario me gustaría tener el control de solapas por
+> solapas para habilitar y deshabilitar, se se puede que al pinchar en
+> el nombre del formulario que despligue todas las solapas que hay en
+> el formulario y que con un check que tiene cada una poder realizar
+> esa acción."
+
+Tabla nueva `SolapaActiva` (mismo criterio de clave que `SeccionActiva`
+— `NombreSeccion`+`Categoria`, más `NombreSolapa`). A diferencia de las
+Secciones (los ~22 nombres se conocen de antemano sin construir ninguna
+pantalla), los nombres de solapa de cada Seccion solo se conocen
+CONSTRUYENDO esa pantalla — hacerlo para las 22 de una sola vez al
+abrir "Secciones activas" sería caro e innecesario la enorme mayoría de
+las veces, así que `asegurar_solapas_activas` recién corre la PRIMERA
+vez que se despliega esa fila puntual en la GUI (`app.negocio.
+secciones_activas`, funciones nuevas: `asegurar_solapas_activas`/
+`solapas_inactivas`/`estado_solapas`/`establecer_solapa_activa`).
+
+`_PanelSeccionesActivas` (`app/gui/pantallas/configuracion.py`) pasa de
+una lista plana de `QCheckBox` a un `QTreeWidget`: cada Seccion es un
+ítem de primer nivel (mismo check de siempre, mismo criterio de
+"Configuración general" protegida) con un hijo placeholder ("Cargando
+...") para que la flechita de desplegar ya aparezca sin construir nada
+todavía. Al desplegar (`itemExpanded`), si el único hijo sigue siendo
+el placeholder, se construye una instancia DESCARTABLE de la pantalla
+real (`seccion.fabrica(conn)`) solo para leer `QTabWidget.tabText(i)` y
+se la reemplaza por un check por solapa (o por un ítem informativo "Esta
+pantalla no tiene solapas." si no tiene `QTabWidget` propio). Dentro de
+"Configuración general", la solapa "Secciones activas" (la que aloja
+este mismo mecanismo) queda protegida igual que la Seccion entera
+(`NOMBRE_SOLAPA_PROTEGIDA`) — mismo motivo: sin ella, no habría forma de
+volver a activar nada desactivado por error.
+
+La ocultación real de una solapa inactiva pasa por el mismo punto que ya
+ocultaba una Seccion entera: `VentanaPrincipal.__init__`, justo después
+de `widget = seccion.fabrica(conn)`, nuevo helper `_ocultar_solapas_
+inactivas` le saca a ese `QTabWidget` (encontrado con `findChild`, mismo
+criterio que `_panel_mas_interno`/`ir_a_solapa`) cualquier pestaña cuyo
+texto esté marcado inactivo (`removeTab`) — mismo alcance que una
+Seccion oculta: ningún atajo F-key la vuelve a encontrar (`ir_a_solapa`
+ya fallaba en silencio si no encuentra el texto pedido, sin romper).
+
+Tests nuevos: `tests/test_secciones_activas.py` (6, las funciones de
+negocio: idempotencia, deduplicar nombres repetidos, no mezclar
+solapas del mismo nombre entre Secciones distintas); `tests/test_gui_
+configuracion.py` (3, el árbol: desplegar lista las solapas reales de
+"Backup y avance de mes", desactivar una la persiste Y la oculta al
+construir esa pantalla de nuevo, la solapa "Secciones activas" dentro
+de "Configuración general" queda protegida) + los 6 tests preexistentes
+de la lista plana migrados a la API de `QTreeWidgetItem`; `tests/test_
+main_window.py` (1, integración completa vía `VentanaPrincipal`: una
+solapa marcada inactiva no aparece en el `QTabWidget` real al construir
+la ventana). pyflakes limpio en los cinco archivos de `app/` tocados
+(`app/db/schema.sql`, `app/negocio/secciones_activas.py`, `app/gui/
+pantallas/configuracion.py`, `app/gui/main_window.py`) + los tres
+archivos de test. Captura de pantalla (Qt offscreen) confirmando el
+árbol completo del sistema real, con "Backup y avance de mes" y
+"Facturación mensual" desplegados mostrando sus solapas reales.
+

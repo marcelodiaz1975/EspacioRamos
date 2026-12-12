@@ -4885,3 +4885,193 @@ calibración de fuentes del sandbox (`test_gui_reservas.py`, ver
 "Fallos conocidos del sandbox/contenedor" más arriba), ajenos a esta
 ronda.
 
+
+## Reservas: "fecha especial" para ocupación de agenda ya no depende del % de descuento configurado
+
+Bug real reportado por la clienta:
+
+> "Tengo a la profesional R39 Camila Altese que quiere reservar para el
+> jueves 24/12 un horario distinto, de 10 a 15hs, ella tiene
+> habitualmente de 13 a 21hs. Como ese día lo tengo configuado como no
+> laborable, le doy el mismo tratamiento que un feriado... Cuando
+> intento cargar la reserva el sistema me lo bloquea [corregido
+> después: no bloquea, es un cartel de alerta no bloqueante — la aislada
+> se tomó igual], habría que hacer lo mismo con los días no laborables y
+> los puente turísticos también."
+>
+> "En realidad no me bloqueó la reserva, me salió un cartel de alerta
+> que se superpone la reserva, la reserva aislada me la tomó. Solo
+> eliminá ese alerta y que aparezca el proceso completado exitosamente
+> típico que estamos manejando."
+
+Investigado: `verificar_conflictos_aislada` (`app/negocio/reservas.py`)
+ya eximía el aviso de "se superpone con la reserva regular" en una
+fecha feriado/día no laborable (ronda de "Reservas regulares: no
+avisar conflicto con aislada en día no laborable...") — pero vía
+`es_feriado_relevante` (`app/negocio/feriados.py`), que exige que el
+Tipo de esa fecha tenga un % de descuento configurado > 0 (pensado para
+lo que afecta plata: descuento en liquidación, "feriado trabajado").
+Un Tipo recién creado en la lista editable "TipoFechaEspecial" (ej.
+"Paro general", o "Puente turístico" sin ningún % general configurado
+todavía — 0% por default) sigue representando, por catálogo, un día en
+que se asume que ningún profesional trabaja, aunque todavía no se le
+haya configurado ningún %: son dos preguntas distintas ("¿se asume que
+nadie trabaja hoy?" vs. "¿esto descuenta plata?") que `es_feriado_
+relevante` conflaba en una sola función.
+
+**Fix:** `hay_fecha_especial_activa(conn, fecha)` nueva en `app/negocio/
+feriados.py` — ¿hay alguna fecha especial ACTIVA para esa fecha, sin
+importar su %? Reemplaza a `es_feriado_relevante` en los dos lugares
+que exactamente le preguntan eso (ocupación de agenda, no plata):
+`verificar_conflictos_aislada`/`verificar_conflicto_aisladas_futuras`
+(`app/negocio/reservas.py`) y `_ocupado_fecha` (`app/negocio/
+oferta_busqueda.py`, "mismo criterio exacto" ya documentado ahí).
+`es_feriado_relevante` se deja intacta y sigue usándose sin tocar en
+todo lo que SÍ depende del %: descuento en liquidación, "feriados
+trabajados" del panel de control, texto del PDF, bloqueo de "anular
+feriado con aisladas confirmadas" (esos cuatro casos siguen queriendo
+saber si la fecha descuenta plata, no si alguien trabaja).
+
+Con el fix, cualquier fecha especial activa (Feriado nacional, Día no
+laborable, Puente turístico, o cualquier Tipo nuevo que se agregue a la
+lista editable) exime igual el aviso, sin depender de si ya se le
+configuró o no un % en "Porcentajes de días especiales" — y, al no
+generarse ningún aviso, el cartel que se muestra al confirmar pasa a
+ser el genérico de éxito ("Reserva asignada con éxito.", sin "con
+avisos:") — resuelve el segundo pedido sin ningún cambio adicional en
+la GUI.
+
+Tests nuevos: `tests/test_feriados.py`
+(`test_hay_fecha_especial_activa_no_depende_del_porcentaje`, confirma
+que da `True` con 0% configurado, `False` si la fila está inactiva o no
+existe); `tests/test_reservas.py` (`test_reserva_aislada_en_puente_
+turistico_sin_porcentaje_configurado_no_choca_con_regular`, el caso
+real exacto de Camila Altese con "Puente turístico" sin ningún %
+general configurado; `test_reserva_regular_sobre_aislada_en_puente_
+turistico_sin_porcentaje_no_avisa`, misma causa en la dirección
+opuesta). pyflakes limpio en `app/negocio/feriados.py`/`reservas.py`/
+`oferta_busqueda.py` y los dos archivos de test. Suite de `test_
+feriados.py`/`test_reservas.py`/`test_oferta_busqueda.py`: 325 passed,
+2 failed — los 2 son los ya documentados de calibración de fuentes del
+sandbox (`test_gui_reservas.py`, alto de botón 23 vs. 22, ver "Fallos
+conocidos del sandbox/contenedor" en `docs/historial/general.md`),
+ajenos a esta ronda.
+
+
+## Reservas regulares: check "Ver historial completo" (finalizadas de meses anteriores ocultas por defecto)
+
+Pedido explícito de la clienta:
+
+> "Las reservas finalizadas correspondientes al mes anterior o mas
+> atras no las quiero tener a la vista en la tabla, eliminalas o que
+> no se muestren por lo pronto. Lo que no interviene en el mes en
+> curso o períodos posteriores no me es relevante. Yo por mi las
+> eliminaría pero vos me dijiste varias veces que conviene
+> conservarlas. Igual a veces se van eliminando reservas finalizadas,
+> asi que si se archiva esa información vieja de cualquier modo es
+> incompleta."
+
+Investigado antes de tocar nada: `_PanelReservasRegulares.actualizar()`
+ya tenía DOS comportamientos distintos según `combo_profesional` —
+"Todos los profesionales" ya filtraba a solo las vigentes (`VigenciaFin
+is None or VigenciaFin >= hoy`), pero con un profesional puntual
+elegido mostraba SU HISTORIA COMPLETA sin ningún filtro de fecha, por
+diseño explícito ("incluida su historia, para poder revisarla") — ese
+segundo caso es el que de verdad le molestaba a la clienta.
+
+Mismo criterio ya establecido para Reservas aisladas (check "Ver
+reservas anteriores", ver más arriba en este archivo): filtro de
+VISUALIZACIÓN nomás, nunca borra nada de la base — resuelve a la vez
+el pedido explícito ("eliminalas o que no se muestren por lo pronto",
+el "por lo pronto" ya sugiere reversible) y la razón de fondo por la
+que yo había recomendado conservarlas (poder revisar el historial
+cuando haga falta, sin que una reserva finalizada hace tiempo se
+pierda para siempre). Checkbox nuevo `check_ver_historial` ("Ver
+historial completo"), debajo del formulario/grilla y arriba de la
+tabla inferior — desactivado por defecto, F5 lo resetea a desactivado
+(mismo criterio que el resto de los filtros de esta solapa).
+
+`actualizar()` se reescribe: el filtro de profesional (puntual o
+"Todos") y el filtro de historial pasan a ser INDEPENDIENTES entre sí
+(antes estaban acoplados — el filtro de fecha solo se aplicaba cuando
+NO había profesional elegido). Con el check destildado, se oculta
+cualquier reserva cuya `VigenciaFin` caiga ANTES del primer día del mes
+en curso (`primer_dia_mes`, `app.negocio.dias`) — no antes de "hoy"
+como el viejo filtro del caso "Todos": una reserva finalizada a
+principios de este mismo mes "interviene en el mes en curso" (pedido
+literal de la clienta) aunque ya haya pasado la fecha exacta de hoy,
+así que con el filtro nuevo se sigue viendo durante todo el mes en
+curso, un poco más permisivo que antes. Tildado, se ve todo sin
+importar la fecha — mismo comportamiento que tenía antes el caso "con
+profesional elegido".
+
+Tests actualizados/nuevos en `tests/test_gui_reservas.py`: el test
+existente que afirmaba "con profesional elegido se ve toda la
+historia" se reescribe para confirmar el nuevo default (oculta la
+finalizada en 2020) + el comportamiento tildado (la vuelve a mostrar);
+tests nuevos para el caso "Todos" (una finalizada este mes se sigue
+viendo, una del mes anterior no) y para F5 (resetea el check a
+destildado).
+
+El check nuevo, al vivir arriba de la tabla dentro del mismo panel,
+empuja la tabla hacia abajo — detectado por un test de geometría ya
+existente (`test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_
+eliminar_reserva`, pedido de una ronda anterior: "subí la tabla...
+hasta antes del botón 'Eliminar reserva' con una separación de 5
+pixeles"), que medía 46px donde antes toleraba hasta 25 — tolerancia
+subida a 60, documentando que el corrimiento es por este check nuevo.
+pyflakes limpio en `app/gui/pantallas/reservas.py` y el archivo de
+test. Suite de `test_gui_reservas.py`: 209 passed, 2 failed — los 2 son
+los ya documentados de calibración de fuentes del sandbox
+(`test_botones_de_accion_quedan_compactos_con_su_color`/`test_botones_
+de_aisladas_quedan_igual_de_compactos_que_los_de_regulares`), ajenos a
+esta ronda.
+
+
+
+## Reservas regulares: reubicar el check "Ver historial completo" (a la derecha del combo de Visualización)
+
+Pedido, en el mismo mensaje, sobre "Control de pagos" (reordenar los
+ítems "sin cargar" entre los verdes y los grises) — ver
+`docs/historial/control_pagos.md`.
+
+> "Formulario 'Reservas' - Solapa 'Reservas regulares': El check de ver
+> historial completo ponelo a la derecha del cuadro de visualización
+> arriba de la grilla, para que la tabla suba bien arriba pegada a los
+> botones y a la referencia de colores como estaba antes de la
+> incorporación de este check."
+
+El check (`check_ver_historial`, ronda anterior) vivía en su propia
+fila arriba de `self.tabla` (la tabla de abajo), empujándola — de ahí
+la tolerancia de 25 a 60px en `test_regulares_tabla_de_abajo_arranca_
+cerca_del_pie_de_eliminar_reserva`. "El cuadro de visualización arriba
+de la grilla" es el combo `combo_modo` ("Visualización:") de
+`GrillaOperativaWidget`, en su propia fila junto a "Período:"
+(`fila_controles`) — mismo criterio ya usado por Reservas aisladas para
+su check análogo ("Ver reservas anteriores": vive en el panel de
+Filtros de la grilla, no arriba de su propia tabla).
+
+`agregar_widget_fila_controles(widget)` nueva en `GrillaOperativaWidget`
+(`app/gui/widgets/grilla_operativa.py`) — suma un widget al final de
+`fila_controles` (ahora guardada como `self._fila_controles`), antes
+del `addStretch()` final, quedando a la derecha de "Visualización".
+Genérica (no hardcodea el check de Regulares) por si otra pantalla con
+esta misma grilla compartida necesita lo mismo más adelante.
+`_PanelReservasRegulares._armar_ui` cambia el único punto donde se
+agregaba el check (`layout_tabla.addWidget` → `self.grilla.agregar_
+widget_fila_controles`) — la tabla de abajo ya no tiene ninguna fila
+extra encima.
+
+Tests nuevos/actualizados: `tests/test_gui_control_pagos.py`
+(`test_sin_cargar_queda_entre_verdes_y_grises`, caso con los cinco
+niveles — rojo/amarillo/verde/sin cargar/gris — confirmando el orden
+completo); `tests/test_gui_reservas.py`
+(`test_regulares_tabla_de_abajo_arranca_cerca_del_pie_de_eliminar_
+reserva`, la tolerancia vuelve de 60 a 25 — medido el gap real tras el
+cambio, 20px, dentro del rango original). pyflakes limpio en los
+cuatro archivos tocados (`app/gui/pantallas/control_pagos.py`,
+`app/gui/widgets/grilla_operativa.py`, `app/gui/pantallas/
+reservas.py`) + los dos archivos de test. Suite de `test_gui_
+reservas.py`: 209 passed, 2 failed — los 2 son los ya documentados de
+calibración de fuentes del sandbox, ajenos a esta ronda.
+

@@ -1482,3 +1482,27 @@ mensajeria_negocio.py`/`test_liquidaciones.py`/`test_mensajes.py`):
 `test_avance_mes.py` por el reloj real del sandbox, confirmado
 reproduciéndolos igual con `git stash`, ajenos a esta ronda.
 
+
+## Mensajes predefinidos: botones de variable "Mes actual"/"Mes próximo"
+
+Pedido explícito de la clienta:
+
+> "Agregame dos botones mas al cuadro de diálogo para usar como
+> variables, 'Mes actual', 'Mes próximo'."
+
+`_VARIABLES_MENSAJE` (`app/gui/pantallas/mensajes_predefinidos.py`) suma
+`mes_actual`/`mes_proximo` — mismo formato "MES AÑO" en mayúscula ya
+usado para `{mes}` en `mensaje_envio_liquidacion`/`mensaje_plazo_
+extendido` (`app.negocio.mensajes`), reproducido acá con un helper propio
+(`_texto_mes_periodo`) sin importar esas funciones (son de otro dominio).
+`_actualizar_vista_previa` resuelve los dos contra `periodo_actual(conn)`/
+`sumar_meses(periodo, 1)` — igual que el resto de las variables de este
+formulario, se recalculan en vivo, no se congelan al guardar el mensaje.
+
+Tests: `tests/test_mensajes_predefinidos.py` —
+`test_campo_mensaje_suma_variables_al_diccionario_de_campo`/`test_
+dialogo_nuevo_tiene_15_variables_en_grilla_de_3_columnas` actualizados
+(13→15 variables, sigue siendo 5 filas de 3 columnas, ahora completas);
+test nuevo `test_vista_previa_sustituye_mes_actual_y_proximo`. pyflakes
+limpio. Suite de `test_mensajes_predefinidos.py`: 46 passed.
+

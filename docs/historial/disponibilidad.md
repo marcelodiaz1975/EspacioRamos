@@ -2134,3 +2134,28 @@ pyflakes limpio en `app/gui/pantallas/llaves.py`, `app/gui/pantallas/
 reservas.py`, `app/negocio/mensajes.py`, `app/negocio/oferta_busqueda.
 py` y los archivos de test tocados de los cuatro puntos.
 
+
+## PDF con grillas: texto de las referencias de color amarillo/amarillo con círculo naranja
+
+Pedido explícito de la clienta:
+
+> "En los distintos PDF en los cuales aparecen las grillas están las
+> referencias de colores. En la referencia amarilla, el texto que diga
+> 'Solo un consultorio disponible, el mismo con ventana'. En la
+> referencia amarilla con el círculo naranja adentro, el texto que diga
+> 'Solo un consultorio disponible, el mismo sin ventana'."
+
+Investigado: `_tabla_leyenda` (`app/pdf/grilla_pdf.py`) es la ÚNICA
+tabla de referencias de color de todo el sistema — la arma `secciones_
+disponibilidad`, reusada tanto por Disponibilidad como por Propuesta
+(los dos PDF con grilla de colores verde/amarillo/rojo). Ya tenía un
+texto casi idéntico al pedido ("Solo un consultorio disponible con/sin
+ventana", sin el "el mismo") — se ajusta la redacción exacta pedida en
+las dos celdas correspondientes (amarillo liso: "con ventana"; amarillo
+con `_CeldaDosTonos` (círculo naranja): "sin ventana") — ningún cambio
+de layout, colores ni mapeo semántico, solo texto.
+
+pyflakes limpio en `app/pdf/grilla_pdf.py`. Ningún test asertaba el
+texto literal viejo. Suite de `test_grilla_pdf.py`/`test_pdf_
+disponibilidad.py`/`test_pdf_propuesta.py`: 42 passed.
+

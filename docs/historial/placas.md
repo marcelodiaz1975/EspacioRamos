@@ -397,3 +397,67 @@ calibración de fuentes del sandbox (ver "Fallos conocidos del sandbox/
 contenedor" más arriba), ajenos a esta ronda. Suite conjunta de `test_
 gui_placas_para_timbres.py`/`test_pdf_placas.py`: 23 passed.
 
+
+## Placas: +1mm de largo y separación, cola de impresión persistida entre reinicios
+
+Pedidos explícitos de la clienta sobre "Impresión de placas de papel":
+
+> "Las placas quiero que tengan 1mm mas de largo al ser impresas para
+> corregir el borde derecho y me calce justo en la placa, que entre
+> placa y placa haya 1mm mas de separación una arriba de la otra."
+>
+> "Cuando cargo placas quiero que conserve los nombres cargados al
+> cerrar el sistema. No que al cerrar y al volver a abrir los nombres
+> que tenía cargados para generar el PDF se borren ya que en generar
+> suelo acumular algunas placas para hacer y en determinado momento
+> las imprimo."
+
+**Medidas:** `ANCHO_PLACA` (`app/pdf/placas_pdf.py`) pasa de 7,6 a 7,7
+cm ("largo" = la dimensión horizontal de la placa, para que el borde
+derecho impreso calce justo en la placa física) y `GAP_ENTRE_FILAS` de
+0,2 a 0,3 cm (separación vertical entre una fila de placas y la
+siguiente). El PDF real sigue paginando solo (`SimpleDocTemplate`/
+`doc.build`, nunca hardcodeado) así que no necesitó ningún cambio de
+lógica — pero con el gap ampliado ya no entran 11 filas (22 placas) en
+una hoja A4 con los márgenes estándar, sino 10 (20 placas); solo la
+vista previa de la pantalla (`_PLACAS_POR_PAGINA`, `app/gui/pantallas/
+placas.py`), que simula el paginado a mano, se ajusta a ese nuevo
+número. Confirmado empíricamente (medición de altura útil de A4 contra
+10/11 filas) antes de tocar el valor.
+
+**Cola de impresión persistida:** hasta esta ronda, "Placas a
+imprimir" (`_cola_impresion`/`lista_impresion`, solapa "Impresión de
+placas en papel") vivía SOLO en memoria de la instancia de
+`_PanelPlacasOperativas` — sobrevivía a cerrar/reabrir la solapa
+F2-style dentro de la misma sesión (la ventana nunca se destruye,
+mismo motivo que Planilla auxiliar), pero se perdía siempre al cerrar
+TODO el programa, justo el caso que preguntó la clienta. Tabla nueva
+`ColaImpresionPlaca` (`app/db/schema.sql` — IdProfesional/Linea1/
+Linea2/EtiquetaLista snapshot/Orden) + funciones nuevas en
+`app.negocio.placas` (`listar_cola_impresion`/`agregar_a_cola_
+impresion`/`quitar_de_cola_impresion`/`vaciar_cola_impresion`, mismo
+patrón que `AnchoColumnaPlanilla`/`planilla_flotante.py`). El
+constructor de `_PanelPlacasOperativas` reconstruye `_cola_impresion`
+desde la base ANTES de armar la UI, así que `_armar_panel_imprimir` ya
+puebla `lista_impresion` con lo que quedó de la sesión anterior;
+`_agregar_a_impresion`/`_quitar_de_impresion` persisten cada cambio de
+inmediato. F5 (`_PanelImprimirPlacas.reiniciar()`, "empezar de cero")
+y "Generar PDF" (ya impresas) vacían también la cola persistida, no
+solo la vista en memoria — si no, F5 parecería vaciarla pero
+reaparecería entera al reabrir el sistema.
+
+Tests nuevos: `tests/test_placas.py` (5, las funciones de negocio);
+`tests/test_gui_placas.py` (4: la cola se conserva al reconstruir la
+pantalla —simula reabrir el programa—, quitar también borra el item
+persistido, F5 también vacía lo persistido, Generar PDF también vacía
+lo persistido); `tests/test_pdf_placas.py`/`tests/test_gui_placas.py`
+(medidas/paginado actualizados a 7,7cm/20 por hoja). pyflakes limpio
+en los cuatro archivos tocados (`app/db/schema.sql`, `app/negocio/
+placas.py`, `app/pdf/placas_pdf.py`, `app/gui/pantallas/placas.py`) +
+los tres archivos de test. Captura de pantalla (Qt offscreen)
+confirmando que una instancia nueva de la pantalla ya muestra la placa
+cargada en la instancia anterior. Suite de `test_placas.py`/`test_gui_
+placas.py`/`test_pdf_placas.py`: 121 passed, 2 failed — los 2 son los
+ya documentados de calibración de fuentes del sandbox, ajenos a esta
+ronda.
+

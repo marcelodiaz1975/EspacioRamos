@@ -666,3 +666,267 @@ de eso), por eso había que sacarlo del todo, no solo ajustar el número.
 Test nuevo: `tests/test_gui_textos_sistema.py::
 test_lista_ocupa_dos_tercios_y_editor_un_tercio` (resize a 1500×800,
 confirma que la proporción real cae entre 0.60 y 0.70).
+
+## Rutas de los archivos: separar "{Espacio}" de "Módulo personal y familiar"
+
+Pedido explícito de la clienta (sobre la importación de extractos
+bancarios para Facturación mensual, que queda en stand by — ver más
+abajo): "tendría en principio dos carpetas con los nombres de las
+secciones que tengo en el menú lateral actualmente... 'Espacio Ramos
+Consultorios' y 'Módulo personal y familiar'... el del espacio puede
+llegar a cambiar si dentro de parámetros cambio el nombre del espacio
+en algún momento. En ese momento habría que renombrar la carpeta." Y,
+sobre el resto de #205 una vez separado el tema de la importación:
+"Prefiero dejar stand by el tema de la importación por el momento,
+avanzá con el resto, reestructuración, nuevo formulario y solapas,
+etc. Cualquier duda decime."
+
+Hasta esta ronda, todo lo que genera el sistema (Propuesta,
+Disponibilidad, liquidaciones de Profesionales, imágenes, etc.) vivía
+directo bajo la carpeta base configurada en Configuración general
+("Archivos varios", "Profesionales", ...). Ahora esas carpetas pasan a
+vivir dentro de `{base}/{NombreEspacio}/...` — `{NombreEspacio}` es
+`Configuracion.NombreEspacio` tal cual lo escribió la clienta (sin
+mayúsculas forzadas, eso es solo cosmético del menú lateral), saneado
+para nombre de carpeta; sin configurar todavía, cae al mismo fallback
+que usa el menú ("Sistema DF"). Se renombra sola si se cambia
+`NombreEspacio` desde Configuración general (`renombrar_carpeta_
+espacio`, hook de `ConfiguracionGeneral._guardar`) y se muda sola, en
+cada arranque, lo que ya estaba generado antes de esta ronda
+(`migrar_estructura_espacio`, llamada desde `init_database` ANTES de
+`resincronizar_carpetas_imagenes`). "Módulo personal y familiar" queda
+preparada como la segunda carpeta, con nombre FIJO (coincide con el
+literal de esa categoría del menú) — ahí viven, de esta misma ronda,
+"Comprobantes de pagos" y "Factura maestra" (ver debajo).
+
+Todo esto nuevo (`carpeta_espacio`, `carpeta_modulo_personal`,
+`migrar_estructura_espacio`, `renombrar_carpeta_espacio`) vive en
+`app/negocio/archivos_generados.py`, mismo módulo que ya tenía el resto
+de las rutas generadas — ver su docstring para el detalle completo de
+la estructura de carpetas y las garantías de cada función. Tests:
+`tests/test_archivos_generados.py` (16 tests nuevos sobre `{Espacio}` +
+toda la suite existente actualizada para la carpeta intermedia nueva).
+
+
+## Reestructuración de rutas: actualización de la suite existente
+
+Como consecuencia de "{Espacio}" (arriba), cualquier test que ya
+armaba una ruta esperada tipo `tmp_path / "Archivos varios" / ...` o
+`tmp_path / "Profesionales" / ...` necesitaba la carpeta intermedia
+nueva (`"Sistema DF"`, el fallback real para un `conn` de test que
+nunca configura `NombreEspacio`). Se actualizaron, sin cambiar ninguna
+garantía que ya probaban: `tests/test_archivos_generados.py`, `tests/
+test_catalogos.py`, `tests/test_gui_archivos_varios.py`, `tests/
+test_gui_imagenes.py`, `tests/test_gui_liquidacion.py`, `tests/
+test_gui_oferta.py`, `tests/test_gui_pagos.py`, `tests/test_gui_
+placas.py`, `tests/test_liquidaciones.py`, `tests/test_profesionales.py`,
+`tests/test_avance_mes.py`. Suite completa: 3552 passed, 10 failed —
+los 10 son exactamente los ya documentados en "Fallos conocidos,
+del sandbox/contenedor y no de la app" (7 de calibración de fuentes +
+3 de `test_avance_mes.py` por el reloj real), ninguno nuevo.
+
+Pendiente de #205 (a pedido explícito de la clienta, implementado en
+orden): Facturación mensual (BD Personas, nuevos campos en la ficha de
+Profesional, pantalla nueva con solapas "Ingreso de datos"/"Listado por
+período") — la importación de extractos bancarios queda en stand by,
+el resto se retoma en la próxima ronda.
+
+
+## Hotfix: `migrar_estructura_espacio` tiraba abajo el arranque en Windows
+
+Bug real reportado por la clienta, con captura de pantalla y traceback,
+al abrir el sistema por primera vez después de la ronda de "Rutas de
+los archivos":
+
+```
+PermissionError: [WinError 5] Acceso denegado:
+'D:\Programas\SistemaDF - Archivos\Profesionales' ->
+'D:\Programas\SistemaDF - Archivos\Espacio Ramos Consultorios\Profesionales'
+  File "app\negocio\archivos_generados.py", line 211, in migrar_estructura_espacio
+  File "app\negocio\archivos_generados.py", line 374, in _mover_contenido_carpeta
+  File "pathlib\__init__.py", line 1277, in rename
+```
+
+Investigado: `_mover_contenido_carpeta` (compartida por `migrar_
+estructura_espacio`, `renombrar_carpeta_espacio` y el resto de los
+`renombrar_carpeta_imagenes_*`/`renombrar_carpeta_profesional`) hacía
+`origen.rename(destino)` sin atrapar nada cuando `destino` todavía no
+existía — el camino rápido, el que toma CUALQUIER instalación existente
+en su primer arranque después de esa ronda. En Windows, renombrar una
+carpeta ENTERA puede tirar `PermissionError` si el Explorador, un
+antivirus, OneDrive, etc. la tiene abierta/bloqueada en ese instante —
+mismo tipo de bloqueo que ya se había documentado (y resuelto) para el
+`rmdir()` de `_migrar_carpeta_imagenes_al_nivel_viejo`, pero acá nadie
+lo atrapaba, y como esto corre en CADA arranque (`init_database`), la
+excepción sin atrapar tiraba abajo el arranque entero de la
+aplicación — justo lo que el propio docstring de la función ya decía
+que tenía que evitar ("Pedido explícito: que esto no haga explotar el
+sistema la primera vez que se abre"), sin que el código lo cumpliera
+de verdad todavía.
+
+**Fix**, en dos capas:
+1. `_mover_contenido_carpeta`: si `origen.rename(destino)` tira
+   `OSError`, en vez de propagarlo cae al mismo camino que "destino ya
+   existe" (mover archivo por archivo con `shutil.move`) — un lock
+   sobre la carpeta ENTERA no necesariamente bloquea cada archivo
+   individual uno por uno. Si algún archivo puntual sigue bloqueado
+   incluso así, se lo deja en `origen` (se reintenta solo en el
+   próximo arranque, mismo criterio que el resto de las migraciones de
+   este módulo) en vez de interrumpir el resto del proceso — y el
+   `rmdir()` final también queda atrapado, por la misma razón que ya
+   tenía `_migrar_carpeta_imagenes_al_nivel_viejo`.
+2. `migrar_estructura_espacio`: cada una de las cuatro carpetas del
+   loop ("Profesionales", "Archivos varios", "Imagenes", "Liquidaciones
+   simuladas") se intenta por separado, atrapando `OSError` — que una
+   siga sin poder migrarse no tiene que impedir que las demás sí lo
+   hagan, ni tirar abajo el arranque.
+
+Arreglado en el mecanismo COMPARTIDO (`_mover_contenido_carpeta`), no
+solo en `migrar_estructura_espacio`: `renombrar_carpeta_espacio` y los
+`renombrar_carpeta_imagenes_*`/`renombrar_carpeta_profesional` quedan
+cubiertos de rebote, sin tocarlos — la misma clase de bloqueo de
+Windows podía repetirse ahí (ej. renombrar el espacio desde
+Configuración general con la carpeta de Profesionales abierta en el
+Explorador).
+
+Test nuevo: `tests/test_archivos_generados.py`
+(`test_migrar_estructura_espacio_no_rompe_si_el_rename_de_carpeta_da_
+permission_error` — reproduce el `PermissionError` exacto del
+traceback con `monkeypatch` sobre `Path.rename`, confirma que no
+rompe Y que el contenido de la carpeta bloqueada migra igual, archivo
+por archivo, sin afectar a las demás carpetas del loop). pyflakes
+limpio en `app/negocio/archivos_generados.py`. Suite de `test_
+archivos_generados.py`/`test_gui_configuracion.py`/`test_migraciones.
+py`: 179 passed.
+
+
+## Hotfix: `Imagen.RutaArchivo` quedaba apuntando a la ubicación vieja al mover carpetas
+
+Pregunta explícita de la clienta, ANTES de probar el hotfix de arriba
+(adjuntó su base real para confirmar, buen criterio): "Tendria que
+volver a cargar las imágenes que ya tengo cargadas por la nueva ruta o
+hace el cambio con eso también..? Confirmame eso antes de probar, por
+ahi necesita ser contemplado antes."
+
+Investigado contra su base real (24 imágenes cargadas, todas bajo
+"Archivos varios/Imagenes/..."): NO, hasta este hotfix. `Imagen.
+RutaArchivo` guarda la ruta ABSOLUTA COMPLETA del archivo en disco —
+a diferencia de `LiquidacionEmitida.NombreArchivo`, que guarda solo el
+nombre y deriva la carpeta en el momento (`carpeta_profesional`),
+`RutaArchivo` es la única columna del sistema con este diseño (`RutaLogo`/
+los cuatro `Sonido*` de Configuración también guardan una ruta elegida
+tal cual, pero esos archivos NUNCA se copian a una carpeta gestionada —
+quedan donde la clienta los eligió, así que ninguna migración de
+carpetas los toca). Ninguna de las funciones que mueven carpetas
+(`migrar_estructura_espacio`, `renombrar_carpeta_espacio`, los cuatro
+`renombrar_carpeta_imagenes_*`) actualizaba esta columna — el archivo
+se movía bien en disco, pero la fila de `Imagen` seguía apuntando a la
+ubicación de antes, así que SÍ hubiera hecho falta volver a cargar cada
+imagen a mano (exactamente lo que la clienta sospechaba y preguntó
+antes de probar).
+
+**Fix:** `_actualizar_rutas_imagenes_bajo_prefijo(conn, prefijo_
+anterior, prefijo_nuevo)` nueva, llamada desde el mecanismo COMPARTIDO
+`_mover_contenido_carpeta` (que ahora recibe `conn` como primer
+parámetro, threadeado por los ocho call sites del módulo) — por cada
+fila de `Imagen` cuyo `RutaArchivo` caiga bajo `prefijo_anterior`
+(`Path.relative_to`, que de paso deja afuera sin chequeo aparte
+cualquier fila "Enlace", que guarda una URL en vez de una ruta real),
+reescribe la ruta para que seguir apuntando al archivo real ya movido.
+Se actualiza POR ENTRADA de `origen.iterdir()`, no de una sola vez
+sobre toda la carpeta — si alguna entrada puntual no llega a moverse
+(ver el hotfix de arriba, el mismo tipo de bloqueo de Windows), su
+imagen tiene que seguir apuntando a `origen` (donde el archivo real
+sigue estando), no a un `destino` donde nunca llegó.
+
+Con este fix, las imágenes ya cargadas de la clienta migran solas junto
+con sus carpetas, en cualquiera de las migraciones de este módulo —
+tanto la nueva de "{Espacio}" como las ya existentes (`renombrar_
+carpeta_imagenes_localidad/edificio/unidad/consultorio`, que tenían
+este mismo gap desde antes de esta ronda, sin que nadie lo hubiera
+reportado todavía). No hace falta volver a cargar nada a mano.
+
+Tests nuevos: `tests/test_archivos_generados.py`
+(`test_migrar_estructura_espacio_actualiza_ruta_archivo_de_imagenes_ya_
+cargadas` — el caso real de la clienta; `test_migrar_estructura_
+espacio_no_toca_una_imagen_tipo_enlace`; `test_renombrar_carpeta_
+espacio_actualiza_ruta_archivo_de_imagenes_ya_cargadas`; `test_
+renombrar_carpeta_imagenes_consultorio_actualiza_ruta_archivo_de_la_
+imagen`; `test_mover_contenido_carpeta_si_un_archivo_no_se_mueve_su_
+imagen_sigue_apuntando_al_origen` — combina este fix con el de
+`PermissionError` de arriba, confirma que una entrada bloqueada no deja
+la imagen correspondiente apuntando a la nada). pyflakes limpio en
+`app/negocio/archivos_generados.py`. Suite de `test_archivos_
+generados.py`/`test_catalogos.py`/`test_profesionales.py`/`test_gui_
+imagenes.py`/`test_gui_configuracion.py`/`test_migraciones.py`/`test_
+control_pagos.py`/`test_gui_control_pagos.py`: 482 passed, 1 failed —
+el 1 es el ya documentado de calibración de fuentes del sandbox, ajeno
+a esta ronda.
+
+
+## Rutas de los archivos: aplanar "Archivos varios" al nivel de "Profesionales"
+
+Pedido explícito de la clienta (arrepentimiento sobre "Rutas de los
+archivos", la ronda anterior que introdujo esta carpeta intermedia):
+
+> "Perdón pero me arrepentí de algo..! Quisiera que dentro de la ruta
+> 'Espacio Ramos Consultorios' estén todas las carpetas a la par de
+> 'Profesionales', es decir todo el contenido de 'Archivos varios'
+> bajarlo a ese nivel, y esa carpeta ('Archivos varios') eliminarla.
+> Habría que tomar las precauciones del caso que tomamos antes para el
+> primer ingreso y todo eso, para que también reconozca los archivos
+> que ya están cargados dentro del sistema."
+
+Estructura resultante (ver el docstring de `app/negocio/archivos_
+generados.py`): `{base}/{Espacio}/Propuesta|Disponibilidad|Oferta|
+Placas|Manual|Imagenes/.../Liquidaciones simuladas`, todas a la par de
+`Profesionales` — ya no hay ningún nivel "Archivos varios" en el medio.
+
+**Implementado con las mismas precauciones que "Rutas de los
+archivos"**: `_aplanar_archivos_varios(conn, base_espacio)` nueva —
+mueve cada subcarpeta de "Archivos varios" (con `_mover_contenido_
+carpeta`, resiliente a bloqueos de Windows y que de rebote actualiza
+`Imagen.RutaArchivo` de cualquier imagen ya cargada bajo esa carpeta) y
+borra "Archivos varios" al final si quedó vacía — si alguna subcarpeta
+sigue bloqueada, no impide que las demás se aplanen, y "Archivos
+varios" no se borra todavía (se reintenta sola en el próximo arranque).
+Se llama desde `migrar_estructura_espacio`, en cada arranque, DESPUÉS
+de mover "Archivos varios" entero dentro de "{Espacio}" — mismo
+criterio de "corre sola, sin tocar nada a mano" que toda migración de
+este módulo.
+
+Simplificaciones de rebote, ahora que el destino final vuelve a ser el
+mismo nivel que usaban las rondas más viejas (antes de que existiera
+"Archivos varios"): `carpeta_archivos_varios`/`carpeta_imagenes`/
+`carpeta_liquidaciones_simuladas` ya no necesitan ninguna migración
+PROPIA (`migrar_estructura_espacio` + `_aplanar_archivos_varios` ya
+corrieron para cuando se llaman) — se simplifican a un simple `mkdir`.
+`_migrar_carpeta_imagenes_al_nivel_viejo` (que movía "{Espacio}/
+Imagenes" suelta hacia "Archivos varios/Imagenes") se elimina por
+completo: su destino de siempre es ahora, literalmente, el mismo lugar
+que el origen que buscaba migrar, así que había quedado en un no-op.
+
+Tests actualizados: `tests/test_archivos_generados.py` (todas las
+rutas esperadas, sin "Archivos varios" en el medio; se sacan 3 tests
+que quedaron sin sentido con el cambio — probaban exactamente la
+migración hacia "Archivos varios" que ahora se revierte — y se suma
+`test_aplanar_archivos_varios_no_rompe_si_una_subcarpeta_no_se_mueve`,
+mismo criterio de resiliencia que el resto del módulo, acá para el
+propio paso de aplanado), `tests/test_catalogos.py`, `tests/test_
+avance_mes.py`, `tests/test_gui_oferta.py`, `tests/test_gui_
+liquidacion.py`, `tests/test_gui_imagenes.py`, `tests/test_gui_
+placas.py`, `tests/test_gui_archivos_varios.py`. pyflakes limpio en
+todos los archivos tocados. Suite completa: sin regresiones nuevas más
+allá de los 10 fallos ya documentados del sandbox/contenedor.
+
+Pendiente de confirmar con la clienta (preguntado, sin bug encontrado):
+"Observación aparte, creo que no me tomó antes el cambio de ruta del
+logo" — revisado el flujo completo de guardado de "Ruta del logo" en
+Configuración general (`_CampoRuta`, `_PanelCampos.actualizar`/
+`_guardar`): se guarda y se relee exactamente igual que cualquier otro
+campo de texto, sin ninguna lógica especial ni validación que pudiera
+bloquearlo en silencio — no se encontró ningún bug. La explicación más
+probable es simplemente no haber tocado "Guardar" después de elegir el
+archivo nuevo con el botón "Elegir". A confirmar con la clienta la
+próxima vez que lo intente.
+

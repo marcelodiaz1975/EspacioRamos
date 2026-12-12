@@ -727,3 +727,208 @@ CA" de más (`_actualizar_etiquetas_expensas_bancos`, `app/gui/
 pantallas/control_pagos.py`). Test actualizado: `test_etiquetas_
 expensas_y_saldos_bancarios_muestran_los_valores_de_saldos_expensas_y_
 bancos`.
+
+## Comprobantes de pago y Factura maestra (módulo extendido ME1 "Control de pagos")
+
+Pedido explícito de la clienta:
+
+> "Carpeta para comprobantes de pagos: que se puedan subir uno o varios
+> comprobantes de pago por período/concepto de Control de pagos, con
+> botones de Subir/Descargar/Eliminar comprobante de pago. Cuando se
+> sube el archivo al completar el proceso lo borra desde la carpeta
+> original desde donde se está levantando, y lo guarda donde
+> corresponde con el formato 'yyyy-mm - {Nombre} - {Afectación}'... se
+> puede subir mas de un comprobante en el caso de hacer algún pago
+> parcial, diferencia uno y otro con un número al final del nombre...
+> Descargar comprobante de pago... si hay mas de uno descarga todos los
+> que haya en ese período... Eliminar comprobante de pago... si hay mas
+> de uno elimina todos los que haya en ese período. Y además, vamos a
+> subir un único archivo que va a servir de referencia del servicio o
+> cargo que se está abonando (factura maestra), no hace falta guardar
+> todos, solo con una es suficiente. Puedo reemplazar archivos subidos
+> con alguno nuevo."
+
+Comprobantes de pago vive en `{base}/Módulo personal y familiar/
+Comprobantes de pagos/{yyyy}/{yyyy-mm}/`, una carpeta por Período (de
+`InstanciaControlPago`); Factura maestra en `{base}/Módulo personal y
+familiar/Factura maestra/`, UNA carpeta compartida por todos los
+conceptos (el archivo en sí se identifica por nombre, no por
+subcarpeta). Ninguno de los dos persiste nada en la base más allá del
+propio archivo en disco — "hay comprobante"/"hay factura maestra" se
+resuelve siempre escaneando la carpeta en el momento (por el nombre
+armado, nunca por un registro aparte), mismo criterio de "la carpeta es
+la fuente de verdad" que el resto de `app/negocio/archivos_generados.py`.
+Comprobante de pago admite varios archivos por período/concepto (el
+primero sin numerar, "(2)"/"(3)"/... para los pagos parciales — borrar
+el primero y subir uno nuevo lo vuelve a dejar sin numerar, sin ningún
+contador aparte); Factura maestra es un único archivo por concepto que
+se reemplaza al subir uno nuevo (se borra la anterior, sea la extensión
+que sea, antes de guardar la nueva).
+
+Las dos funciones de "lectura" (`listar_comprobantes_pago`/`ruta_
+factura_maestra`) nunca fallan ni crean ninguna carpeta de la nada —
+importante porque los diálogos de Control de pagos las llaman apenas
+se abren, así que tienen que funcionar igual de bien con la carpeta
+base todavía sin configurar (devuelven `[]`/`None`). Las de "escritura"
+(`subir_comprobante_pago`/`subir_factura_maestra`) sí requieren la
+carpeta base configurada (`ValueError` si no, atrapado y mostrado con
+`QMessageBox.warning` desde la GUI) — tiene sentido pedirla recién en
+ese momento, no antes.
+
+Las dos tienen un identificador textual (Nombre del concepto, más su
+Afectación en Comprobantes de pago) que en teoría no es único al 100%
+(dos conceptos pueden compartir Nombre — bug real ya documentado en
+`sincronizar_gasto_operativo`): Comprobantes de pago se arriesga a eso
+(dos conceptos con el mismo Nombre+Afectación comparten slot, caso
+extremo); Factura maestra lo evita sumando `IdConcepto` (estable y
+único) al nombre de archivo.
+
+GUI: los tres botones de Comprobante de pago van en `_DialogoEditarInstancia`
+(`app/gui/pantallas/control_pagos.py`, el diálogo de "Editar" de un
+registro puntual) — busca el concepto de esa instancia para resolver
+Nombre/Afectación. El botón de Factura maestra va en
+`_DialogoEditarConcepto` (sin botón de "Eliminar" aparte: solo hace
+falta "Subir", que ya reemplaza la anterior).
+
+Tests nuevos: `tests/test_archivos_generados.py` (negocio: numeración de
+parciales, no confundir conceptos con nombres parecidos, descargar
+copia sin borrar, dos conceptos con el mismo Nombre no comparten
+factura maestra, etc.) y `tests/test_gui_control_pagos.py` (los botones
+nuevos de los dos diálogos). pyflakes limpio en los cuatro archivos
+tocados.
+
+
+## Carga y control: el botón de factura maestra vive en "Editar concepto", no en "Editar registro"
+
+Pregunta explícita de la clienta:
+
+> "No encuentro el botón en el cuadro de diálogo para subir la factura
+> 'maestra' si es que quiero hacerlo de algún item en especial, avisame
+> si es porque no se implementó o no se entendió el tema."
+
+Confirmado contra el código (`app/gui/pantallas/control_pagos.py`): SÍ
+está implementado — "Factura maestra" es por CONCEPTO (no por
+período/registro puntual, ver el docstring de "Comprobantes de pago y
+Factura maestra" más arriba), así que su botón "Subir factura maestra"
+vive en `_DialogoEditarConcepto` (el diálogo que abre "Editar concepto
+seleccionado", columna de botones de la izquierda de "Carga y control")
+— NO en `_DialogoEditarInstancia` (el que abre "Editar registro" sobre
+una fila puntual de la tabla, que solo tiene los tres botones de
+"Comprobante de pago", por período). El malentendido más probable:
+buscarlo desde "Editar registro" en vez de "Editar concepto seleccionado".
+
+Ningún cambio de código — se le aclara a la clienta dónde está.
+
+
+## Control de pagos: "Disponible para afectación" (no cualquier Persona puede recibir una Afectación)
+
+Pedido explícito de la clienta:
+
+> "Veo que si agrego personas me las ofrece para asignarles afectación,
+> en realidad hasta ahora yo tengo a Marcelo y a Celeste como para
+> asignarle afectación de algo, a una persona que es un paciente de
+> Celeste obviamente no tendría que ofrecerme asignarle alguna
+> afectación de algo que corresponde a mi familia. Fijate como podríamos
+> salvar esto para que determinar a que personas solo se le puede dar
+> afectación, o bien a que personas no se les puede dar afectación."
+
+`PersonaFamilia.DisponibleParaAfectacion` (columna nueva, booleano,
+default apagado) — check nuevo "Disponible para afectación" en el
+catálogo "Personas" (`app/gui/pantallas/catalogos.py`, mecanismo 100%
+genérico ya existente, sin clase nueva). `_opciones_persona_familia`
+(`app/gui/pantallas/control_pagos.py`, arma el combo de "Persona" al
+elegir Afectación "Persona" en un Concepto) filtra a solo las marcadas
+— cualquier otra (un paciente de Celeste, una obra social, etc.) deja
+de ofrecerse.
+
+Migración nueva `_marcar_personas_ya_afectadas_como_disponibles`
+(`app/db/migraciones.py`) prende el check para cualquier
+`PersonaFamilia` que YA tenga un `ConceptoControlPago` con
+`TipoAfectacion='Persona'` apuntándole — sin esto, una base ya en uso
+(ej. Marcelo/Celeste con conceptos reales ya cargados) perdería esas
+Afectaciones del combo. Confirmado contra la base real de la clienta:
+Marcelo/Celeste (únicos con conceptos reales) quedan disponibles;
+"Noelia Vanesa Bagnato" (paciente de Celeste, sin ningún concepto)
+queda afuera — exactamente el comportamiento pedido, sin necesidad de
+que la clienta tenga que tildar nada a mano después de actualizar.
+
+Tests nuevos: `tests/test_catalogos.py`
+(`test_personas_tiene_el_campo_disponible_para_afectacion_destildado_
+por_defecto`); `tests/test_gui_control_pagos.py`
+(`test_opciones_persona_familia_excluye_las_no_disponibles_para_
+afectacion`); `tests/test_migraciones.py` (`test_aplicar_migraciones_
+marca_disponible_para_afectacion_a_personas_ya_usadas`, el caso real
+Marcelo/Celeste/Noelia). pyflakes limpio en los cuatro archivos
+tocados (`app/db/schema.sql`, `app/db/migraciones.py`, `app/gui/
+pantallas/catalogos.py`, `app/gui/pantallas/control_pagos.py`) + los
+tres archivos de test.
+
+
+## Control de pagos: "sin cargar" entre verdes y grises
+
+Pedidos explícitos de la clienta, dos pantallas distintas:
+
+> "Formulario 'Control de pagos' - Solapa 'Carga y control': Los items
+> sin cargar, en blanco, queden entre los verdes y los grises, que
+> vayan quedando arriba los que ya están cargados, en este orden,
+> violeta, rojo, amarillo, verde."
+
+`_PanelCargaControl._clave_orden_instancia` (`app/gui/pantallas/
+control_pagos.py`) tenía el grupo "sin cargar" (Pendiente sin
+Vencimiento/Importe) en el índice 0 (arriba de TODO, incluso de
+Violeta) — pasa al índice 1 (entre el grupo "con vencimiento cargado",
+que ya ordena solo en la secuencia violeta→rojo→amarillo→verde por
+Vencimiento ascendente, y el grupo "Abonado/Archivado" en gris, índice
+2, sin cambios). Ningún cambio en `_color_fila` (sigue devolviendo
+`None`/blanco para este caso) — solo el orden.
+
+Pedido, en el mismo mensaje, sobre "Reservas regulares" (el check
+"Ver historial completo" se reubica al lado del combo de
+Visualización) — ver `docs/historial/reservas.md`.
+
+Tests nuevos: `tests/test_gui_control_pagos.py`
+(`test_sin_cargar_queda_entre_verdes_y_grises`, caso con los cinco
+niveles — rojo/amarillo/verde/sin cargar/gris — confirmando el orden
+completo). pyflakes limpio en `app/gui/pantallas/control_pagos.py`.
+
+
+## Control de pagos: foco por "Subir comprobante de pago" + anillo de foco visible en "Aceptar"
+**Control de pagos: foco por "Subir comprobante de pago" + anillo de
+foco visible en "Aceptar".** `_DialogoEditarInstancia` suma `self.
+boton_subir_comprobante` a la cadena de foco (entre "N° transacción" y
+Estado/Aceptar) — "Descargar"/"Eliminar comprobante" quedan afuera
+(pedido puntual solo de "Subir", y esos dos arrancan deshabilitados
+sin ningún comprobante cargado).
+
+Investigado por qué el botón "OK" no mostraba ningún indicador de
+foco, a pesar de que `QPushButton:focus { outline: ... }` (ya probado
+y en uso en todo el sistema, "Indicador de foco en botones") existe
+desde hace varias rondas: confirmado con capturas reales (offscreen,
+muestreo de píxeles) que un `QPushButton` SIN ningún objectName propio
+— como el Aceptar/Cancelar que entrega `QDialogButtonBox` de fábrica —
+queda pintado por el estilo NATIVO de la plataforma en vez de por QSS,
+y en ese camino Qt no llega a pintar el `outline` de foco, sin importar
+si el diálogo tiene su propia hoja de estilos o la hereda de un padre.
+Confirmado también que alcanza con que la regla del objectName fije
+cualquier propiedad de fondo/borde (no hace falta cambiar el color de
+fondo) para que Qt pase a pintarlo por QSS y el `outline` ya existente
+se pinte. Regla nueva en `estilos.py`, `QPushButton#botonDialogoEstandar
+{ border: 1px solid #000000; border-radius: 4px; }` — mismo borde
+negro fino de siempre, sin tocar fondo/padding (a diferencia de pasar
+el botón a `botonPrimario`/`botonSecundario`, que además le pondría
+color) — pensada para reusarse en cualquier otro diálogo que necesite
+este mismo arreglo; por ahora sumada solo al diálogo puntual que lo
+pidió la clienta (`_DialogoEditarInstancia`), mismo criterio de "caso
+por caso" del resto de los cambios de estilo.
+
+Tests nuevos: `tests/test_gui_control_pagos.py` (2: el foco pasa por
+"Subir comprobante de pago" antes de "Aceptar"; Aceptar/Cancelar tienen
+el objectName `botonDialogoEstandar`); `tests/test_gui_estilos.py` (1,
+confirma con captura real + muestreo de píxeles que el anillo se pinta
+para este objectName dentro de un `QDialog` — sin la regla nueva, este
+mismo test falla). pyflakes limpio en los tres archivos tocados
+(`app/gui/estilos.py`, `app/gui/pantallas/control_pagos.py`, los dos
+archivos de test). Suite de `test_gui_control_pagos.py`/`test_gui_
+estilos.py`/`test_control_pagos.py`/`test_gui_widget_foco.py`: 125
+passed.
+
