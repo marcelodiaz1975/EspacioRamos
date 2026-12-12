@@ -36,10 +36,12 @@ from app.negocio.feriados import porcentaje_efectivo_fecha_especial
 from app.negocio.aumentos import cantidad_liquidaciones_a_regenerar
 from app.negocio.condiciones_normas import reordenar_al_guardar as reordenar_condiciones_al_guardar
 from app.negocio.detalles_complementarios import reordenar_al_guardar as reordenar_detalles_al_guardar
+from app.negocio.licencias import recalcular_licencias_consultorio
 from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista, reordenar_al_guardar
 from app.negocio.oferta_busqueda import TAMANOS_CONSULTORIO
 from app.negocio.profesionales import normalizar_cuit
+from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 from app.negocio.vacaciones import recalcular_vacaciones_consultorio
 from app.negocio.validaciones import FORMATO_CUIT, es_cuit_valido
 from app.pdf.estilos import clave_orden_unidad
@@ -281,19 +283,36 @@ def _al_actualizar_consultorio(conn: sqlite3.Connection, registro_anterior, valo
 
     Aclaración explícita de la clienta sobre Vacaciones ("no se tiene
     que congelar el valor ya que puede haber cambios en los valores de
-    los consultorios"): si "Valor hora regular actual" cambia desde
-    ACÁ (edición directa del catálogo, no un aumento — ver
+    los consultorios"), extendida después a "todo lo que hoy por hoy
+    congele un valor para el futuro... vacación, licencia, hora
+    aislada, etc": si "Valor hora regular actual" cambia desde ACÁ
+    (edición directa del catálogo, no un aumento — ver
     `app.negocio.aumentos.confirmar_aumento` para el otro camino que
-    puede cambiar este mismo valor), cualquier vacación agendada de un
-    profesional con reserva en este consultorio tiene que recalcularse
-    con el valor nuevo, mismo criterio exacto que ya existía para "se
-    modifica la reserva regular" (`recalcular_vacaciones_profesional`)."""
+    puede cambiar este mismo valor), cualquier vacación/licencia
+    agendada de un profesional con reserva en este consultorio tiene
+    que recalcularse con el valor nuevo, mismo criterio exacto que ya
+    existía para "se modifica la reserva regular"
+    (`recalcular_vacaciones_profesional`/`recalcular_licencias_
+    profesional`). Mismo gap para "Valor hora aislada actual": antes
+    solo se actualizaba la tarifa congelada de una aislada agendada
+    (`ReservaAislada.ValorHoraAlMomentoDeLaReserva`) si el cambio venía
+    de un aumento — una edición directa acá nunca las tocaba. Se trata
+    como "un aumento que rige desde el período actual en adelante"
+    (`periodo_actual`, no hay ningún período propio en una edición de
+    catálogo)."""
     nombre_anterior = _nombre_carpeta_consultorio_de_registro(conn, registro_anterior)
     if nombre_anterior is not None:
         renombrar_carpeta_imagenes_consultorio(conn, registro_anterior["IdConsultorio"], nombre_anterior)
-    valor_nuevo = valores_nuevos.get("ValorHoraRegularActual")
-    if valor_nuevo is not None and valor_nuevo != registro_anterior["ValorHoraRegularActual"]:
+    valor_regular_nuevo = valores_nuevos.get("ValorHoraRegularActual")
+    if valor_regular_nuevo is not None and valor_regular_nuevo != registro_anterior["ValorHoraRegularActual"]:
         recalcular_vacaciones_consultorio(conn, registro_anterior["IdConsultorio"])
+        recalcular_licencias_consultorio(conn, registro_anterior["IdConsultorio"])
+    valor_aislada_nuevo = valores_nuevos.get("ValorHoraAisladaActual")
+    if valor_aislada_nuevo is not None and valor_aislada_nuevo != registro_anterior["ValorHoraAisladaActual"]:
+        recalcular_valor_aisladas_agendadas(
+            conn, id_consultorio=registro_anterior["IdConsultorio"], periodo=periodo_actual(conn),
+            valor_hora_aislada=valor_aislada_nuevo,
+        )
 
 
 def pantalla_consultorios(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:

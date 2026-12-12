@@ -18,6 +18,7 @@ from app.negocio.facturacion_mensual import (
     facturar,
     fila_facturacion_manual,
     generar_instancias_facturacion,
+    importe_sin_formato,
     invalidar_y_acumular_total_cf,
     listar_facturacion,
     nivel_color_facturas_para_emitir,
@@ -85,6 +86,21 @@ def test_cuit_sin_guiones_quita_guiones_y_espacios():
 
 def test_cuit_sin_guiones_sin_valor_devuelve_vacio():
     assert cuit_sin_guiones(None) == ""
+
+
+# ------------------------------------------------------------------------- importe_sin_formato
+
+def test_importe_sin_formato_quita_signo_de_moneda_y_separador_de_miles():
+    """Pedido explícito de la clienta sobre el botón "Importe" de
+    "Facturas para emitir": "me copia el importe en números, sin signo
+    de moneda ni separadores de miles" — conserva la "," decimal, mismo
+    criterio argentino de `formatear_moneda` usado en todo el sistema."""
+    assert importe_sin_formato(150000) == "150000,00"
+    assert importe_sin_formato(1234567.5) == "1234567,50"
+
+
+def test_importe_sin_formato_sin_valor_devuelve_cero():
+    assert importe_sin_formato(None) == "0,00"
 
 
 # --------------------------------------------------------------- generar_instancias_facturacion

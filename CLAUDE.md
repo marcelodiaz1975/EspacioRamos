@@ -5328,3 +5328,172 @@ agendadas`). pyflakes limpio en los tres archivos de `app/` tocados
 pantallas/catalogos.py`) + los tres archivos de test. Suite de
 `test_vacaciones.py`/`test_aumentos.py`/`test_gui_aumentos.py`/`test_
 catalogos.py`/`test_gui_novedades.py`/`test_reservas.py`: 423 passed.
+
+## Licencias/Aisladas: mismo criterio de "no congelar" que Vacaciones + Facturas para emitir (Acumular/Importe/F5) + foco visible en "Aceptar" de Control de pagos
+
+Respuesta de la clienta sobre el gap pendiente de la ronda anterior
+(Licencias sin ningún recálculo, ni siquiera por cambio de reserva):
+
+> "Si, hace lo mismo para licencias y para todo lo que hoy por hoy
+> congele un valor para el futuro. Lo que siempre cuenta es el valor
+> al momento del evento, ya sea vacación, licencia, hora aisalada,
+> etc.
+>
+> Formulario 'Facturación mensual' - Solapa 'Facturas para emitir'
+> * Conforme con el cambio a doble alto de las filas, está mucho mas
+>   legible
+> * Redistribuímos un poco los botones y cerramos la tarea.
+> * La etiqueta del botón 'X' cambiala a 'Acumular'
+> * Abajo del botón 'Concepto' agregame uno que diga 'Importe' con el
+>   símbolo de copiar también adelante como en los otros botones. Al
+>   presionar ahi me copia el importe en números, sin signo de moneda
+>   ni separadores de miles"
+
+Seguido, en el mismo hilo: "Agregame a las tareas, a presionar F5 en
+'Facturas para emitir' que esté seleccionado el período anterior, no
+el actual."
+
+Y, sobre "Carga y control" (Control de pagos): "que el foco de N°
+Transacción pase por el botón 'Subir comprobante de pago' antes de
+llegar al botón 'Aceptar', y que cuando esté en el botón 'Aceptar' se
+visualice de alguna manera que está haciendo foco en él."
+
+**Licencias: recálculo completo, mismo patrón que Vacaciones.**
+Investigado antes de escribir código: exactamente tres columnas del
+esquema representan "un valor congelado para un evento futuro" —
+`ReservaAislada.ValorHoraAlMomentoDeLaReserva`, `Vacacion.
+ValorSemanalAlMomentoDelRegistro`, `Licencia.ValorSemanalAlMomentoDel
+Registro` (más el propio `ValorBonificado` de cada una) — y tres
+caminos distintos pueden cambiar el valor hora de un consultorio
+(modificar una reserva regular, un aumento, o editar el catálogo
+"Consultorios" directo). `app/negocio/licencias.py` se reescribe:
+`simular_licencia(conn, *, id_profesional, id_tipo_licencia,
+fecha_desde, fecha_hasta, porcentaje_bonificacion=None,
+fecha_referencia_horas=None)` nueva (`SimulacionLicencia`, dataclass)
+extrae TODO el cálculo que antes vivía inline en `crear_licencia`
+(validación de tipo/duración máxima, `horas_semanales_vigentes`/
+`obtener_porcentaje_descuento`/`calcular_valor_semanal_regular` —
+ahora contra `fecha_referencia_horas`, no siempre "hoy") —
+`crear_licencia` pasa a ser un wrapper fino sobre esta función que
+persiste el resultado. `recalcular_licencia(conn, id_licencia)` nueva
+vuelve a simular con `fecha_referencia_horas=licencia["FechaDesde"]` y
+actualiza solo `ValorSemanalAlMomentoDelRegistro`/`ValorBonificado`,
+sin tocar fechas/porcentaje. `recalcular_licencias_profesional(conn,
+id_profesional)` recalcula toda Licencia "agendada" (`FechaHasta >=
+fecha_actual(conn)`) de ese profesional — a diferencia de Vacaciones,
+Licencias NO tiene cupo anual, así que no hace falta ningún orden
+cronológico ni exclusión de la propia fila al recalcular (docstring
+propio del módulo ya lo aclaraba: "A diferencia de vacaciones no hay
+cupo anual"). `recalcular_licencias_consultorio(conn, id_consultorio)`
+reusa el helper nuevo compartido `ids_profesional_con_reserva_en_
+consultorio(conn, id_consultorio)` (`app/negocio/valores.py`,
+factorizado de la SQL que antes vivía duplicada inline en
+`vacaciones.recalcular_vacaciones_consultorio`, ahora reusada por los
+dos módulos).
+
+Los tres puntos de enganche, mismo patrón que ya tenía Vacaciones:
+`reservas.py::_modificar_seleccionada` (al lado de `recalcular_
+vacaciones_profesional`, ahora también `recalcular_licencias_
+profesional`); `aumentos.confirmar_aumento` (al lado de `recalcular_
+vacaciones_consultorio`, ahora también `recalcular_licencias_
+consultorio`); `catalogos._al_actualizar_consultorio` (mismo chequeo
+"¿`ValorHoraRegularActual` cambió de verdad?" ya usado para
+Vacaciones, ahora dispara los dos recálculos).
+
+**Aisladas: mismo gap, para la edición directa del catálogo.**
+`recalcular_valor_aisladas_agendadas` (`app/negocio/reservas.py`) ya
+existía — pero solo se llamaba desde `confirmar_aumento`, nunca desde
+una edición DIRECTA de "Valor hora aislada actual" en el catálogo
+"Consultorios". `_al_actualizar_consultorio` suma el mismo chequeo
+("¿`ValorHoraAisladaActual` cambió de verdad?") y llama a esa función
+tratando la edición como "un aumento que rige desde el período actual
+en adelante" (`periodo_actual(conn)` — una edición de catálogo no
+tiene ningún período propio).
+
+Tests nuevos: `tests/test_licencias.py` (17 en total, 5 nuevos:
+`recalcular_licencia` tras modificar la reserva, `recalcular_
+licencias_profesional` solo toca las agendadas, `recalcular_licencias_
+consultorio` en sus dos casos — refleja el valor nuevo/no toca otro
+consultorio); `tests/test_catalogos.py` (2 nuevos:
+`test_editar_valor_hora_regular_consultorio_recalcula_licencias_
+agendadas`, `test_editar_valor_hora_aislada_consultorio_actualiza_
+tarifa_congelada_de_aisladas_agendadas`). pyflakes limpio en los seis
+archivos de `app/` tocados (`app/negocio/valores.py`, `vacaciones.py`,
+`licencias.py`, `app/gui/pantallas/reservas.py`, `app/negocio/
+aumentos.py`, `app/gui/pantallas/catalogos.py`) + los dos archivos de
+test. Suite de `test_licencias.py`/`test_catalogos.py`/`test_
+vacaciones.py`/`test_aumentos.py`/`test_reservas.py`: 156 passed.
+
+**Facturas para emitir: botón "X" → "Acumular" + botón "Importe".**
+Solo cambia el texto visible del botón que invalida/acumula (`_boton(
+"Acumular", ...)` en vez de `"X"` — el método `_invalidar` y toda la
+lógica de "Total para CF" quedan intactos). `importe_sin_formato
+(importe)` nueva (`app/negocio/facturacion_mensual.py`) reusa
+`formatear_moneda` y le saca el signo de moneda y el separador de
+miles (`.replace("$ ", "").replace(".", "")`), conservando la "," 
+decimal — mismo criterio argentino de todo el sistema. Botón nuevo
+"📋 Importe" debajo de "📋 Concepto" (cuarta columna de botones pasa a
+tener dos, como las otras tres), deshabilitado si `fila.importe is
+None` (una fila automática no tiene Importe propio) — mismo criterio
+que "Concepto".
+
+**F5 en "Facturas para emitir": período anterior, no actual.**
+`_PanelListadoPorPeriodo.reiniciar()` pasa de `setCurrentIndex(0)` a
+`setCurrentIndex(1)` — mismo índice que el default de `__init__` desde
+la ronda de "default período anterior". Revierte, solo para esta
+solapa, el criterio general "F5 siempre resetea a 0" que regía antes
+acá — pedido explícito y puntual de la clienta.
+
+Tests nuevos/actualizados: `tests/test_facturacion_mensual.py` (2:
+`importe_sin_formato` en sus dos casos); `tests/test_gui_
+facturacion_mensual.py` (2 nuevos — botón "Acumular"/"Importe" en el
+orden esperado, "Importe" copia sin signo/separador de miles,
+deshabilitado para una fila automática —, más 2 tests existentes
+actualizados al nuevo default de F5: `test_reiniciar_vuelve_el_
+filtro_a_anterior_y_todos` —antes "...actual_y_todos"— y `test_f5_en_
+facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla` —datos
+movidos a período anterior, coincidiendo con el nuevo default—).
+pyflakes limpio en los dos archivos de `app/` tocados (`app/negocio/
+facturacion_mensual.py`, `app/gui/pantallas/facturacion_mensual.py`) +
+los dos archivos de test. Suite de `test_gui_facturacion_mensual.py`:
+108 passed; suites relacionadas (Myrian Castro/Inquilinos/IT Expert):
+62 passed.
+
+**Control de pagos: foco por "Subir comprobante de pago" + anillo de
+foco visible en "Aceptar".** `_DialogoEditarInstancia` suma `self.
+boton_subir_comprobante` a la cadena de foco (entre "N° transacción" y
+Estado/Aceptar) — "Descargar"/"Eliminar comprobante" quedan afuera
+(pedido puntual solo de "Subir", y esos dos arrancan deshabilitados
+sin ningún comprobante cargado).
+
+Investigado por qué el botón "OK" no mostraba ningún indicador de
+foco, a pesar de que `QPushButton:focus { outline: ... }` (ya probado
+y en uso en todo el sistema, "Indicador de foco en botones") existe
+desde hace varias rondas: confirmado con capturas reales (offscreen,
+muestreo de píxeles) que un `QPushButton` SIN ningún objectName propio
+— como el Aceptar/Cancelar que entrega `QDialogButtonBox` de fábrica —
+queda pintado por el estilo NATIVO de la plataforma en vez de por QSS,
+y en ese camino Qt no llega a pintar el `outline` de foco, sin importar
+si el diálogo tiene su propia hoja de estilos o la hereda de un padre.
+Confirmado también que alcanza con que la regla del objectName fije
+cualquier propiedad de fondo/borde (no hace falta cambiar el color de
+fondo) para que Qt pase a pintarlo por QSS y el `outline` ya existente
+se pinte. Regla nueva en `estilos.py`, `QPushButton#botonDialogoEstandar
+{ border: 1px solid #000000; border-radius: 4px; }` — mismo borde
+negro fino de siempre, sin tocar fondo/padding (a diferencia de pasar
+el botón a `botonPrimario`/`botonSecundario`, que además le pondría
+color) — pensada para reusarse en cualquier otro diálogo que necesite
+este mismo arreglo; por ahora sumada solo al diálogo puntual que lo
+pidió la clienta (`_DialogoEditarInstancia`), mismo criterio de "caso
+por caso" del resto de los cambios de estilo.
+
+Tests nuevos: `tests/test_gui_control_pagos.py` (2: el foco pasa por
+"Subir comprobante de pago" antes de "Aceptar"; Aceptar/Cancelar tienen
+el objectName `botonDialogoEstandar`); `tests/test_gui_estilos.py` (1,
+confirma con captura real + muestreo de píxeles que el anillo se pinta
+para este objectName dentro de un `QDialog` — sin la regla nueva, este
+mismo test falla). pyflakes limpio en los tres archivos tocados
+(`app/gui/estilos.py`, `app/gui/pantallas/control_pagos.py`, los dos
+archivos de test). Suite de `test_gui_control_pagos.py`/`test_gui_
+estilos.py`/`test_control_pagos.py`/`test_gui_widget_foco.py`: 125
+passed.

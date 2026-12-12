@@ -4,8 +4,14 @@ import pytest
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
-from app.negocio.licencias import cancelar_licencia, crear_licencia
-from app.negocio.reservas import crear_reserva_aislada
+from app.negocio.licencias import (
+    cancelar_licencia,
+    crear_licencia,
+    recalcular_licencia,
+    recalcular_licencias_consultorio,
+    recalcular_licencias_profesional,
+)
+from app.negocio.reservas import crear_reserva_aislada, modificar_reserva_regular
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
 
@@ -238,3 +244,103 @@ def test_cancelar_licencia_bloqueada_por_aislada_ya_asignada(conn, profesional_c
     with pytest.raises(ValueError):
         cancelar_licencia(conn, id_licencia)
     assert obtener_repositorio(conn, "Licencia").obtener(id_licencia) is not None
+
+
+def test_recalcular_licencia_refleja_la_reserva_modificada_despues_de_registrarla(conn, profesional_con_reserva):
+    """Aclaración explícita de la clienta: "hacé lo mismo para
+    licencias... Lo que siempre cuenta es el valor al momento del
+    evento" — mismo criterio ya establecido para Vacaciones ("si luego
+    ese profesional me modifica la reserva, el sistema debe rehacer el
+    cálculo... en base a la reserva vigente al período de la
+    licencia")."""
+    id_tipo = _id_tipo(conn, "Licencia médica")
+    id_licencia, _ = crear_licencia(
+        conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+        fecha_desde="2027-01-04", fecha_hasta="2027-01-04",  # lunes
+    )
+    licencia_antes = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+
+    reserva = obtener_repositorio(conn, "ReservaRegular").listar(IdProfesional=profesional_con_reserva)[0]
+    modificar_reserva_regular(
+        conn, reserva["IdReservaRegular"], hora_inicio=10, hora_fin=10 + HORAS_SEMANA + 2,
+        vigencia_inicio="2026-01-01", vigencia_fin=None,
+    )
+
+    recalcular_licencia(conn, id_licencia)
+    licencia_despues = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+    assert licencia_despues["ValorBonificado"] > licencia_antes["ValorBonificado"]
+
+
+def test_recalcular_licencias_profesional_solo_toca_las_que_no_terminaron(conn, profesional_con_reserva):
+    id_tipo = _id_tipo(conn, "Licencia médica")
+    id_pasada, _ = crear_licencia(
+        conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+        fecha_desde="2026-01-05", fecha_hasta="2026-01-05",
+    )
+    id_futura, _ = crear_licencia(
+        conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+        fecha_desde="2027-01-04", fecha_hasta="2027-01-04",
+    )
+    pasada_antes = obtener_repositorio(conn, "Licencia").obtener(id_pasada)
+    futura_antes = obtener_repositorio(conn, "Licencia").obtener(id_futura)
+
+    reserva = obtener_repositorio(conn, "ReservaRegular").listar(IdProfesional=profesional_con_reserva)[0]
+    modificar_reserva_regular(
+        conn, reserva["IdReservaRegular"], hora_inicio=10, hora_fin=10 + HORAS_SEMANA + 2,
+        vigencia_inicio="2026-01-01", vigencia_fin=None,
+    )
+
+    cantidad = recalcular_licencias_profesional(conn, profesional_con_reserva)
+
+    pasada_despues = obtener_repositorio(conn, "Licencia").obtener(id_pasada)
+    futura_despues = obtener_repositorio(conn, "Licencia").obtener(id_futura)
+    assert cantidad == 1
+    assert pasada_despues["ValorBonificado"] == pytest.approx(pasada_antes["ValorBonificado"])
+    assert futura_despues["ValorBonificado"] > futura_antes["ValorBonificado"]
+
+
+def test_recalcular_licencias_consultorio_refleja_el_valor_hora_nuevo(conn, profesional_con_reserva):
+    """Aclaración explícita de la clienta: el valor "al momento del
+    evento" tampoco se tiene que congelar cuando lo que cambia es el
+    valor del consultorio (un aumento, o una edición directa del
+    catálogo) — mismo criterio exacto ya resuelto para Vacaciones."""
+    id_consultorio = _id_consultorio_de(conn, profesional_con_reserva)
+    id_tipo = _id_tipo(conn, "Licencia médica")
+    id_licencia, _ = crear_licencia(
+        conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+        fecha_desde="2027-01-04", fecha_hasta="2027-01-04",
+    )
+    licencia_antes = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+
+    obtener_repositorio(conn, "Consultorio").actualizar(id_consultorio, ValorHoraRegularActual=VALOR_HORA * 2)
+    cantidad = recalcular_licencias_consultorio(conn, id_consultorio)
+
+    licencia_despues = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+    assert cantidad == 1
+    assert licencia_despues["ValorBonificado"] == pytest.approx(licencia_antes["ValorBonificado"] * 2)
+
+
+def test_recalcular_licencias_consultorio_no_toca_profesionales_de_otro_consultorio(conn, profesional_con_reserva):
+    id_consultorio = _id_consultorio_de(conn, profesional_con_reserva)
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Otro edificio")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1")
+    otro_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=2, ValorHoraRegularActual=VALOR_HORA,
+    )
+    id_prof_otro = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Otro")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof_otro, IdConsultorio=otro_consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=10 + HORAS_SEMANA, VigenciaInicio="2026-01-01",
+    )
+    id_tipo = _id_tipo(conn, "Licencia médica")
+    id_licencia, _ = crear_licencia(
+        conn, id_profesional=id_prof_otro, id_tipo_licencia=id_tipo,
+        fecha_desde="2027-01-04", fecha_hasta="2027-01-04",
+    )
+    licencia_antes = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+
+    cantidad = recalcular_licencias_consultorio(conn, id_consultorio)
+
+    licencia_despues = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+    assert cantidad == 0
+    assert licencia_despues["ValorBonificado"] == pytest.approx(licencia_antes["ValorBonificado"])

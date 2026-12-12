@@ -1,5 +1,5 @@
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QCheckBox, QComboBox, QPushButton, QRadioButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QPushButton, QRadioButton, QVBoxLayout, QWidget
 
 from app.gui.estilos import COLOR_FOCO, hoja_estilos, paleta
 
@@ -172,6 +172,40 @@ def test_boton_primario_muestra_el_anillo_de_foco_al_recibir_foco_real(qtbot):
 
     objetivo = tuple(int(COLOR_FOCO[i : i + 2], 16) for i in (1, 3, 5))
     imagen = ventana.grab().toImage()
+    geometria = boton.geometry()
+    hay_anillo = any(
+        abs(imagen.pixelColor(x, y).red() - objetivo[0]) < 25
+        and abs(imagen.pixelColor(x, y).green() - objetivo[1]) < 25
+        and abs(imagen.pixelColor(x, y).blue() - objetivo[2]) < 25
+        for x in range(geometria.x(), geometria.x() + geometria.width())
+        for y in range(geometria.y(), geometria.y() + geometria.height())
+    )
+    assert hay_anillo
+
+
+def test_boton_dialogo_estandar_muestra_el_anillo_de_foco_al_recibir_foco_real(qtbot):
+    """Pedido explícito de la clienta sobre "Control de pagos": "que
+    cuando esté en el botón 'Aceptar' se visualice de alguna manera que
+    está haciendo foco en él" — el Aceptar/Cancelar de fábrica de
+    `QDialogButtonBox` NO muestra el anillo de foco de arriba (sin
+    objectName propio, Qt lo pinta con el estilo nativo de la
+    plataforma, no por QSS) — confirmado con una captura real antes de
+    escribir el fix: sin `botonDialogoEstandar`, este mismo test falla.
+    Con el objectName (border fino, sin cambiar fondo/padding), Qt pasa
+    a pintarlo por QSS y el `outline` ya existente se pinta."""
+    dialogo = QDialog()
+    dialogo.setStyleSheet(hoja_estilos(False))
+    boton = QPushButton("Aceptar")
+    boton.setObjectName("botonDialogoEstandar")
+    QVBoxLayout(dialogo).addWidget(boton)
+    qtbot.addWidget(dialogo)
+    dialogo.show()
+    qtbot.waitExposed(dialogo)
+    boton.setFocus()
+    qtbot.waitUntil(lambda: boton.hasFocus())
+
+    objetivo = tuple(int(COLOR_FOCO[i : i + 2], 16) for i in (1, 3, 5))
+    imagen = dialogo.grab().toImage()
     geometria = boton.geometry()
     hay_anillo = any(
         abs(imagen.pixelColor(x, y).red() - objetivo[0]) < 25

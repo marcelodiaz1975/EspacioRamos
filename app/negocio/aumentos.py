@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 
 from app.negocio.dias import fecha_actual, periodo_actual
 from app.negocio.estadisticas import generar_snapshot_operacion_importante
+from app.negocio.licencias import recalcular_licencias_consultorio
 from app.negocio.liquidaciones import LiquidacionCeroError, emitir_liquidacion
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
 from app.negocio.vacaciones import recalcular_vacaciones_consultorio
@@ -296,8 +297,11 @@ def confirmar_aumento(
         # valores de los consultorios") — mismo criterio que la línea de
         # arriba para aisladas agendadas, acá para vacaciones agendadas
         # de cualquier profesional con una reserva regular en este
-        # consultorio (ver `recalcular_vacaciones_consultorio`).
+        # consultorio (ver `recalcular_vacaciones_consultorio`). Ronda
+        # posterior ("todo lo que hoy por hoy congele un valor para el
+        # futuro"): mismo criterio exacto para Licencias.
         recalcular_vacaciones_consultorio(conn, fila.id_consultorio)
+        recalcular_licencias_consultorio(conn, fila.id_consultorio)
 
     esquema_nuevos_ids = None
     esquema_anteriores_ids = None

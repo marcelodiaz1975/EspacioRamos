@@ -206,6 +206,29 @@ QPushButton#botonSecundario {{
 QPushButton#botonSecundario:hover:!disabled {{ background-color: #A6D6EF; }}
 QPushButton#botonSecundario:disabled {{ background-color: #DDDDDD; color: #9A9A9A; }}
 
+/* Pedido explícito de la clienta sobre "Control de pagos" (diálogo
+"Editar" de "Carga y control"): "que cuando esté en el botón 'Aceptar'
+se visualice de alguna manera que está haciendo foco en él." Investigado
+por qué el `QPushButton:focus` de más abajo (ya probado y en uso en todo
+el sistema) no alcanzaba para ESTE botón en particular: un `QPushButton`
+"liso" (el Aceptar/Cancelar que entrega `QDialogButtonBox` de fábrica,
+sin ningún objectName ni regla de fondo/borde propia) queda pintado por
+el estilo NATIVO de la plataforma, no por QSS — y en ese camino, Qt no
+pinta el `outline` de foco aunque la regla exista en la hoja (confirmado
+con una captura real: un botón con `botonPrimario`/`botonSecundario` SÍ
+lo muestra, uno sin ningún objectName NO, sin importar si el foco se
+gana por Tab o a mano). Alcanza con que la regla de ESTE objectName fije
+cualquier propiedad de fondo/borde (acá, igual que el resto del sistema,
+el borde negro fino de siempre) para que Qt pase a pintar el botón por
+QSS — recién ahí el `outline` de abajo se pinta. Pensado para el botón
+Aceptar/Cancelar de un diálogo CUALQUIERA que necesite este mismo
+arreglo (no cambia nada más del aspecto, a diferencia de pasarlo a
+`botonPrimario`/`botonSecundario`, que además le pondría un fondo de
+color) — por ahora sumado solo al diálogo puntual que lo pidió la
+clienta (`_DialogoEditarInstancia`, Control de pagos), mismo criterio de
+"caso por caso" del resto de los cambios de estilo. */
+QPushButton#botonDialogoEstandar {{ border: 1px solid #000000; border-radius: 4px; }}
+
 QFrame#tarjetaAlerta {{
     background-color: {t['superficie']}; border: 1px solid {t['borde']}; border-radius: 4px;
 }}

@@ -60,6 +60,7 @@ from app.negocio.ausencias import crear_ausencia
 from app.negocio.dias import DIAS_SEMANA, fecha_a_dia_semana, fecha_actual, periodo_actual, primer_dia_mes, sumar_meses
 from app.negocio.estadisticas import regenerar_snapshot_si_corresponde
 from app.negocio.formato import formatear_moneda, parsear_moneda
+from app.negocio.licencias import recalcular_licencias_profesional
 from app.negocio.lista_espera import GrupoCobertura, marcar_resuelto
 from app.negocio.liquidaciones import calcular_liquidacion, id_profesional_liquidable, regenerar_si_corresponde
 from app.negocio.llaves import llaves_faltantes_para_reserva
@@ -2286,8 +2287,11 @@ class _PanelReservasRegulares(QWidget):
         # vacaciones agendadas (ValorBonificado/etc. congelados contra
         # la reserva regular vigente al registrarlas), modificar esa
         # reserva después las deja desactualizadas — se recalculan
-        # contra la reserva vigente a su propio período.
+        # contra la reserva vigente a su propio período. Ronda
+        # posterior ("todo lo que hoy por hoy congele un valor para el
+        # futuro"): mismo criterio exacto para Licencias.
         recalcular_vacaciones_profesional(self.conn, reserva["IdProfesional"])
+        recalcular_licencias_profesional(self.conn, reserva["IdProfesional"])
         self.conn.commit()
         if advertencias:
             QMessageBox.information(

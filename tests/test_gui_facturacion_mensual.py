@@ -1574,6 +1574,38 @@ def test_boton_concepto_copia_el_texto_resuelto_de_la_fila_automatica(qtbot, con
     assert QGuiApplication.clipboard().text() == f"Servicios profesionales período {mes}-{anio}"
 
 
+def test_boton_importe_copia_el_numero_sin_signo_de_moneda_ni_separador_de_miles(qtbot, conn):
+    """Pedido explícito de la clienta: "Abajo del botón 'Concepto'
+    agregame uno que diga 'Importe' con el símbolo de copiar también
+    adelante... Al presionar ahí me copia el importe en números, sin
+    signo de moneda ni separadores de miles"."""
+    periodo = periodo_anterior(periodo_actual(conn))
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=150000, Estado="Pendiente",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+
+    panel._copiar_importe(panel._filas[0])
+
+    assert QGuiApplication.clipboard().text() == "150000,00"
+
+
+def test_boton_importe_deshabilitado_para_fila_automatica_sin_importe_propio(qtbot, conn):
+    """Una instancia "auto" no tiene `Importe` propio (no es una
+    transferencia real) — el botón "Importe" no tiene nada que copiar."""
+    obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Gómez", IncluirListadoFacturacion=1, PeriodoAListar="Anterior",
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    panel.actualizar()
+    boton_importe = _boton_de_fila(panel.tabla, 0, panel._COL_BOTONES_4, 1)
+    assert boton_importe.isEnabled() is False
+
+
 def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     """Pedido explícito de la clienta: "Cambiamos el orden de los
     botones al final de cada registro. 'Editar' primero, 'Facturado'
@@ -1581,9 +1613,11 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     quinto, '{ícono}Concepto' sexto" + (ronda posterior) "Ubicame un
     botón chico... con una 'X' entre el botón 'Archivar' y el botón
     'Deshacer'" + (ronda posterior) "hacer una doble fila de botones al
-    final de la línea para ganar ese espacio de ancho" — el mismo orden
-    de lectura de siempre, ahora leyendo cada columna de arriba hacia
-    abajo antes de pasar a la siguiente."""
+    final de la línea para ganar ese espacio de ancho" + (ronda
+    posterior) "La etiqueta del botón 'X' cambiala a 'Acumular'" +
+    "Abajo del botón 'Concepto' agregame uno que diga 'Importe'" — el
+    mismo orden de lectura de siempre, ahora leyendo cada columna de
+    arriba hacia abajo antes de pasar a la siguiente."""
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo_anterior(periodo_actual(conn))}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
@@ -1597,10 +1631,12 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
             (panel._COL_BOTONES_1, 0), (panel._COL_BOTONES_1, 1),
             (panel._COL_BOTONES_2, 0), (panel._COL_BOTONES_2, 1),
             (panel._COL_BOTONES_3, 0), (panel._COL_BOTONES_3, 1),
-            (panel._COL_BOTONES_4, 0),
+            (panel._COL_BOTONES_4, 0), (panel._COL_BOTONES_4, 1),
         )
     ]
-    assert textos == ["Editar", "Facturado", "Archivar", "X", "↩", "📋 CUIT", "📋 Concepto"]
+    assert textos == [
+        "Editar", "Facturado", "Archivar", "Acumular", "↩", "📋 CUIT", "📋 Concepto", "📋 Importe",
+    ]
 
 
 def test_colores_de_fila_por_condicion_fiscal(qtbot, conn):
@@ -1810,10 +1846,12 @@ def test_tabla_de_facturas_para_emitir_es_ordenable_por_encabezado(qtbot, conn):
 
 
 def test_f5_en_facturas_para_emitir_resetea_tambien_el_orden_de_la_tabla(qtbot, conn):
-    """F5 (`reiniciar()`) vuelve el período a "Período actual" — los
-    datos de este test se cargan ahí a propósito, independiente del
-    default de entrada ("Período anterior")."""
-    periodo = periodo_actual(conn)
+    """F5 (`reiniciar()`) vuelve el período a "Período anterior"
+    (pedido explícito de la clienta: "a presionar F5... que esté
+    seleccionado el período anterior, no el actual", mismo índice que
+    el default de `__init__`) — los datos de este test se cargan ahí a
+    propósito."""
+    periodo = periodo_anterior(periodo_actual(conn))
     repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
     repo.crear(Fecha=f"{periodo}-05", NombreCompleto="Zulema", Importe=100)
     repo.crear(Fecha=f"{periodo}-20", NombreCompleto="Ana", Importe=200)
@@ -2107,11 +2145,14 @@ def test_fila_acumulada_muestra_importe_sumado_y_facturar_marca_los_dos_movimien
     assert repo.obtener(id_2)["Estado"] == "Facturado"
 
 
-def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
+def test_reiniciar_vuelve_el_filtro_a_anterior_y_todos(qtbot, conn):
+    """Pedido explícito de la clienta: "a presionar F5 en 'Facturas
+    para emitir' que esté seleccionado el período anterior, no el
+    actual" — mismo índice que el default de `__init__`."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
-    panel.combo_periodo.setCurrentIndex(1)
+    panel.combo_periodo.setCurrentIndex(0)
     indice_celeste = panel.combo_titular.findText("Celeste - CA Banco Macro")
     panel.combo_titular.setCurrentIndex(indice_celeste)
     panel.filtro_cuit.setText("20123456789")
@@ -2121,7 +2162,7 @@ def test_reiniciar_vuelve_el_filtro_a_actual_y_todos(qtbot, conn):
     pantalla.pestanas.setCurrentWidget(panel)
     pantalla.reiniciar()
 
-    assert panel.combo_periodo.currentIndex() == 0
+    assert panel.combo_periodo.currentIndex() == 1
     assert panel.combo_titular.currentIndex() == 0
     assert panel.filtro_cuit.text() == ""
 

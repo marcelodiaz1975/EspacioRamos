@@ -35,6 +35,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from app.negocio.dias import parsear_periodo, periodo_actual, periodo_anterior, ultimo_dia_mes
+from app.negocio.formato import formatear_moneda
 from app.repositorio.registro import obtener_repositorio
 
 # "Invalido" (pedido explícito de la clienta, botón "X" de "Facturas
@@ -162,6 +163,17 @@ def cuit_sin_guiones(cuit: str | None) -> str:
     `normalizar_cuit` (sección 3.4) ya lo guarda así en la base, esto es
     solo una defensa por si de cualquier forma llegara con guiones."""
     return (cuit or "").replace("-", "").replace(" ", "")
+
+
+def importe_sin_formato(importe: float | None) -> str:
+    """El botón "Importe" de "Facturas para emitir" copia el número
+    plano, sin signo de moneda ni separador de miles (pedido explícito
+    de la clienta) — a diferencia de `cuit_sin_guiones`, acá sí hace
+    falta transformar: `formatear_moneda` (`app.negocio.formato`)
+    arma "$ 150.000,00" (criterio argentino, "." miles/"," decimal,
+    usado en todo el sistema) — se le sacan el signo y el separador de
+    miles, conservando la "," decimal con el mismo criterio."""
+    return formatear_moneda(importe or 0).replace("$ ", "").replace(".", "")
 
 
 def clave_orden_facturacion(fecha: str | None, titular: str | None, cuit: str | None) -> tuple:

@@ -104,3 +104,17 @@ def valor_regular_por_rango_dias(
             total += (f["HoraFin"] - f["HoraInicio"]) * f["ValorHoraRegularActual"]
         dia_actual += timedelta(days=1)
     return total
+
+
+def ids_profesional_con_reserva_en_consultorio(conn: sqlite3.Connection, id_consultorio: int) -> set[int]:
+    """Profesionales con alguna `ReservaRegular` (vigente o no — una
+    vacación/licencia a futuro puede depender de una reserva que recién
+    empieza a regir más adelante) en este consultorio. Compartida por
+    `vacaciones.recalcular_vacaciones_consultorio`/`licencias.
+    recalcular_licencias_consultorio`: cuando cambia el valor hora del
+    consultorio, cualquiera de los dos tiene que recalcular las suyas."""
+    return {
+        f["IdProfesional"] for f in conn.execute(
+            "SELECT DISTINCT IdProfesional FROM ReservaRegular WHERE IdConsultorio = ?", (id_consultorio,)
+        ).fetchall()
+    }

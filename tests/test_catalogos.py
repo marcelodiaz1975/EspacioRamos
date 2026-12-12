@@ -249,6 +249,90 @@ def test_editar_valor_hora_regular_consultorio_recalcula_vacaciones_agendadas(qt
     assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_antes["ValorBonificado"] * 2)
 
 
+def test_editar_valor_hora_regular_consultorio_recalcula_licencias_agendadas(qtbot, conn, monkeypatch):
+    """Ronda "todo lo que hoy por hoy congele un valor para el
+    futuro... vacación, licencia, hora aislada, etc": mismo criterio
+    exacto que el test de arriba (Vacaciones), acá para Licencias
+    (`_al_actualizar_consultorio` llama también a `recalcular_
+    licencias_consultorio`)."""
+    from app.negocio.licencias import crear_licencia
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Torre Norte")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraRegularActual=1000,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Lo Veci")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01",
+    )
+    id_tipo = obtener_repositorio(conn, "TipoLicencia").listar(Nombre="Licencia médica")[0]["IdTipoLicencia"]
+    id_licencia, _ = crear_licencia(
+        conn, id_profesional=id_prof, id_tipo_licencia=id_tipo,
+        fecha_desde="2027-01-04", fecha_hasta="2027-01-04",
+    )
+    licencia_antes = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+
+    pantalla = catalogos.pantalla_consultorios(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_widget.selectRow(0)
+
+    def _duplica_el_valor(self, *a, **k):
+        self._entradas["ValorHoraRegularActual"].setText("2000")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _duplica_el_valor)
+    pantalla._editar()
+
+    licencia_despues = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+    assert licencia_despues["ValorBonificado"] == pytest.approx(licencia_antes["ValorBonificado"] * 2)
+
+
+def test_editar_valor_hora_aislada_consultorio_actualiza_tarifa_congelada_de_aisladas_agendadas(
+    qtbot, conn, monkeypatch,
+):
+    """Mismo gap, para `ReservaAislada.ValorHoraAlMomentoDeLaReserva`:
+    antes de esta ronda, solo un aumento (`confirmar_aumento`)
+    actualizaba la tarifa congelada de una aislada agendada — una
+    edición DIRECTA del catálogo nunca las tocaba. Se trata como "un
+    aumento que rige desde el período actual en adelante", ya que una
+    edición de catálogo no tiene ningún período propio."""
+    from app.negocio.dias import periodo_actual
+    from app.negocio.reservas import crear_reserva_aislada
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Torre Norte")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraAisladaActual=500,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="A", Apellido="Lo Veci")
+    periodo = periodo_actual(conn)
+    id_aislada_del_periodo, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_consultorio,
+        fecha=f"{periodo}-28", hora_inicio=9, hora_fin=10,
+    )
+    id_aislada_mes_anterior, _ = crear_reserva_aislada(
+        conn, id_profesional=id_prof, id_consultorio=id_consultorio,
+        fecha="2026-01-05", hora_inicio=9, hora_fin=10, periodo_imputado=periodo,
+    )
+
+    pantalla = catalogos.pantalla_consultorios(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_widget.selectRow(0)
+
+    def _duplica_el_valor(self, *a, **k):
+        self._entradas["ValorHoraAisladaActual"].setText("1000")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _duplica_el_valor)
+    pantalla._editar()
+
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    assert repo.obtener(id_aislada_del_periodo)["ValorHoraAlMomentoDeLaReserva"] == pytest.approx(1000)
+    assert repo.obtener(id_aislada_mes_anterior)["ValorHoraAlMomentoDeLaReserva"] == pytest.approx(500)
+
+
 def test_editar_localidad_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn, tmp_path, monkeypatch):
     """Mismo pedido que el test de arriba, extendido a Localidad/
     Edificio/Unidad ("la idea es que se replique el formato de ruta

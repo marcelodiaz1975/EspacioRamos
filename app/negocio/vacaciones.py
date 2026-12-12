@@ -46,6 +46,7 @@ from app.negocio.formato import formatear_moneda
 from app.negocio.valores import (
     calcular_valor_semanal_regular,
     horas_semanales_vigentes,
+    ids_profesional_con_reserva_en_consultorio,
     obtener_porcentaje_descuento,
     valor_regular_por_rango_dias,
 )
@@ -302,11 +303,7 @@ def recalcular_vacaciones_consultorio(conn: sqlite3.Connection, id_consultorio: 
     vacación a futuro puede depender de una reserva que recién empieza
     a regir más adelante. Devuelve cuántas vacaciones se recalcularon
     en total."""
-    ids_profesional = {
-        f["IdProfesional"] for f in conn.execute(
-            "SELECT DISTINCT IdProfesional FROM ReservaRegular WHERE IdConsultorio = ?", (id_consultorio,)
-        ).fetchall()
-    }
+    ids_profesional = ids_profesional_con_reserva_en_consultorio(conn, id_consultorio)
     return sum(recalcular_vacaciones_profesional(conn, id_profesional) for id_profesional in ids_profesional)
 
 

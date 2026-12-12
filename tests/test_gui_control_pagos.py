@@ -1126,6 +1126,58 @@ def test_dialogo_editar_instancia_foco_despues_de_importe_va_al_boton_ok(qtbot, 
     assert boton_ok in dialogo._foco._orden
 
 
+def test_dialogo_editar_instancia_foco_pasa_por_subir_comprobante_antes_de_aceptar(qtbot, conn, unidad):
+    """Pedido explícito de la clienta: "que el foco de N° Transacción
+    pase por el botón 'Subir comprobante de pago' antes de llegar al
+    botón 'Aceptar'"."""
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad, medio_pago="CA Bco Hipotecario")
+    instancia = _instancia_actual(conn, panel)
+
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+    boton_ok = next(
+        boton.button(QDialogButtonBox.StandardButton.Ok) for boton in dialogo.findChildren(QDialogButtonBox)
+    )
+    orden = dialogo._foco._orden
+    indice_numero_transaccion = orden.index(dialogo.campo_numero_transaccion)
+    indice_subir_comprobante = orden.index(dialogo.boton_subir_comprobante)
+    indice_ok = orden.index(boton_ok)
+    assert indice_numero_transaccion < indice_subir_comprobante < indice_ok
+
+
+def test_dialogo_editar_instancia_boton_aceptar_y_cancelar_tienen_estilo_de_foco_visible(qtbot, conn, unidad):
+    """Pedido explícito de la clienta: "que cuando esté en el botón
+    'Aceptar' se visualice de alguna manera que está haciendo foco en
+    él" — investigado: el Aceptar/Cancelar de fábrica de
+    `QDialogButtonBox` queda pintado por el estilo nativo de la
+    plataforma, sin objectName propio, y el `outline` de
+    `QPushButton:focus` (ver estilos.py) no llega a pintarse ahí — se
+    les suma el objectName `botonDialogoEstandar` para que Qt los pinte
+    por QSS."""
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from app.gui.pantallas.control_pagos import _DialogoEditarInstancia
+
+    pantalla = PantallaControlPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_carga_control
+    _crear_concepto_unidad(panel, unidad, medio_pago="CA Bco Hipotecario")
+    instancia = _instancia_actual(conn, panel)
+
+    dialogo = _DialogoEditarInstancia(conn, instancia, parent=panel)
+    botones = next(iter(dialogo.findChildren(QDialogButtonBox)))
+    boton_ok = botones.button(QDialogButtonBox.StandardButton.Ok)
+    boton_cancelar = botones.button(QDialogButtonBox.StandardButton.Cancel)
+    assert boton_ok.objectName() == "botonDialogoEstandar"
+    assert boton_cancelar.objectName() == "botonDialogoEstandar"
+
+
 def test_spin_importe_control_pagos_acepta_punto_como_decimal(qtbot, conn):
     from app.gui.pantallas.control_pagos import _SpinImporteControlPagos
 

@@ -151,6 +151,7 @@ from app.negocio.facturacion_mensual import (
     facturar,
     fila_facturacion_manual,
     generar_instancias_facturacion,
+    importe_sin_formato,
     invalidar_y_acumular_total_cf,
     listar_facturacion,
     nivel_color_facturas_para_emitir,
@@ -1504,15 +1505,19 @@ class _PanelListadoPorPeriodo(QWidget):
         )
 
     def reiniciar(self) -> None:
-        """F5: vuelve los filtros a período actual/Todos/vacío, y el
+        """F5: vuelve los filtros a período anterior/Todos/vacío, y el
         orden de la tabla al original (pedido explícito de la clienta:
         "con F5 que devuelva todo a su estado original" — si se había
         ordenado por click en un encabezado) — mismo criterio que el
         resto del sistema (CLAUDE.md, "F5... reinicia desde cero,
-        distinto de showEvent")."""
+        distinto de showEvent"). Ronda posterior: "Agregame a las
+        tareas, a presionar F5... que esté seleccionado el período
+        anterior, no el actual" — mismo índice 1 ("Período anterior")
+        ya usado como default de `__init__` desde una ronda anterior
+        ("Facturas para emitir: default período anterior")."""
         self.filtro_nombre.clear()
         self.filtro_cuit.clear()
-        self.combo_periodo.setCurrentIndex(0)
+        self.combo_periodo.setCurrentIndex(1)
         self.combo_titular.setCurrentIndex(0)
         self.check_mostrar_anteriores.setChecked(False)
         self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
@@ -1673,7 +1678,9 @@ class _PanelListadoPorPeriodo(QWidget):
         # (tiene un Importe propio que acumular; una instancia "auto"
         # no lo tiene), mismo criterio de habilitado que "Facturado"/
         # "Archivar" (no corresponde invalidar algo que ya se bajó).
-        boton_invalidar = _boton("X", lambda _c=False, f=fila: self._invalidar(f))
+        # Ronda posterior: "La etiqueta del botón 'X' cambiala a
+        # 'Acumular'" — mismo método/lógica, solo cambia el texto.
+        boton_invalidar = _boton("Acumular", lambda _c=False, f=fila: self._invalidar(f))
         boton_invalidar.setEnabled(fila.tipo == "manual" and fila.estado == "Pendiente")
         _contenedor(self._COL_BOTONES_2, boton_archivar, boton_invalidar)
 
@@ -1698,7 +1705,15 @@ class _PanelListadoPorPeriodo(QWidget):
 
         boton_concepto = _boton("📋 Concepto", lambda _c=False, f=fila: self._copiar_concepto(f))
         boton_concepto.setEnabled(bool(fila.concepto_a_facturar))
-        _contenedor(self._COL_BOTONES_4, boton_concepto)
+        # Pedido explícito de la clienta: "Abajo del botón 'Concepto'
+        # agregame uno que diga 'Importe' con el símbolo de copiar
+        # también adelante... Al presionar ahí me copia el importe en
+        # números, sin signo de moneda ni separadores de miles" —
+        # mismo criterio que "CUIT"/"Concepto" (emoji de portapapeles
+        # antepuesto, deshabilitado si no hay nada que copiar).
+        boton_importe = _boton("📋 Importe", lambda _c=False, f=fila: self._copiar_importe(f))
+        boton_importe.setEnabled(fila.importe is not None)
+        _contenedor(self._COL_BOTONES_4, boton_concepto, boton_importe)
 
     def _enfocar_primera_fila(self) -> None:
         """Pedido explícito de la clienta: "Cuando un concepto de
@@ -1765,6 +1780,9 @@ class _PanelListadoPorPeriodo(QWidget):
 
     def _copiar_concepto(self, fila: FilaFacturacion) -> None:
         QGuiApplication.clipboard().setText(fila.concepto_a_facturar or "")
+
+    def _copiar_importe(self, fila: FilaFacturacion) -> None:
+        QGuiApplication.clipboard().setText(importe_sin_formato(fila.importe))
 
     def _editar_registro(self, fila: FilaFacturacion) -> None:
         """Pedido explícito de la clienta: el botón "Editar" (antes

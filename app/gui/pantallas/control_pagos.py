@@ -368,18 +368,38 @@ class _DialogoEditarInstancia(QDialog):
             layout.addWidget(self.combo_estado)
 
         botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        boton_ok = botones.button(QDialogButtonBox.StandardButton.Ok)
+        boton_cancelar = botones.button(QDialogButtonBox.StandardButton.Cancel)
+        # Pedido explícito de la clienta: "que cuando esté en el botón
+        # 'Aceptar' se visualice de alguna manera que está haciendo foco
+        # en él" — el Aceptar/Cancelar que entrega `QDialogButtonBox` de
+        # fábrica no tiene ningún objectName propio, así que queda
+        # pintado por el estilo NATIVO de la plataforma y el `outline`
+        # de foco de `QPushButton:focus` (ya en uso en todo el resto del
+        # sistema) no llega a pintarse — ver el comentario completo en
+        # `estilos.py` (`botonDialogoEstandar`) para la investigación.
+        boton_ok.setObjectName("botonDialogoEstandar")
+        boton_cancelar.setObjectName("botonDialogoEstandar")
         botones.accepted.connect(self.accept)
         botones.rejected.connect(self.reject)
         layout.addWidget(botones)
         # Pedido explícito de la clienta: después de Enter en Importe,
         # el foco pasa al botón OK (así se puede confirmar con la barra
         # espaciadora) en vez de volver al principio de la cadena.
+        # Ronda posterior: "que el foco de N° Transacción pase por el
+        # botón 'Subir comprobante de pago' antes de llegar al botón
+        # 'Aceptar'" — se suma a la cadena en el mismo orden visual que
+        # ya tiene el formulario (debajo de N° transacción, arriba de
+        # Estado/Aceptar); Descargar/Eliminar comprobante quedan afuera
+        # de la cadena (pedido puntual solo de "Subir", y los otros dos
+        # empiezan deshabilitados sin ningún comprobante cargado).
         campos_foco = [
             self.campo_vencimiento, self.spin_importe, self.campo_cuenta_id, self.campo_numero_transaccion,
+            self.boton_subir_comprobante,
         ]
         if self.combo_estado is not None:
             campos_foco.append(self.combo_estado)
-        campos_foco.append(botones.button(QDialogButtonBox.StandardButton.Ok))
+        campos_foco.append(boton_ok)
         self._foco = instalar_enter_avanza_foco(campos_foco, parent=self)
 
     def accept(self) -> None:  # noqa: N802
