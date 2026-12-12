@@ -5123,3 +5123,54 @@ cuatro archivos tocados (`app/gui/pantallas/control_pagos.py`,
 reservas.py`) + los dos archivos de test. Suite de `test_gui_
 reservas.py`: 209 passed, 2 failed — los 2 son los ya documentados de
 calibración de fuentes del sandbox, ajenos a esta ronda.
+
+## Transferencias recibidas: "Eliminar registro" avisa en vez de desaparecer en silencio sobre un registro de caso especial
+
+Pregunta explícita de la clienta: "borrar los duplicados viejos de Edgar
+en Transferencias recibidas y lo de Myrian para empezar de nuevo con el
+pase de info a esa solapa, como hago?"
+
+Investigado antes de responder: en la BD real, esos duplicados quedaron
+SIN ninguna fila de rastreo (el bug de la FK rota, ver "Bug crítico" más
+arriba, hacía que el INSERT en `InstanciaFacturacionMyrianCastro`/
+`InstanciaFacturacionInquilino` nunca llegara a completarse) — así que
+borrarlos a mano desde "Transferencias recibidas" → "Eliminar registro"
+no choca con ninguna restricción, es el camino correcto y seguro para
+este caso puntual.
+
+**Bug real de rebote encontrado al investigar esto** (no reportado
+todavía, pero con el mismo potencial de "desaparecer en silencio" que
+los de la ronda de "Endurecer manejo de excepciones"): `_eliminar`
+(`_PanelIngresoDatos`, `app/gui/pantallas/facturacion_mensual.py`)
+llamaba a `repositorio.eliminar(id)` sin atrapar nada — con `PRAGMA
+foreign_keys = ON` (la conexión real de la app), intentar borrar un
+registro que SÍ está rastreado por `InstanciaFacturacionMyrianCastro`/
+`InstanciaFacturacionInquilino`/`InstanciaFacturacionITExpert` tira
+`sqlite3.IntegrityError` — y, al no atraparse en ningún lado, un error
+no manejado en un slot de Qt no propaga ni crashea, simplemente
+desaparece sin dejar rastro (mismo mecanismo ya documentado para
+"Generar facturas"). El operador apretaría "Eliminar registro", vería
+el cartel de confirmación "¿Eliminar este registro?", diría que sí... y
+no pasaría nada, sin ningún aviso de por qué.
+
+**Fix:** `_eliminar` atrapa `sqlite3.IntegrityError` y avisa con
+`QMessageBox.warning`, indicando el camino correcto: el botón de
+deshacer (↩) de ese registro en "Facturas para emitir" borra la fila Y
+su vínculo juntos (`deshacer_generacion`, ya existente desde la ronda de
+"Deshacer: doble función...").
+
+**Respuesta a la clienta** sobre cómo borrar los duplicados de Edgar/
+Myrian puntuales: desde "Transferencias recibidas", filtrar por Nombre o
+CUIT, seleccionar cada fila duplicada y "Eliminar registro" — en su caso
+funciona directo (están sin rastrear), y después puede volver a tocar
+"Generar facturas" en "Myrian Castro"/"Inquilinos" para recrearlas
+limpias.
+
+Test nuevo: `tests/test_gui_facturacion_mensual.py`
+(`test_eliminar_sobre_registro_de_caso_especial_avisa_en_vez_de_romper`
+— genera un registro real vía "Myrian Castro" → "Generar facturas",
+confirma que `_eliminar` no lo borra y muestra el aviso en vez de
+fallar en silencio). pyflakes limpio en los dos archivos tocados. Suite
+de `test_gui_facturacion_mensual.py`/`test_facturacion_mensual.py`/
+`test_facturacion_myrian_castro.py`/`test_facturacion_inquilinos.py`/
+`test_migraciones.py`: 313 passed.

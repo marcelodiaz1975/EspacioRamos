@@ -1270,6 +1270,35 @@ def test_eliminar_borra_el_registro_seleccionado(qtbot, conn):
     assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == []
 
 
+def test_eliminar_sobre_registro_de_caso_especial_avisa_en_vez_de_romper(qtbot, conn, monkeypatch):
+    """Bug real: un registro generado desde "Myrian Castro"/"Inquilinos"/
+    "Rendición IT Expert SRL" queda referenciado por su propia tabla de
+    rastreo (`InstanciaFacturacionMyrianCastro`, acá) — `PRAGMA foreign_keys
+    = ON` bloquea el DELETE directo desde "Transferencias recibidas" con
+    `sqlite3.IntegrityError`. Antes de este fix, esa excepción no se
+    atrapaba en ningún lado (un error no manejado en un slot de Qt
+    desaparece en silencio) — ahora se avisa y se indica el camino
+    correcto ("Deshacer" en "Facturas para emitir")."""
+    from app.negocio.facturacion_myrian_castro import generar_facturas, guardar_configuracion
+
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: avisos.append(a) or None))
+    id_profesional = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Castro")
+    guardar_configuracion(conn, IdProfesional=id_profesional)
+    generar_facturas(conn, "2026-11", importe_concepto1=1000, importe_concepto2=2000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    panel.actualizar()
+    panel.tabla.selectRow(0)
+    registros_antes = obtener_repositorio(conn, "RegistroFacturacionMensual").listar()
+
+    panel._eliminar()
+
+    assert len(avisos) == 1
+    assert obtener_repositorio(conn, "RegistroFacturacionMensual").listar() == registros_antes
+
+
 # ----------------------------------------------------------------- Listado por período
 
 def test_combo_periodo_arranca_en_periodo_anterior(qtbot, conn):

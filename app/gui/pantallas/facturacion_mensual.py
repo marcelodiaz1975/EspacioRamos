@@ -1106,7 +1106,25 @@ class _PanelIngresoDatos(QWidget):
         )
         if respuesta != QMessageBox.StandardButton.Yes:
             return
-        obtener_repositorio(self.conn, "RegistroFacturacionMensual").eliminar(self._id_seleccionado)
+        try:
+            obtener_repositorio(self.conn, "RegistroFacturacionMensual").eliminar(self._id_seleccionado)
+        except sqlite3.IntegrityError:
+            # Un registro todavía vinculado a una tabla de rastreo de caso
+            # especial (Myrian Castro/Inquilinos/Rendición IT Expert SRL,
+            # ver `_TABLAS_INSTANCIA_CASO_ESPECIAL`) no se puede borrar
+            # directo desde acá — la FK lo bloquea (`PRAGMA foreign_keys =
+            # ON`), y antes esto desaparecía en silencio (error no
+            # manejado en un slot de Qt). Se avisa y se indica el camino
+            # correcto: "Deshacer" en "Facturas para emitir" borra las dos
+            # filas juntas (`deshacer_generacion`).
+            QMessageBox.warning(
+                self, "Ingreso de datos",
+                "No se puede eliminar: este registro fue generado desde una solapa especial "
+                "(Myrian Castro/Inquilinos/Rendición IT Expert SRL) y todavía está vinculado.\n\n"
+                "Para borrarlo, usá el botón de deshacer (↩) de ese registro en 'Facturas para "
+                "emitir' — ahí se elimina junto con su vínculo.",
+            )
+            return
         self._limpiar_formulario()
         self.actualizar()
         QMessageBox.information(self, "Ingreso de datos", "Registro eliminado con éxito.")
