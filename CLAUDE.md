@@ -5224,3 +5224,107 @@ facturacion_mensual.py`: 106 passed (sin regresiones por el cambio de
 jerarquía de widgets — las mediciones de geometría de otros tests ya
 existentes siguen dando igual, `mapToGlobal` resuelve la posición real
 en pantalla sin importar el anidado nuevo).
+
+## Facturas para emitir: doble fila de botones por columna (gana ancho para las columnas de datos)
+
+Pregunta explícita de la clienta:
+
+> "Consulta, para hacer la tabla mas visible, mas ancho de columna, se
+> le puede dar mas alto a la fila y hacer una doble fila de botones al
+> final de la linea para ganar ese espacio de ancho y redistribuirlo
+> en las columnas..?"
+
+Sí se pudo — los siete botones por fila (antes una columna cada uno:
+Editar/Facturado/Archivar/X/Deshacer/CUIT/Concepto) pasan a cuatro
+columnas de dos botones apilados cada una (la última, uno solo), mismo
+orden de lectura de siempre leyendo cada columna de arriba hacia abajo
+antes de pasar a la siguiente: Editar/Facturado, Archivar/X, Deshacer/
+CUIT, Concepto. `_armar_botones_fila` (`_PanelListadoPorPeriodo`,
+`app/gui/pantallas/facturacion_mensual.py`) arma cada columna con un
+`QWidget`/`QVBoxLayout` propio en vez de pasarle el botón directo a
+`setCellWidget`; `actualizar()` suma `self.tabla.resizeRowsToContents()`
+al final del repoblado para que la fila crezca sola hasta el alto que
+esos dos botones apilados necesitan, sin fijar ningún número a mano
+(crece/encoge solo si el contenido cambia). Con 4 columnas de botones
+en vez de 7, las columnas de datos (sobre todo "Nombre completo"/
+"Titular cuenta receptora", que se estiran) ganan bastante más ancho
+real.
+
+Tests actualizados: `tests/test_gui_facturacion_mensual.py` — los
+cuatro `cellWidget(fila, columna)` que antes devolvían el botón directo
+ahora pasan por un helper nuevo (`_boton_de_fila(tabla, fila_idx,
+columna, posicion=0)`, 0=botón de arriba/1=el de abajo dentro del
+contenedor apilado) y `test_botones_de_fila_quedan_en_el_orden_pedido`
+confirma que el orden de lectura (arriba→abajo, columna por columna)
+sigue siendo el mismo de siempre. pyflakes limpio en `app/gui/
+pantallas/facturacion_mensual.py` y el archivo de test. Captura de
+pantalla (Qt offscreen) confirmando el layout nuevo con datos reales.
+Suite de `test_gui_facturacion_mensual.py`: 106 passed.
+
+## Vacaciones: el valor de un consultorio ya no queda congelado para una vacación agendada a futuro
+
+Aclaración explícita de la clienta, cargando vacaciones para el año
+que viene:
+
+> "Estoy cargando vacaciones para el año que viene, al final de cada
+> registro, si excede el cupo sale un alerta avisando que x cantidad se
+> va a cobrar normalmente. Esa x cantidad es a ese momento, no se
+> tiene que congelar el valor ya que puede haber cambios en los
+> valores de los consultorios para el momento de las vacaciones, por
+> las dudas te hago esta aclaración, y aplica a cuando excede el cupo
+> y cuando no también."
+
+Investigado: `crear_vacacion` (`app/negocio/vacaciones.py`) congela
+`ValorSemanalAlMomentoDelRegistro`/`ValorBonificado` (y los derivados
+del cupo) contra la reserva/tarifa VIGENTE al momento de cargar la
+vacación — ya existía `recalcular_vacaciones_profesional` (ronda
+anterior) para el caso de "el profesional modifica su reserva regular
+después de agendar una vacación", enganchado desde "Modificar reserva"
+en `reservas.py`. Pero faltaba el caso que describe la clienta: si lo
+que cambia es el VALOR del consultorio (`Consultorio.
+ValorHoraRegularActual`), nada volvía a tocar las vacaciones ya
+agendadas — mismo gap que ya se había encontrado y resuelto para las
+reservas aisladas agendadas (`recalcular_valor_aisladas_agendadas`,
+`app.negocio.aumentos`) pero nunca para vacaciones. Confirmado que
+`ValorHoraRegularActual` solo cambia desde DOS lugares del código:
+`aumentos.confirmar_aumento` (un aumento general) y la edición directa
+del campo en el catálogo "Consultorios" (`PantallaCRUD`/
+`_al_actualizar_consultorio`).
+
+**Fix:** `recalcular_vacaciones_consultorio(conn, id_consultorio)`
+nueva (`app/negocio/vacaciones.py`) — recalcula toda vacación agendada
+de cualquier profesional con una `ReservaRegular` en ese consultorio
+(reusa `recalcular_vacaciones_profesional` ya existente, uno por
+profesional). Enganchada en los dos lugares que tocan el valor:
+`confirmar_aumento` (justo al lado de `recalcular_valor_aisladas_
+agendadas`, mismo criterio) y `_al_actualizar_consultorio`
+(`app/gui/pantallas/catalogos.py`, solo si `ValorHoraRegularActual`
+realmente cambió respecto al registro anterior). Con esto, el "x
+cantidad" del alerta de cupo excedido —y el `ValorBonificado` en
+general, exceda o no el cupo, como pidió la clienta ("aplica a cuando
+excede el cupo y cuando no también")— ya no queda congelado con el
+valor de hoy: si el consultorio cambia de tarifa antes de que la
+vacación realmente ocurra, se recalcula solo con la tarifa nueva.
+
+Pendiente, no resuelto en esta ronda (gap pre-existente, no pedido
+explícitamente): Licencias tiene el mismo mecanismo de congelamiento
+(`ValorBonificado`, "mismo criterio que vacaciones" según su propio
+docstring) pero ni siquiera tiene el recálculo por cambio de RESERVA
+que Vacaciones ya tenía desde antes — no existe ningún `recalcular_
+licencia`/`recalcular_licencias_profesional`. Si la clienta lo pide,
+es una ronda aparte (crear esas funciones desde cero y engancharlas en
+los mismos tres lugares: modificar reserva, aumento, edición de
+catálogo).
+
+Tests nuevos: `tests/test_vacaciones.py`
+(`test_recalcular_vacaciones_consultorio_refleja_el_valor_hora_nuevo`,
+`test_recalcular_vacaciones_consultorio_no_toca_profesionales_de_otro_
+consultorio`); `tests/test_aumentos.py`
+(`test_confirmar_aumento_recalcula_vacaciones_agendadas_del_
+consultorio`); `tests/test_catalogos.py`
+(`test_editar_valor_hora_regular_consultorio_recalcula_vacaciones_
+agendadas`). pyflakes limpio en los tres archivos de `app/` tocados
+(`app/negocio/vacaciones.py`, `app/negocio/aumentos.py`, `app/gui/
+pantallas/catalogos.py`) + los tres archivos de test. Suite de
+`test_vacaciones.py`/`test_aumentos.py`/`test_gui_aumentos.py`/`test_
+catalogos.py`/`test_gui_novedades.py`/`test_reservas.py`: 423 passed.

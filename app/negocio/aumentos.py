@@ -37,6 +37,7 @@ from app.negocio.dias import fecha_actual, periodo_actual
 from app.negocio.estadisticas import generar_snapshot_operacion_importante
 from app.negocio.liquidaciones import LiquidacionCeroError, emitir_liquidacion
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
+from app.negocio.vacaciones import recalcular_vacaciones_consultorio
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -290,6 +291,13 @@ def confirmar_aumento(
         recalcular_valor_aisladas_agendadas(
             conn, id_consultorio=fila.id_consultorio, periodo=periodo, valor_hora_aislada=fila.valor_aislada_nuevo,
         )
+        # Aclaración explícita de la clienta sobre Vacaciones ("no se
+        # tiene que congelar el valor ya que puede haber cambios en los
+        # valores de los consultorios") — mismo criterio que la línea de
+        # arriba para aisladas agendadas, acá para vacaciones agendadas
+        # de cualquier profesional con una reserva regular en este
+        # consultorio (ver `recalcular_vacaciones_consultorio`).
+        recalcular_vacaciones_consultorio(conn, fila.id_consultorio)
 
     esquema_nuevos_ids = None
     esquema_anteriores_ids = None

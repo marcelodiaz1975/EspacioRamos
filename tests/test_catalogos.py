@@ -211,6 +211,44 @@ def test_editar_consultorio_cambia_numero_renombra_carpeta_de_imagenes(qtbot, co
     assert not carpeta_vieja.exists()
 
 
+def test_editar_valor_hora_regular_consultorio_recalcula_vacaciones_agendadas(qtbot, conn, monkeypatch):
+    """Aclaración explícita de la clienta sobre Vacaciones: "no se tiene
+    que congelar el valor ya que puede haber cambios en los valores de
+    los consultorios para el momento de las vacaciones" — acá el
+    cambio viene de una edición DIRECTA del catálogo (no de un
+    aumento, ver `test_aumentos.py` para ese otro camino), mismo
+    criterio exacto (`_al_actualizar_consultorio` llama a `recalcular_
+    vacaciones_consultorio`)."""
+    from app.negocio.vacaciones import crear_vacacion
+
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Torre Norte")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1A")
+    id_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=1, ValorHoraRegularActual=1000,
+    )
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Lo Veci")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=id_consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01",
+    )
+    id_vacacion, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2027-01-04", fecha_hasta="2027-01-04")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    pantalla = catalogos.pantalla_consultorios(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.tabla_widget.selectRow(0)
+
+    def _duplica_el_valor(self, *a, **k):
+        self._entradas["ValorHoraRegularActual"].setText("2000")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr("app.gui.crud_generico._DialogoRegistro.exec", _duplica_el_valor)
+    pantalla._editar()
+
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_antes["ValorBonificado"] * 2)
+
+
 def test_editar_localidad_cambia_nombre_renombra_carpeta_de_imagenes(qtbot, conn, tmp_path, monkeypatch):
     """Mismo pedido que el test de arriba, extendido a Localidad/
     Edificio/Unidad ("la idea es que se replique el formato de ruta

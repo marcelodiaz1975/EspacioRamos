@@ -40,6 +40,7 @@ from app.negocio.liquidaciones import regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista, reordenar_al_guardar
 from app.negocio.oferta_busqueda import TAMANOS_CONSULTORIO
 from app.negocio.profesionales import normalizar_cuit
+from app.negocio.vacaciones import recalcular_vacaciones_consultorio
 from app.negocio.validaciones import FORMATO_CUIT, es_cuit_valido
 from app.pdf.estilos import clave_orden_unidad
 from app.negocio.validaciones import (
@@ -276,10 +277,23 @@ def _al_actualizar_consultorio(conn: sqlite3.Connection, registro_anterior, valo
     (pedido explícito de la clienta, ver `nombre_carpeta_consultorio`) —
     `registro_anterior` da el nombre ANTES de guardar; el nombre después
     se recalcula solo, ya con los datos nuevos ya escritos en la base
-    (`renombrar_carpeta_imagenes_consultorio`)."""
+    (`renombrar_carpeta_imagenes_consultorio`).
+
+    Aclaración explícita de la clienta sobre Vacaciones ("no se tiene
+    que congelar el valor ya que puede haber cambios en los valores de
+    los consultorios"): si "Valor hora regular actual" cambia desde
+    ACÁ (edición directa del catálogo, no un aumento — ver
+    `app.negocio.aumentos.confirmar_aumento` para el otro camino que
+    puede cambiar este mismo valor), cualquier vacación agendada de un
+    profesional con reserva en este consultorio tiene que recalcularse
+    con el valor nuevo, mismo criterio exacto que ya existía para "se
+    modifica la reserva regular" (`recalcular_vacaciones_profesional`)."""
     nombre_anterior = _nombre_carpeta_consultorio_de_registro(conn, registro_anterior)
     if nombre_anterior is not None:
         renombrar_carpeta_imagenes_consultorio(conn, registro_anterior["IdConsultorio"], nombre_anterior)
+    valor_nuevo = valores_nuevos.get("ValorHoraRegularActual")
+    if valor_nuevo is not None and valor_nuevo != registro_anterior["ValorHoraRegularActual"]:
+        recalcular_vacaciones_consultorio(conn, registro_anterior["IdConsultorio"])
 
 
 def pantalla_consultorios(conn: sqlite3.Connection, *, anidado: bool = False) -> PantallaCRUD:

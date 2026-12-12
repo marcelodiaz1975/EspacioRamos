@@ -122,6 +122,29 @@ def test_confirmar_aumento_actualiza_la_tarifa_congelada_de_aisladas_agendadas(c
     assert repo.obtener(id_reserva_mes_anterior)["ValorHoraAlMomentoDeLaReserva"] == pytest.approx(VALOR_AISLADA)
 
 
+def test_confirmar_aumento_recalcula_vacaciones_agendadas_del_consultorio(conn, consultorio):
+    """Aclaración explícita de la clienta sobre Vacaciones: "no se tiene
+    que congelar el valor ya que puede haber cambios en los valores de
+    los consultorios para el momento de las vacaciones" — mismo
+    criterio que la tarifa congelada de aisladas agendadas (test de
+    arriba), acá para `Vacacion.ValorBonificado`/`ValorSemanalAlMomento
+    DelRegistro` de una vacación todavía no terminada."""
+    from app.negocio.vacaciones import crear_vacacion
+
+    id_prof = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Lo Veci")
+    obtener_repositorio(conn, "ReservaRegular").crear(
+        IdProfesional=id_prof, IdConsultorio=consultorio, DiaSemana="Lunes",
+        HoraInicio=10, HoraFin=12, VigenciaInicio="2026-01-01",
+    )
+    id_vacacion, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2027-01-04", fecha_hasta="2027-01-04")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    confirmar_aumento(conn, porcentaje_general=10, periodo=PERIODO)  # 1000 -> 1100
+
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_antes["ValorBonificado"] * 1.1)
+
+
 def test_confirmar_aumento_actualiza_esquema_descuentos(conn, consultorio):
     activos_antes = obtener_repositorio(conn, "EsquemaDescuentos").listar(Activo=1)
     assert len(activos_antes) > 0

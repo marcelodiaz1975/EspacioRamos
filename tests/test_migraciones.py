@@ -2069,3 +2069,49 @@ def test_aplicar_migraciones_es_idempotente_para_fk_de_instancia_facturacion_ya_
 
     assert conn.execute("SELECT COUNT(*) AS c FROM RegistroFacturacionMensual").fetchone()["c"] == 1
     conn.close()
+
+
+def test_aplicar_migraciones_fija_destinatario_it_expert_en_facturas_sin_ese_dato(tmp_path):
+    """Bug real reportado por la clienta: "los registros que vienen de
+    la solapa 'Rendición IT Expert SRL' se pasan bien en importe y
+    fecha, pero quedan los campos vacíos de Nombre, CUIT, Condición
+    fiscal y Relación" — causa raíz: una factura propia cargada antes de
+    que existiera la columna `Destinatario` quedó con ese campo en
+    NULL, y `generar_facturas` resuelve esos cuatro campos en vivo
+    contra `Destinatario`."""
+    conn = init_database(tmp_path / "test.db")
+    id_sin_destinatario = conn.execute(
+        "INSERT INTO FacturaPropiaITExpert (Periodo, Fecha, Emisor, Concepto, Importe) "
+        "VALUES ('2026-11', '2026-11-30', 'Marcelo Díaz', 'Servicios', 100000)"
+    ).lastrowid
+    id_con_destinatario_vacio = conn.execute(
+        "INSERT INTO FacturaPropiaITExpert (Periodo, Fecha, Emisor, Destinatario, Concepto, Importe) "
+        "VALUES ('2026-11', '2026-11-30', 'Marcelo Díaz', '', 'Servicios', 50000)"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    for id_factura in (id_sin_destinatario, id_con_destinatario_vacio):
+        fila = conn.execute(
+            "SELECT Destinatario FROM FacturaPropiaITExpert WHERE IdFacturaPropiaITExpert = ?", (id_factura,)
+        ).fetchone()
+        assert fila["Destinatario"] == "IT Expert SRL"
+    conn.close()
+
+
+def test_aplicar_migraciones_no_pisa_un_destinatario_ya_cargado(tmp_path):
+    conn = init_database(tmp_path / "test.db")
+    id_factura = conn.execute(
+        "INSERT INTO FacturaPropiaITExpert (Periodo, Fecha, Emisor, Destinatario, Concepto, Importe) "
+        "VALUES ('2026-11', '2026-11-30', 'Marcelo Díaz', 'Otra Empresa SA', 'Servicios', 100000)"
+    ).lastrowid
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    fila = conn.execute(
+        "SELECT Destinatario FROM FacturaPropiaITExpert WHERE IdFacturaPropiaITExpert = ?", (id_factura,)
+    ).fetchone()
+    assert fila["Destinatario"] == "Otra Empresa SA"
+    conn.close()

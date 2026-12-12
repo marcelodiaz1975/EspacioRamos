@@ -1292,6 +1292,38 @@ def _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn: sqlite3.Connecti
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _fijar_destinatario_it_expert_para_facturas_existentes(conn: sqlite3.Connection) -> None:
+    """Bug real reportado por la clienta: "los registros que vienen de
+    la solapa 'Rendición IT Expert SRL' se pasan bien en importe y
+    fecha, pero quedan los campos vacíos de Nombre, CUIT, Condición
+    fiscal y Relación".
+
+    `FacturaPropiaITExpert.Destinatario` se agregó (`_COLUMNAS_NUEVAS`)
+    en una ronda POSTERIOR a la que creó esta tabla — cualquier factura
+    propia cargada ANTES de esa ronda quedó con `Destinatario` en NULL
+    (`ALTER TABLE ... ADD COLUMN` sin DEFAULT). `generar_facturas`
+    (`app.negocio.rendicion_it_expert`) resuelve Nombre/CUIT/Condición
+    fiscal/Relación EN VIVO contra esa columna (`datos_persona_
+    familia`) — sin ella, esos cuatro campos quedan en blanco al
+    trasladar la factura a "Facturas para emitir" (Importe/Fecha SÍ
+    viajan bien, son columnas propias de la factura, no dependen de
+    `Destinatario`). "IT Expert SRL" es la única empresa de este caso
+    de uso (la solapa entera se llama así, y es el único default que
+    ofrece el combo "Destinatario") — se backfillea sin ambigüedad."""
+    existe_tabla = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'FacturaPropiaITExpert'"
+    ).fetchone()
+    if not existe_tabla:
+        return
+    columnas_existentes = {f["name"] for f in conn.execute("PRAGMA table_info(FacturaPropiaITExpert)").fetchall()}
+    if "Destinatario" not in columnas_existentes:
+        return
+    conn.execute(
+        "UPDATE FacturaPropiaITExpert SET Destinatario = 'IT Expert SRL' "
+        "WHERE Destinatario IS NULL OR Destinatario = ''"
+    )
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1341,4 +1373,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _fijar_concepto_pacientes_de_celeste(conn)
     _ampliar_estado_registro_facturacion_a_invalido(conn)
     _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn)
+    _fijar_destinatario_it_expert_para_facturas_existentes(conn)
     conn.commit()

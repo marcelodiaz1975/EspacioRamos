@@ -1293,10 +1293,23 @@ class _PanelListadoPorPeriodo(QWidget):
     # segundo, 'Archivar' tercero, Flecha Deshacer cuarto, 'CUIT'
     # quinto, 'Concepto' sexto". Ronda posterior: "Ubicame un botón
     # chico del tamaño de la flecha de deshacer con una 'X' entre el
-    # botón 'Archivar' y el botón 'Deshacer'" — `_COL_INVALIDAR` nueva
-    # entre las dos, el resto corrido una posición.
-    _COL_EDITAR, _COL_FACTURADO, _COL_ARCHIVAR = 8, 9, 10
-    _COL_INVALIDAR, _COL_DESHACER, _COL_CUIT_BOTON, _COL_CONCEPTO = 11, 12, 13, 14
+    # botón 'Archivar' y el botón 'Deshacer'" — invalidar entre las dos,
+    # el resto corrido una posición.
+    #
+    # Pedido explícito de otra ronda posterior: "para hacer la tabla
+    # mas visible, mas ancho de columna, se le puede dar mas alto a la
+    # fila y hacer una doble fila de botones al final de la línea para
+    # ganar ese espacio de ancho y redistribuirlo en las columnas" — los
+    # siete botones (antes una columna cada uno) pasan a cuatro columnas
+    # de dos botones apilados cada una (la última, con uno solo), mismo
+    # orden de lectura de siempre leyendo cada columna de arriba hacia
+    # abajo antes de pasar a la siguiente: Editar/Facturado, Archivar/X,
+    # Deshacer/CUIT, Concepto. `_armar_botones_fila` arma cada columna
+    # con un `QWidget`/`QVBoxLayout` propio (ver `_contenedor_botones`);
+    # `actualizar()` suma `resizeRowsToContents()` al final del
+    # repoblado para que la fila crezca sola hasta el alto que esos dos
+    # botones apilados necesitan, sin tener que fijar un número a mano.
+    _COL_BOTONES_1, _COL_BOTONES_2, _COL_BOTONES_3, _COL_BOTONES_4 = 8, 9, 10, 11
 
     def __init__(self, conn: sqlite3.Connection, parent=None):
         super().__init__(parent)
@@ -1422,26 +1435,25 @@ class _PanelListadoPorPeriodo(QWidget):
         fila_filtros.addStretch(1)
         layout.addLayout(fila_filtros)
 
-        self.tabla = QTableWidget(0, 15)
+        self.tabla = QTableWidget(0, 12)
         self.tabla.setHorizontalHeaderLabels(
             [
                 "Fecha", "Nombre completo", "CUIT", "Condición fiscal", "Relación",
-                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "", "", "", "",
+                "Titular cuenta receptora", "Importe", "Estado", "", "", "", "",
             ],
         )
         # Pedido explícito de la clienta: aprovechar todo el ancho
         # disponible — "Nombre completo"/"Titular cuenta receptora" se
         # estiran, el resto de las columnas de datos queda al ancho
-        # justo de su contenido y las siete de botones al ancho fijo de
-        # cada botón.
+        # justo de su contenido y las cuatro de botones (dos apilados
+        # cada una) al ancho fijo del botón más ancho de su columna.
         header = self.tabla.horizontalHeader()
         for columna in (self._COL_NOMBRE, self._COL_TITULAR):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.Stretch)
         for columna in (
             self._COL_FECHA, self._COL_CUIT, self._COL_CONDICION_FISCAL, self._COL_RELACION,
             self._COL_IMPORTE, self._COL_ESTADO,
-            self._COL_EDITAR, self._COL_FACTURADO, self._COL_ARCHIVAR, self._COL_INVALIDAR, self._COL_DESHACER,
-            self._COL_CUIT_BOTON, self._COL_CONCEPTO,
+            self._COL_BOTONES_1, self._COL_BOTONES_2, self._COL_BOTONES_3, self._COL_BOTONES_4,
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
         # Pedido explícito de la clienta sobre "Duplicar registro":
@@ -1459,7 +1471,7 @@ class _PanelListadoPorPeriodo(QWidget):
         # de datos"/"Transferencias recibidas" (ver su comentario):
         # `actualizar()` apaga/prende esto alrededor del repoblado y
         # guarda el índice ORIGINAL de cada fila como `UserRole` en la
-        # celda de Fecha, porque acá además hay seis columnas de
+        # celda de Fecha, porque acá además hay cuatro columnas de
         # botones por fila (`_armar_botones_fila`, que ya capturan su
         # propia `FilaFacturacion` por clausura — no dependen del
         # índice de fila y no se ven afectadas por el reordenamiento).
@@ -1566,6 +1578,13 @@ class _PanelListadoPorPeriodo(QWidget):
                     if item.text():
                         item.setToolTip(item.text())
         self.tabla.setSortingEnabled(True)
+        # Pedido explícito de la clienta: "se le puede dar mas alto a la
+        # fila... para ganar ese espacio de ancho" — cada columna de
+        # botones ahora apila dos (`_armar_botones_fila`), así que la
+        # fila necesita más alto que una sola línea de texto; en vez de
+        # fijar un número a mano, se la deja crecer sola hasta lo que
+        # ese contenedor de dos botones necesita.
+        self.tabla.resizeRowsToContents()
         self._aplicar_filtros()
 
     def _aplicar_filtros(self) -> None:
@@ -1610,12 +1629,27 @@ class _PanelListadoPorPeriodo(QWidget):
         self.boton_duplicar.setEnabled(puede_duplicar)
 
     def _armar_botones_fila(self, fila_idx: int, fila: FilaFacturacion) -> None:
-        def _boton(columna: int, texto: str, callback) -> QPushButton:
+        def _boton(texto: str, callback) -> QPushButton:
             boton = QPushButton(texto)
             boton.setObjectName("botonSecundario")
             boton.clicked.connect(callback)
-            self.tabla.setCellWidget(fila_idx, columna, boton)
             return boton
+
+        def _contenedor(columna: int, *botones: QPushButton) -> None:
+            # Pedido explícito de la clienta: "para hacer la tabla mas
+            # visible, mas ancho de columna... hacer una doble fila de
+            # botones al final de la línea para ganar ese espacio de
+            # ancho" — cada columna apila hasta dos botones (la última,
+            # uno solo) en vez de uno por columna, mismo orden de
+            # lectura de siempre leyendo de arriba hacia abajo antes de
+            # pasar a la columna siguiente.
+            contenedor = QWidget()
+            contenido = QVBoxLayout(contenedor)
+            contenido.setContentsMargins(2, 2, 2, 2)
+            contenido.setSpacing(2)
+            for boton in botones:
+                contenido.addWidget(boton)
+            self.tabla.setCellWidget(fila_idx, columna, contenedor)
 
         # Pedido explícito de la clienta: "Cambiamos el orden de los
         # botones... 'Editar' primero, 'Facturado' segundo, 'Archivar'
@@ -1623,14 +1657,12 @@ class _PanelListadoPorPeriodo(QWidget):
         # quinto, '{ícono de copiar}Concepto' sexto" — siempre
         # habilitado (tiene sentido cargar datos que todavía no
         # existen, no solo corregir los ya cargados).
-        _boton(self._COL_EDITAR, "Editar", lambda _c=False, f=fila: self._editar_registro(f))
-        boton_facturado = _boton(
-            self._COL_FACTURADO, "Facturado", lambda _c=False, f=fila: self._facturar(f),
-        )
+        boton_editar = _boton("Editar", lambda _c=False, f=fila: self._editar_registro(f))
+        boton_facturado = _boton("Facturado", lambda _c=False, f=fila: self._facturar(f))
         boton_facturado.setEnabled(fila.estado == "Pendiente")
-        boton_archivar = _boton(
-            self._COL_ARCHIVAR, "Archivar", lambda _c=False, f=fila: self._archivar(f),
-        )
+        _contenedor(self._COL_BOTONES_1, boton_editar, boton_facturado)
+
+        boton_archivar = _boton("Archivar", lambda _c=False, f=fila: self._archivar(f))
         boton_archivar.setEnabled(fila.estado == "Pendiente")
         # Pedido explícito de la clienta: "Ubicame un botón chico del
         # tamaño de la flecha de deshacer con una 'X' entre el botón
@@ -1641,11 +1673,11 @@ class _PanelListadoPorPeriodo(QWidget):
         # (tiene un Importe propio que acumular; una instancia "auto"
         # no lo tiene), mismo criterio de habilitado que "Facturado"/
         # "Archivar" (no corresponde invalidar algo que ya se bajó).
-        boton_invalidar = _boton(
-            self._COL_INVALIDAR, "X", lambda _c=False, f=fila: self._invalidar(f),
-        )
+        boton_invalidar = _boton("X", lambda _c=False, f=fila: self._invalidar(f))
         boton_invalidar.setEnabled(fila.tipo == "manual" and fila.estado == "Pendiente")
-        boton_deshacer = _boton(self._COL_DESHACER, "↩", lambda _c=False, f=fila: self._deshacer(f))
+        _contenedor(self._COL_BOTONES_2, boton_archivar, boton_invalidar)
+
+        boton_deshacer = _boton("↩", lambda _c=False, f=fila: self._deshacer(f))
         # Pedido explícito de la clienta: "Deshacer"... "tendría dos
         # funciones, deshace cuando se pone el ítem en la lista, y
         # revierte el estado cuando se baja como facturado o archivado"
@@ -1660,12 +1692,13 @@ class _PanelListadoPorPeriodo(QWidget):
         # "Concepto" — mismo criterio del resto del sistema (texto
         # plano, sin assets de ícono nuevos, ver "↩" arriba): se
         # antepone el emoji de portapapeles al texto del botón.
-        boton_cuit = _boton(self._COL_CUIT_BOTON, "📋 CUIT", lambda _c=False, f=fila: self._copiar_cuit(f))
+        boton_cuit = _boton("📋 CUIT", lambda _c=False, f=fila: self._copiar_cuit(f))
         boton_cuit.setEnabled(bool(fila.cuit))
-        boton_concepto = _boton(
-            self._COL_CONCEPTO, "📋 Concepto", lambda _c=False, f=fila: self._copiar_concepto(f),
-        )
+        _contenedor(self._COL_BOTONES_3, boton_deshacer, boton_cuit)
+
+        boton_concepto = _boton("📋 Concepto", lambda _c=False, f=fila: self._copiar_concepto(f))
         boton_concepto.setEnabled(bool(fila.concepto_a_facturar))
+        _contenedor(self._COL_BOTONES_4, boton_concepto)
 
     def _enfocar_primera_fila(self) -> None:
         """Pedido explícito de la clienta: "Cuando un concepto de

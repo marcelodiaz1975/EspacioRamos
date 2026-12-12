@@ -280,6 +280,36 @@ def recalcular_vacaciones_profesional(conn: sqlite3.Connection, id_profesional: 
     return len(agendadas)
 
 
+def recalcular_vacaciones_consultorio(conn: sqlite3.Connection, id_consultorio: int) -> int:
+    """Aclaración explícita de la clienta, cargando vacaciones a futuro:
+    "Esa x cantidad [el importe que se factura normalmente al exceder el
+    cupo, mostrado en el alerta] es a ese momento, no se tiene que
+    congelar el valor ya que puede haber cambios en los valores de los
+    consultorios para el momento de las vacaciones... aplica a cuando
+    excede el cupo y cuando no también" — ya existía el recálculo
+    cuando cambia la RESERVA del profesional (`recalcular_vacaciones_
+    profesional`, llamada desde "Modificar reserva" en `reservas.py`),
+    pero faltaba el caso en que lo que cambia es el VALOR del
+    consultorio (un aumento, `app.negocio.aumentos.confirmar_aumento`,
+    o una edición directa del campo en el catálogo "Consultorios")
+    — mismo gap que ya se había encontrado y resuelto para las
+    aisladas agendadas (`recalcular_valor_aisladas_agendadas`, mismo
+    módulo de aumentos) pero nunca para vacaciones.
+
+    Recalcula toda vacación agendada de cualquier profesional que tenga
+    (o haya tenido) una `ReservaRegular` en este consultorio — más
+    amplio que "solo los que la tienen vigente hoy", porque una
+    vacación a futuro puede depender de una reserva que recién empieza
+    a regir más adelante. Devuelve cuántas vacaciones se recalcularon
+    en total."""
+    ids_profesional = {
+        f["IdProfesional"] for f in conn.execute(
+            "SELECT DISTINCT IdProfesional FROM ReservaRegular WHERE IdConsultorio = ?", (id_consultorio,)
+        ).fetchall()
+    }
+    return sum(recalcular_vacaciones_profesional(conn, id_profesional) for id_profesional in ids_profesional)
+
+
 def tiene_vacacion(conn: sqlite3.Connection, id_profesional: int, fecha: str) -> bool:
     """True si el profesional tiene una vacación registrada que cubre esa
     fecha (DC-05 §1.1: libera TODOS sus consultorios para asignar

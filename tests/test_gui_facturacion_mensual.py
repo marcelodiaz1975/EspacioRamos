@@ -27,6 +27,13 @@ def _sin_dialogos_modales(monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
 
 
+def _boton_de_fila(tabla, fila_idx, columna, posicion=0):
+    """"Facturas para emitir" apila hasta dos botones por celda
+    (`_armar_botones_fila`, "doble fila de botones" pedido explícito de
+    la clienta) — `posicion` 0 es el de arriba, 1 el de abajo."""
+    return tabla.cellWidget(fila_idx, columna).layout().itemAt(posicion).widget()
+
+
 def test_pantalla_tiene_las_solapas_en_el_orden_esperado(qtbot, conn):
     """Pedido explícito de la clienta: "Le cambiamos el nombre a
     'Facturas para emitir', y la ponemos en primer lugar en el
@@ -1451,7 +1458,7 @@ def test_boton_deshacer_pendiente_comun_queda_deshabilitado(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
     fila_idx = next(i for i, f in enumerate(panel._filas) if f.nombre_completo == "Juan Pérez")
-    boton = panel.tabla.cellWidget(fila_idx, panel._COL_DESHACER)
+    boton = _boton_de_fila(panel.tabla, fila_idx, panel._COL_BOTONES_3, 0)
     assert not boton.isEnabled()
 
 
@@ -1503,7 +1510,7 @@ def test_boton_x_deshabilitado_para_fila_automatica(qtbot, conn):
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
     panel.actualizar()
-    boton_invalidar = panel.tabla.cellWidget(0, panel._COL_INVALIDAR)
+    boton_invalidar = _boton_de_fila(panel.tabla, 0, panel._COL_BOTONES_2, 1)
     assert boton_invalidar.isEnabled() is False
 
 
@@ -1515,7 +1522,7 @@ def test_boton_x_deshabilitado_si_ya_no_esta_pendiente(qtbot, conn):
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_listado_periodo
-    boton_invalidar = panel.tabla.cellWidget(0, panel._COL_INVALIDAR)
+    boton_invalidar = _boton_de_fila(panel.tabla, 0, panel._COL_BOTONES_2, 1)
     assert boton_invalidar.isEnabled() is False
 
 
@@ -1573,7 +1580,10 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     segundo, 'Archivar' tercero, Flecha Deshacer cuarto, '{ícono}CUIT'
     quinto, '{ícono}Concepto' sexto" + (ronda posterior) "Ubicame un
     botón chico... con una 'X' entre el botón 'Archivar' y el botón
-    'Deshacer'"."""
+    'Deshacer'" + (ronda posterior) "hacer una doble fila de botones al
+    final de la línea para ganar ese espacio de ancho" — el mismo orden
+    de lectura de siempre, ahora leyendo cada columna de arriba hacia
+    abajo antes de pasar a la siguiente."""
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo_anterior(periodo_actual(conn))}-10", NombreCompleto="Juan Pérez", Importe=1000,
     )
@@ -1582,10 +1592,12 @@ def test_botones_de_fila_quedan_en_el_orden_pedido(qtbot, conn):
     panel = pantalla.panel_listado_periodo
 
     textos = [
-        panel.tabla.cellWidget(0, col).text()
-        for col in (
-            panel._COL_EDITAR, panel._COL_FACTURADO, panel._COL_ARCHIVAR, panel._COL_INVALIDAR,
-            panel._COL_DESHACER, panel._COL_CUIT_BOTON, panel._COL_CONCEPTO,
+        _boton_de_fila(panel.tabla, 0, columna, posicion).text()
+        for columna, posicion in (
+            (panel._COL_BOTONES_1, 0), (panel._COL_BOTONES_1, 1),
+            (panel._COL_BOTONES_2, 0), (panel._COL_BOTONES_2, 1),
+            (panel._COL_BOTONES_3, 0), (panel._COL_BOTONES_3, 1),
+            (panel._COL_BOTONES_4, 0),
         )
     ]
     assert textos == ["Editar", "Facturado", "Archivar", "X", "↩", "📋 CUIT", "📋 Concepto"]

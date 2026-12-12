@@ -8,6 +8,7 @@ from app.negocio.vacaciones import (
     crear_vacacion,
     cupo_restante_actual,
     recalcular_vacacion,
+    recalcular_vacaciones_consultorio,
     recalcular_vacaciones_profesional,
 )
 from app.negocio.valores import obtener_porcentaje_descuento
@@ -336,3 +337,41 @@ def test_recalcular_vacacion_no_duplica_su_propia_fraccion_en_el_cupo(conn, cons
 
     assert vacacion_despues["FraccionSemanaConsumida"] == pytest.approx(vacacion_antes["FraccionSemanaConsumida"])
     assert vacacion_despues["CupoConsumidoPorcentaje"] == pytest.approx(vacacion_antes["CupoConsumidoPorcentaje"])
+
+
+def test_recalcular_vacaciones_consultorio_refleja_el_valor_hora_nuevo(conn, consultorio):
+    """Aclaración explícita de la clienta: "Esa x cantidad [el importe
+    mostrado en el alerta de cupo excedido] es a ese momento, no se
+    tiene que congelar el valor ya que puede haber cambios en los
+    valores de los consultorios para el momento de las vacaciones" —
+    si el Valor hora regular actual del consultorio cambia (un aumento,
+    o una edición directa del catálogo), una vacación agendada a
+    futuro tiene que reflejar el valor NUEVO, no el que regía al
+    cargarla."""
+    id_prof = _profesional_con_reserva(conn, consultorio, dias=("Lunes",), horas_por_dia=2)
+    id_vacacion, _ = crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2027-01-04", fecha_hasta="2027-01-04")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    obtener_repositorio(conn, "Consultorio").actualizar(consultorio, ValorHoraRegularActual=VALOR_HORA * 2)
+    cantidad = recalcular_vacaciones_consultorio(conn, consultorio)
+
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    assert cantidad == 1
+    assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_antes["ValorBonificado"] * 2)
+
+
+def test_recalcular_vacaciones_consultorio_no_toca_profesionales_de_otro_consultorio(conn, consultorio):
+    id_edificio = obtener_repositorio(conn, "Edificio").crear(Nombre="Otro edificio")
+    id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento="1")
+    otro_consultorio = obtener_repositorio(conn, "Consultorio").crear(
+        IdUnidad=id_unidad, NumeroConsultorio=2, ValorHoraRegularActual=VALOR_HORA,
+    )
+    id_prof_otro = _profesional_con_reserva(conn, otro_consultorio)
+    crear_vacacion(conn, id_profesional=id_prof_otro, fecha_desde="2027-01-04", fecha_hasta="2027-01-04")
+    vacacion_antes = obtener_repositorio(conn, "Vacacion").listar(IdProfesional=id_prof_otro)[0]
+
+    cantidad = recalcular_vacaciones_consultorio(conn, consultorio)
+
+    vacacion_despues = obtener_repositorio(conn, "Vacacion").listar(IdProfesional=id_prof_otro)[0]
+    assert cantidad == 0
+    assert vacacion_despues["ValorBonificado"] == pytest.approx(vacacion_antes["ValorBonificado"])
