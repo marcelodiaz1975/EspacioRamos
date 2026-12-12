@@ -5174,3 +5174,53 @@ fallar en silencio). pyflakes limpio en los dos archivos tocados. Suite
 de `test_gui_facturacion_mensual.py`/`test_facturacion_mensual.py`/
 `test_facturacion_myrian_castro.py`/`test_facturacion_inquilinos.py`/
 `test_migraciones.py`: 313 passed.
+
+## Transferencias recibidas: fix real — el botón "Eliminar registro" quedaba recortado fuera de pantalla (sin QScrollArea)
+
+Pregunta explícita de la clienta tras la respuesta anterior: "No hay
+botón eliminar registro como lo describís vos en el paso 3, cual sería
+ese botón?"
+
+Investigado: el botón SÍ existe en el código (abajo de "Crear", al lado
+de "Editar registro"), pero `_PanelIngresoDatos` ("Transferencias
+recibidas") era la ÚNICA solapa de "Facturación mensual" — y una de las
+pocas pantallas de TODO el sistema — cuyo panel izquierdo (buscador +
+formulario + los tres pares de botones + los cuatro filtros, una
+columna larga) nunca estuvo envuelto en un `QScrollArea`, a diferencia
+de la convención general de CLAUDE.md ("todo el panel... dentro de un
+`QScrollArea`") y de las otras tres solapas de casos especiales de este
+mismo archivo (Myrian Castro/Inquilinos/Rendición IT Expert SRL, que sí
+lo tienen). Reproducido con una ventana de 1000x420: el contenido corta
+justo después de "Relación", dejando "Titular cuenta receptora",
+"Importe", "Crear" y la fila "Editar registro"/"Eliminar registro" por
+completo fuera del área visible, SIN ninguna forma de desplazarse para
+alcanzarlos — exactamente el síntoma que describió la clienta. Las
+rondas anteriores que ajustaron esta solapa apuntaban a "que no haga
+falta escrolear" en una ventana de tamaño normal, pero ninguna contempló
+qué pasa en una ventana/resolución más chica que la usada para medir en
+ese momento.
+
+**Fix:** se envuelve TODO el contenido de la solapa (panel izquierdo +
+tabla) en un `QScrollArea` (`setWidgetResizable(True)`, mismo patrón
+"anidado" exacto que usa `PantallaCRUD`/`crud_generico.py` y las otras
+tres solapas de casos especiales) — invisible en una ventana de tamaño
+normal (no se nota ningún cambio visual), pero da una salida real
+cuando el contenido no entra: aparece la barra de scroll y cualquier
+control, por abajo que esté, queda alcanzable.
+
+**Respuesta a la clienta**: el botón se llama igual, "Eliminar
+registro", justo abajo de "Crear" y al lado de "Editar registro" (se
+habilita recién al seleccionar una fila de la tabla) — si no lo veía
+era porque la ventana no tenía alto suficiente para mostrar todo el
+panel y no había forma de bajar; con este fix ya se puede scrollear
+para llegar a él.
+
+Verificado con capturas de pantalla (Qt offscreen) a 1000x420: sin el
+fix el contenido corta antes de "Titular cuenta receptora"; con el fix
+aparece la barra de scroll y, al bajarla al máximo, se ven "Editar
+registro"/"Eliminar registro" y los cuatro filtros. pyflakes limpio en
+`app/gui/pantallas/facturacion_mensual.py`. Suite de `test_gui_
+facturacion_mensual.py`: 106 passed (sin regresiones por el cambio de
+jerarquía de widgets — las mediciones de geometría de otros tests ya
+existentes siguen dando igual, `mapToGlobal` resuelve la posición real
+en pantalla sin importar el anidado nuevo).

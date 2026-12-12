@@ -635,7 +635,31 @@ class _PanelIngresoDatos(QWidget):
         # intermedio (regla general de CLAUDE.md: cualquier contenedor
         # dentro de la solapa activa tiene que quedar del mismo tono
         # claro, no el gris default de Qt).
-        layout_externo = QHBoxLayout(self)
+        #
+        # Bug real reportado por la clienta: "no hay botón eliminar
+        # registro" — el panel izquierdo (buscador + formulario + los
+        # tres pares de botones + los cuatro filtros) nunca estuvo
+        # envuelto en un `QScrollArea`, a diferencia de TODAS las demás
+        # pantallas del sistema (convención de CLAUDE.md) y de las otras
+        # tres solapas de casos especiales de este mismo archivo (Myrian
+        # Castro/Inquilinos/Rendición IT Expert SRL, que sí lo tienen) —
+        # en una ventana/resolución más chica que la usada al diseñar
+        # esta solapa, el contenido no entraba completo y lo de más
+        # abajo (Editar/Eliminar registro, los filtros) quedaba
+        # recortado fuera del área visible, sin ninguna forma de
+        # desplazarse para verlo. Mismo patrón "anidado" exacto que
+        # `PantallaCRUD`/`crud_generico.py`: se envuelve TODO (panel
+        # izquierdo + tabla) en un solo `QScrollArea`, la tabla sigue
+        # con `stretch=1` adentro — el scroll solo aparece si de verdad
+        # no entra, invisible en una ventana normal.
+        layout_scroll = QVBoxLayout(self)
+        layout_scroll.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        contenido = QWidget()
+        contenido.setObjectName("panelSolapa")
+        layout_externo = QHBoxLayout(contenido)
         panel_izquierda = QWidget()
         panel_izquierda.setObjectName("panelSolapa")
         layout = QVBoxLayout(panel_izquierda)
@@ -879,6 +903,9 @@ class _PanelIngresoDatos(QWidget):
         ):
             header.setSectionResizeMode(columna, QHeaderView.ResizeMode.ResizeToContents)
         layout_externo.addWidget(self.tabla, stretch=1)
+
+        scroll.setWidget(contenido)
+        layout_scroll.addWidget(scroll)
 
         self._foco = instalar_enter_avanza_foco(
             [
