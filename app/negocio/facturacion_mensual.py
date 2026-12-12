@@ -171,9 +171,12 @@ def importe_sin_formato(importe: float | None) -> str:
     de la clienta) — a diferencia de `cuit_sin_guiones`, acá sí hace
     falta transformar: `formatear_moneda` (`app.negocio.formato`)
     arma "$ 150.000,00" (criterio argentino, "." miles/"," decimal,
-    usado en todo el sistema) — se le sacan el signo y el separador de
-    miles, conservando la "," decimal con el mismo criterio."""
-    return formatear_moneda(importe or 0).replace("$ ", "").replace(".", "")
+    usado en todo el sistema) — se le sacan el signo de moneda y el
+    separador de miles, y la "," decimal pasa a "." (pedido explícito
+    de la clienta: "es la forma en que la toma la página de ARCA", que
+    es donde pega el valor copiado — formato con punto decimal, no el
+    criterio argentino del resto del sistema)."""
+    return formatear_moneda(importe or 0).replace("$ ", "").replace(".", "").replace(",", ".")
 
 
 def clave_orden_facturacion(fecha: str | None, titular: str | None, cuit: str | None) -> tuple:

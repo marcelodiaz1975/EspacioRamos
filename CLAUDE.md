@@ -5497,3 +5497,28 @@ mismo test falla). pyflakes limpio en los tres archivos tocados
 archivos de test). Suite de `test_gui_control_pagos.py`/`test_gui_
 estilos.py`/`test_control_pagos.py`/`test_gui_widget_foco.py`: 125
 passed.
+
+**Corrección inmediata de la clienta sobre el botón "Importe":**
+
+> "Solo una correción más, el nuevo botón de copiar importe dentro de
+> la solapa 'Facturas para emitir' que copie el importe como está,
+> pero en lugar de la separación decimal con una coma que la haga con
+> un punto, es la forma en que la toma la página de ARCA, que es donde
+> pienso usar esa función."
+
+`importe_sin_formato` pasa de conservar la "," decimal (criterio
+argentino del resto del sistema) a reemplazarla por "." — agrega
+`.replace(",", ".")` al final de la cadena de `.replace(...)` ya
+existente, después de sacar el separador de miles (si se hiciera antes,
+el "." del separador de miles terminaría pisado junto con el decimal).
+"150000,00" pasa a copiarse como "150000.00" — formato que acepta la
+página de ARCA, donde la clienta pega el valor. Tests actualizados
+(mismos nombres, valores esperados con "." en vez de ","):
+`tests/test_facturacion_mensual.py`
+(`test_importe_sin_formato_quita_signo_de_moneda_y_separador_de_miles`/
+`test_importe_sin_formato_sin_valor_devuelve_cero`); `tests/test_gui_
+facturacion_mensual.py`
+(`test_boton_importe_copia_el_numero_sin_signo_de_moneda_ni_separador_
+de_miles`). pyflakes limpio en `app/negocio/facturacion_mensual.py` y
+los dos archivos de test. Suite de `test_facturacion_mensual.py`/`test_
+gui_facturacion_mensual.py`: 199 passed.

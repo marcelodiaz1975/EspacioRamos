@@ -1578,7 +1578,9 @@ def test_boton_importe_copia_el_numero_sin_signo_de_moneda_ni_separador_de_miles
     """Pedido explícito de la clienta: "Abajo del botón 'Concepto'
     agregame uno que diga 'Importe' con el símbolo de copiar también
     adelante... Al presionar ahí me copia el importe en números, sin
-    signo de moneda ni separadores de miles"."""
+    signo de moneda ni separadores de miles" — ronda posterior: "en
+    lugar de la separación decimal con una coma que la haga con un
+    punto, es la forma en que la toma la página de ARCA"."""
     periodo = periodo_anterior(periodo_actual(conn))
     obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
         Fecha=f"{periodo}-10", NombreCompleto="Juan Pérez", Importe=150000, Estado="Pendiente",
@@ -1589,7 +1591,7 @@ def test_boton_importe_copia_el_numero_sin_signo_de_moneda_ni_separador_de_miles
 
     panel._copiar_importe(panel._filas[0])
 
-    assert QGuiApplication.clipboard().text() == "150000,00"
+    assert QGuiApplication.clipboard().text() == "150000.00"
 
 
 def test_boton_importe_deshabilitado_para_fila_automatica_sin_importe_propio(qtbot, conn):

@@ -93,14 +93,17 @@ def test_cuit_sin_guiones_sin_valor_devuelve_vacio():
 def test_importe_sin_formato_quita_signo_de_moneda_y_separador_de_miles():
     """Pedido explícito de la clienta sobre el botón "Importe" de
     "Facturas para emitir": "me copia el importe en números, sin signo
-    de moneda ni separadores de miles" — conserva la "," decimal, mismo
-    criterio argentino de `formatear_moneda` usado en todo el sistema."""
-    assert importe_sin_formato(150000) == "150000,00"
-    assert importe_sin_formato(1234567.5) == "1234567,50"
+    de moneda ni separadores de miles" — ronda posterior: "en lugar de
+    la separación decimal con una coma que la haga con un punto, es la
+    forma en que la toma la página de ARCA" — a diferencia del criterio
+    argentino de `formatear_moneda` (usado en todo el resto del
+    sistema), acá el decimal va con punto."""
+    assert importe_sin_formato(150000) == "150000.00"
+    assert importe_sin_formato(1234567.5) == "1234567.50"
 
 
 def test_importe_sin_formato_sin_valor_devuelve_cero():
-    assert importe_sin_formato(None) == "0,00"
+    assert importe_sin_formato(None) == "0.00"
 
 
 # --------------------------------------------------------------- generar_instancias_facturacion
