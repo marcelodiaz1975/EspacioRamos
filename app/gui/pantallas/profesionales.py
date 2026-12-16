@@ -232,15 +232,15 @@ def _campos_profesional(conn: sqlite3.Connection) -> list[Campo]:
         # por default — ver `Campo.formato_fecha`): pedido explícito de
         # la clienta, el día de la semana de un nacimiento no aporta
         # nada (a diferencia de una fecha operativa como Vigencia o
-        # Fecha de ausencia). `anio_calendario_inicial=2000`: pedido
-        # explícito de la clienta, "que el año arranque en el 2000 para
-        # a partir de ahí seleccionar la fecha de nacimiento" — sin
-        # esto, el calendario arranca en 1900 (`_FECHA_SIN_DATO` de
-        # `crud_generico.py`), bastante más lejos de la fecha de
-        # nacimiento típica de un profesional.
+        # Fecha de ausencia). `default_hace_anios=30`: pedido explícito
+        # de la clienta, "al agregar un registro, o mientras el campo...
+        # esté vacío, que la fecha seleccionada por defecto sea 30 años
+        # anterior al día en curso" — reemplaza al `anio_calendario_
+        # inicial=2000` que tenía antes (ya no hace falta: con un valor
+        # concreto seteado, el calendario arranca solo posicionado ahí).
         Campo(
             "FechaNacimiento", "Fecha de nacimiento", tipo="fecha", formato_fecha="dd-MM-yyyy",
-            anio_calendario_inicial=2000,
+            default_hace_anios=30,
         ),
         Campo("Domicilio", "Domicilio"),
         Campo("DomicilioLocalidad", "Localidad"),
@@ -884,6 +884,7 @@ class _PanelProfesionales(QWidget):
             QMessageBox.warning(self, "Documentación", str(error))
             return
         self._actualizar_documentacion()
+        QMessageBox.information(self, "Documentación", "Archivo cargado con éxito.")
 
     def _eliminar_documento(self) -> None:
         codigo = self._codigo_seleccionado()

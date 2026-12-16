@@ -10,6 +10,7 @@ import sqlite3
 from datetime import date, timedelta
 
 from app.negocio.dias import fecha_a_dia_semana, fecha_actual
+from app.negocio.feriados import es_feriado_relevante
 
 
 def obtener_porcentaje_descuento(conn: sqlite3.Connection, horas_semanales: float) -> float:
@@ -84,12 +85,25 @@ def valor_regular_por_rango_dias(
     """Suma, día por día del rango [fecha_desde, fecha_hasta], el valor
     bruto (sin descuento por volumen) de las horas regulares que el
     profesional tiene reservadas ese día de la semana. Usado para prorratear
-    vacaciones y liquidaciones sobre reservas reales, no sobre un promedio."""
+    vacaciones y liquidaciones sobre reservas reales, no sobre un promedio.
+
+    Un día que ya es feriado relevante (`es_feriado_relevante`, % > 0) se
+    salta por completo — bug real reportado por la clienta: una licencia/
+    vacación/ausencia que incluye un feriado dentro de su rango volvía a
+    sumar el valor de ese día al monto bonificado, pese a que ese mismo
+    día ya se descuenta aparte en `liquidaciones._calcular_descuentos_
+    feriados` (termina doblemente descontado — el profesional queda
+    debiendo menos de lo que corresponde). Un día que ya no se factura por
+    ser feriado no tiene nada que "bonificar" de más por estar también
+    dentro de una ausencia."""
     total = 0.0
     dia_actual = date.fromisoformat(fecha_desde)
     dia_final = date.fromisoformat(fecha_hasta)
     while dia_actual <= dia_final:
         fecha_iso = dia_actual.isoformat()
+        if es_feriado_relevante(conn, fecha_iso):
+            dia_actual += timedelta(days=1)
+            continue
         filas = conn.execute(
             """
             SELECT rr.HoraInicio, rr.HoraFin, c.ValorHoraRegularActual

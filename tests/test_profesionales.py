@@ -366,23 +366,25 @@ def test_fecha_contacto_ya_cargada_se_precarga_y_no_la_pisa_la_de_hoy(qtbot, con
     assert dialogo.valores()["FechaContacto"] == "2020-01-15"
 
 
-def test_fecha_nacimiento_calendario_arranca_en_el_anio_2000_en_un_alta_nueva(qtbot, conn):
-    """Pedido explícito de la clienta: "que el año arranque en el 2000
-    para a partir de ahí seleccionar la fecha de nacimiento del
-    profesional" — a diferencia de Fecha de contacto (`default_hoy`),
-    acá el campo SIGUE mostrando "(sin fecha)" hasta que se elige un
-    día (no se precarga ningún valor real); solo cambia a qué página
-    del calendario salta el popup al abrirse (`Campo.anio_calendario_
-    inicial`), para no tener que retroceder ~100 años desde 1900 a
-    mano."""
+def test_fecha_nacimiento_calendario_arranca_30_anios_atras_en_un_alta_nueva(qtbot, conn):
+    """Reemplaza al viejo pedido de "que el año arranque en el 2000"
+    (`anio_calendario_inicial`, que solo reposicionaba el popup sin
+    precargar ningún valor real) — pedido más reciente y explícito de
+    la clienta: "al agregar un registro... que la fecha seleccionada
+    por defecto sea 30 años anterior al día en curso" — acá el campo
+    YA arranca con ese valor concreto (`default_hace_anios=30`), así
+    que el popup del calendario cae solo en ese mismo año, sin
+    necesitar `anio_calendario_inicial` (que se saca de este campo)."""
+    from PySide6.QtCore import QDate
     dialogo = _nuevo_dialogo_con_hook(conn, qtbot)
     entrada = dialogo._entradas["FechaNacimiento"]
-    assert entrada.text() == "(sin fecha)"
-    assert entrada.calendarWidget().yearShown() == 2000
-    assert entrada.calendarWidget().monthShown() == 1
+    esperado = QDate.currentDate().addYears(-30)
+    assert entrada.date() == esperado
+    assert entrada.calendarWidget().yearShown() == esperado.year()
+    assert entrada.calendarWidget().monthShown() == esperado.month()
 
 
-def test_fecha_nacimiento_ya_cargada_no_salta_al_anio_2000(qtbot, conn):
+def test_fecha_nacimiento_ya_cargada_no_usa_el_default_de_30_anios(qtbot, conn):
     id_prof = conn.execute(
         "INSERT INTO Profesional (CategoriaProfesional, Apellido, FechaNacimiento) VALUES ('R', 'Gómez', '1985-06-20')"
     ).lastrowid
@@ -1277,6 +1279,28 @@ def test_agregar_documento_lo_copia_y_lo_lista(qtbot, conn, tmp_path, monkeypatc
     assert (tmp_path / "base" / "Sistema DF" / "Profesionales" / "R3 - Ramos" / "Documentación" / "DNI completo.pdf").exists()
 
 
+def test_agregar_documento_muestra_alerta_de_exito(qtbot, conn, tmp_path, monkeypatch):
+    """Pedido explícito de la clienta: cartel de proceso exitoso al
+    cargar un archivo de documentación."""
+    conn.execute("UPDATE Configuracion SET CarpetaBaseArchivos = ? WHERE IdConfiguracion = 1", (str(tmp_path / "base"),))
+    obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Ramos", IdCodigo="R3")
+    conn.commit()
+    origen = tmp_path / "dni.pdf"
+    origen.write_bytes(b"x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(origen), "")))
+    llamadas = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: llamadas.append(a)))
+
+    pantalla = _PanelProfesionales(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.crud_profesionales.tabla_widget.selectRow(0)
+
+    pantalla._agregar_documento()
+
+    assert len(llamadas) == 1
+    assert "éxito" in llamadas[0][-1]
+
+
 def test_agregar_documento_pregunta_por_defecto_si_borrar_el_original_y_lo_borra(qtbot, conn, tmp_path, monkeypatch):
     """Pedido explícito de la clienta: al subir un archivo al legajo,
     preguntar si borrarlo de donde se lo está levantando — por defecto
@@ -1595,12 +1619,32 @@ def test_dialogo_se_ensancha_para_que_entren_etiquetas_largas(qtbot, conn):
     assert dialogo.width() > 480  # el campo de "Día del mes para plazo extendido..." no entraba en el ancho fijo viejo
 
 
-def test_fecha_nacimiento_sin_cargar_no_guarda_hoy_por_defecto(qtbot, conn):
-    """Bug real: un `QDateEdit` siempre tiene algún valor concreto — sin
-    el sentinel "(sin fecha)", un alta nueva sin tocar el campo hubiera
-    guardado la fecha de hoy como si fuera el nacimiento real."""
+def test_fecha_nacimiento_sin_cargar_arranca_30_anios_atras(qtbot, conn):
+    """Pedido explícito de la clienta: "al agregar un registro, o
+    mientras el campo 'Fecha de nacimiento' esté vacío, que la fecha
+    seleccionada por defecto sea 30 años anterior al día en curso" —
+    mismo mecanismo que `default_hoy` (Fecha de contacto), con
+    `default_hace_anios=30` (`Campo`, `crud_generico.py`): el campo
+    arranca en un valor REAL (no en el sentinel "(sin fecha)"), así que
+    si no se toca, ese es el valor que se guarda."""
     dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Nuevo registro")
     qtbot.addWidget(dialogo)
+    from PySide6.QtCore import QDate
+    esperado = QDate.currentDate().addYears(-30)
+    assert dialogo._entradas["FechaNacimiento"].date() == esperado
+    dialogo._entradas["Apellido"].setText("Gómez")
+    assert dialogo.valores()["FechaNacimiento"] == esperado.toString("yyyy-MM-dd")
+
+
+def test_fecha_nacimiento_se_puede_vaciar_igual(qtbot, conn):
+    """El default de 30 años atrás no le saca al campo la posibilidad de
+    quedar realmente vacío — el sentinel "(sin fecha)" se sigue
+    instalando igual (`setMinimumDate`/`setSpecialValueText`), mismo
+    criterio que cualquier otro campo fecha opcional."""
+    dialogo = _DialogoRegistro(conn, _campos_profesional(conn), "Nuevo registro")
+    qtbot.addWidget(dialogo)
+    from PySide6.QtCore import QDate
+    dialogo._entradas["FechaNacimiento"].setDate(QDate(1900, 1, 1))  # _FECHA_SIN_DATO
     assert dialogo._entradas["FechaNacimiento"].text() == "(sin fecha)"
     dialogo._entradas["Apellido"].setText("Gómez")
     assert dialogo.valores()["FechaNacimiento"] is None

@@ -3,7 +3,9 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.ausencias import cancelar_ausencia, crear_ausencia, esta_ausente
+from app.negocio.licencias import crear_licencia
 from app.negocio.reservas import crear_reserva_aislada, crear_reserva_regular
+from app.negocio.vacaciones import crear_vacacion
 from app.repositorio.registro import obtener_repositorio
 
 
@@ -141,6 +143,76 @@ def test_esta_ausente_con_horario_puntual_solo_cubre_ese_rango(conn, profesional
     assert esta_ausente(conn, profesional, "2026-08-10", hora=11) is False
     # sin `hora`, se sigue comportando como "todo el día" (compatibilidad con los llamadores existentes)
     assert esta_ausente(conn, profesional, "2026-08-10") is True
+
+
+def _id_tipo_licencia(conn, nombre):
+    return obtener_repositorio(conn, "TipoLicencia").listar(Nombre=nombre)[0]["IdTipoLicencia"]
+
+
+def test_crear_ausencia_bloquea_si_se_superpone_con_vacacion_ya_cargada(conn, profesional, consultorio):
+    """Pedido explícito de la clienta: "si yo le intento cargar por
+    duplicado a un profesional por error algo que tenía cargado
+    previamente sin importar el tipo de ausencia registrada... quiero
+    que emita una validación y que bloquee la carga por superponerse
+    en forma total o parcial con lo que estaba cargado de antemano" —
+    acá: una Vacacion ya cargada bloquea una Ausencia que se superpone
+    parcialmente (Ausencia 08-12 al 08-16, Vacacion 08-10 al 08-14)."""
+    crear_reserva_regular(
+        conn, id_profesional=profesional, id_consultorio=consultorio, dia_semana="Lunes",
+        hora_inicio=9, hora_fin=12, vigencia_inicio="2020-01-01",
+    )
+    crear_vacacion(conn, id_profesional=profesional, fecha_desde="2026-08-10", fecha_hasta="2026-08-14")
+
+    with pytest.raises(ValueError, match="vacación"):
+        crear_ausencia(conn, id_profesional=profesional, fecha_desde="2026-08-12", fecha_hasta="2026-08-16")
+
+
+def test_crear_ausencia_bloquea_si_se_superpone_con_licencia_ya_cargada(conn, profesional, consultorio):
+    crear_reserva_regular(
+        conn, id_profesional=profesional, id_consultorio=consultorio, dia_semana="Lunes",
+        hora_inicio=9, hora_fin=12, vigencia_inicio="2020-01-01",
+    )
+    id_tipo = _id_tipo_licencia(conn, "Licencia médica")
+    crear_licencia(
+        conn, id_profesional=profesional, id_tipo_licencia=id_tipo,
+        fecha_desde="2026-08-10", fecha_hasta="2026-08-14",
+    )
+
+    with pytest.raises(ValueError, match="licencia"):
+        crear_ausencia(conn, id_profesional=profesional, fecha_desde="2026-08-14", fecha_hasta="2026-08-20")
+
+
+def test_crear_ausencia_sin_superposicion_real_no_bloquea(conn, profesional, consultorio):
+    crear_reserva_regular(
+        conn, id_profesional=profesional, id_consultorio=consultorio, dia_semana="Lunes",
+        hora_inicio=9, hora_fin=12, vigencia_inicio="2020-01-01",
+    )
+    crear_vacacion(conn, id_profesional=profesional, fecha_desde="2026-08-10", fecha_hasta="2026-08-14")
+
+    id_ausencia = crear_ausencia(conn, id_profesional=profesional, fecha_desde="2026-08-15", fecha_hasta="2026-08-20")
+    assert obtener_repositorio(conn, "Ausencia").obtener(id_ausencia) is not None
+
+
+def test_crear_ausencia_no_bloquea_por_una_de_otro_profesional(conn, profesional, consultorio):
+    otro = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Otro")
+    crear_ausencia(conn, id_profesional=otro, fecha_desde="2026-08-10", fecha_hasta="2026-08-14")
+
+    id_ausencia = crear_ausencia(conn, id_profesional=profesional, fecha_desde="2026-08-10", fecha_hasta="2026-08-14")
+    assert obtener_repositorio(conn, "Ausencia").obtener(id_ausencia) is not None
+
+
+def test_crear_ausencia_por_reubicacion_no_bloquea_pese_a_superponerse(conn, profesional, consultorio):
+    """`verificar_superposicion=False`, mismo criterio que usa
+    `_registrar_ausencia_por_reubicacion` (`reservas.py`): dos
+    reubicaciones el mismo día, en consultorios distintos del mismo
+    profesional, son legítimas y no tienen que chocar entre sí."""
+    crear_ausencia(conn, id_profesional=profesional, fecha_desde="2026-08-10", fecha_hasta="2026-08-10")
+
+    id_ausencia = crear_ausencia(
+        conn, id_profesional=profesional, fecha_desde="2026-08-10", fecha_hasta="2026-08-10",
+        id_consultorio=consultorio, motivo="Reubicación", verificar_superposicion=False,
+    )
+    assert obtener_repositorio(conn, "Ausencia").obtener(id_ausencia) is not None
 
 
 def test_cancelar_ausencia_no_bloquea_por_aislada_de_otro_horario(conn, profesional, consultorio):

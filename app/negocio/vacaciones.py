@@ -40,6 +40,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
+from app.negocio.ausencias import verificar_no_superposicion_ausencias
 from app.negocio.conflictos_aisladas import aisladas_bloqueadas_por_anulacion, mensaje_conflicto_aislada
 from app.negocio.dias import fecha_actual
 from app.negocio.formato import formatear_moneda
@@ -216,6 +217,7 @@ def crear_vacacion(
     if fecha_hasta < fecha_desde:
         raise ValueError("FechaHasta debe ser posterior o igual a FechaDesde")
     _validar_periodo_no_cruza_anio(fecha_desde, fecha_hasta)
+    verificar_no_superposicion_ausencias(conn, id_profesional, fecha_desde, fecha_hasta)
 
     sim = simular_vacacion(conn, id_profesional=id_profesional, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta)
     fecha_hoy = fecha_actual(conn).isoformat()

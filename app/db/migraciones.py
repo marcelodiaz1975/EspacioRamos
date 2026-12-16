@@ -24,8 +24,10 @@ from app.negocio.facturacion_mensual import (
     CONCEPTO_A_FACTURAR_DEFAULT,
     CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE,
 )
+from app.negocio.licencias import recalcular_licencias_profesional
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
+from app.negocio.vacaciones import recalcular_vacaciones_profesional
 
 # (tabla, columna, definición SQL de la columna — tipo + constraints)
 _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
@@ -1324,6 +1326,50 @@ def _fijar_destinatario_it_expert_para_facturas_existentes(conn: sqlite3.Connect
     )
 
 
+def _recalcular_vacaciones_y_licencias_con_feriado_duplicado(conn: sqlite3.Connection) -> None:
+    """Bug real reportado por la clienta, con PDF de liquidación
+    adjuntado: "Recién le cargué una licencia a una profesional, puse
+    desde el 23/12 hasta el 31/12, le descontó el feriado (o día
+    especial) del 31/12 que tengo cargado dentro de ese mismo ítem
+    cuando ya estaba descontado por otro lado."
+
+    Caso real confirmado contra la BD adjuntada (Lic. Gabriela Icutza,
+    licencia 23/12 al 31/12): su único día feriado relevante DENTRO del
+    rango que además cae en un día con reserva regular es el viernes
+    25/12 (Navidad) — `valor_regular_por_rango_dias` (`app.negocio.
+    valores`, ver ese fix) sumaba el valor de ESE mismo día al
+    `ValorBonificado` de la licencia, pese a que el viernes 25/12 YA se
+    descuenta aparte en la liquidación (`_calcular_descuentos_
+    feriados`) — quedaba descontado dos veces, una por feriado y otra
+    (de más) dentro de la licencia.
+
+    Con el fix ya aplicado en `valor_regular_por_rango_dias`, se
+    recalcula una sola vez toda Vacacion/Licencia AGENDADA (todavía no
+    terminó — una ya cerrada se usó para liquidar un período ya
+    emitido, no tiene sentido tocarla retroactivamente) de cualquier
+    profesional que tenga al menos una de las dos, reusando
+    `recalcular_vacaciones_profesional`/`recalcular_licencias_
+    profesional` (los mismos mecanismos ya existentes para "la reserva/
+    tarifa cambió después de registrar la ausencia") — no hace falta
+    ningún flag de "una sola vez": recalcular con la fórmula correcta
+    siempre da el mismo resultado si se repite, es naturalmente
+    idempotente."""
+    for tabla in ("Vacacion", "Licencia"):
+        existe_tabla = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (tabla,)
+        ).fetchone()
+        if not existe_tabla:
+            return
+    ids_profesional = {
+        f["IdProfesional"] for f in conn.execute("SELECT DISTINCT IdProfesional FROM Vacacion").fetchall()
+    } | {
+        f["IdProfesional"] for f in conn.execute("SELECT DISTINCT IdProfesional FROM Licencia").fetchall()
+    }
+    for id_profesional in ids_profesional:
+        recalcular_vacaciones_profesional(conn, id_profesional)
+        recalcular_licencias_profesional(conn, id_profesional)
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1374,4 +1420,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _ampliar_estado_registro_facturacion_a_invalido(conn)
     _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn)
     _fijar_destinatario_it_expert_para_facturas_existentes(conn)
+    _recalcular_vacaciones_y_licencias_con_feriado_duplicado(conn)
     conn.commit()

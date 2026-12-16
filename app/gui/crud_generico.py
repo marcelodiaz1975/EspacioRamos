@@ -185,11 +185,27 @@ class Campo:
     "hoy"). Sigue siendo editable/vaciable como cualquier campo fecha
     opcional (el sentinel "(sin fecha)" se instala igual, ver
     `_crear_entrada`) — solo cambia el valor con el que arranca."""
+    default_hace_anios: int | None = None
+    """Solo para tipo="fecha" NO `requerido` (estático), sin valor
+    cargado: mismo mecanismo que `default_hoy` pero arrancando en la
+    fecha de hoy menos esta cantidad de años, en vez de hoy mismo —
+    pedido puntual de Profesionales para Fecha de nacimiento ("mientras
+    el campo... esté vacío, que la fecha seleccionada por defecto sea
+    30 años anterior al día en curso", tanto al dar de alta un
+    profesional como al editar uno que todavía no la tiene cargada,
+    los dos casos en que `_crear_entrada` recibe `valor=None`). Mismo
+    criterio que `default_hoy`: sigue siendo editable/vaciable como
+    cualquier campo fecha opcional, solo cambia el valor con el que
+    arranca — y, si no se toca, SÍ queda ese valor al guardar (no es un
+    simple reposicionamiento del calendario como `anio_calendario_
+    inicial`, de ahí que los dos convivan en el mismo campo: este fija
+    el valor concreto, el otro solo adelanta el año visible del popup
+    por si el profesional decide cambiarlo igual)."""
     anio_calendario_inicial: int | None = None
     """Solo para tipo="fecha" sin valor cargado (ni `requerido` ni
-    `default_hoy`, que ya fuerzan un valor real): el popup del
-    calendario arranca posicionado en este año en vez de arrastrar el
-    año de `_FECHA_SIN_DATO` (1900) — pedido puntual de Profesionales
+    `default_hoy`/`default_hace_anios`, que ya fuerzan un valor real):
+    el popup del calendario arranca posicionado en este año en vez de
+    arrastrar el año de `_FECHA_SIN_DATO` (1900) — pedido puntual de Profesionales
     para Fecha de nacimiento ("que el año arranque en el 2000 para a
     partir de ahí seleccionar la fecha de nacimiento", en vez de tener
     que retroceder a mano ~100 años desde 1900 cada vez). No cambia el
@@ -1096,6 +1112,8 @@ class _DialogoRegistro(QDialog):
                 entrada.setDate(fecha_qt)
             elif campo.requerido or campo.default_hoy:
                 entrada.setDate(QDate.currentDate())
+            elif campo.default_hace_anios is not None:
+                entrada.setDate(QDate.currentDate().addYears(-campo.default_hace_anios))
             else:
                 entrada.setDate(_FECHA_SIN_DATO)
                 if campo.anio_calendario_inicial is not None:

@@ -3423,6 +3423,12 @@ class _PanelReservasAisladas(QWidget):
             id_consultorio=id_consultorio_no_usado, motivo="Reubicación",
             observacion=f"Compensada por la reserva aislada del {fecha_aislada}",
             id_reserva_aislada=id_reserva_aislada,
+            # Este flujo automático puede repetir legítimamente la misma
+            # fecha con otra Ausencia ya cargada, en un consultorio
+            # distinto del mismo profesional (dos reubicaciones el mismo
+            # día) — el bloqueo por superposición es para la carga
+            # MANUAL por error desde la pantalla de Ausencias.
+            verificar_superposicion=False,
         )
         self.conn.commit()
 
@@ -3659,6 +3665,7 @@ class _PanelReservaExtraordinaria(QWidget):
         """F3 ("Reiniciar solapa"): mismo criterio que las otras dos
         solapas de Reservas."""
         self._orden.reiniciar()
+        self.check_ver_historial.setChecked(False)
         self._resetear_formulario()
         self.actualizar()
         self.combo_profesional.setFocus()
@@ -3800,7 +3807,21 @@ class _PanelReservaExtraordinaria(QWidget):
         self._orden = OrdenTabla(self.tabla, self.actualizar)
         self.tabla.itemSelectionChanged.connect(self._actualizar_botones)
         instalar_eliminar_con_tecla(self.tabla, self._cancelar)
-        layout_externo.addWidget(self.tabla, stretch=1)
+
+        # Pedido explícito de la clienta: check "Ver el historial
+        # completo" (destildado por defecto, mismo criterio que
+        # Regulares/Aisladas) — acá, sin grilla propia embebida, va en
+        # su propia fila arriba de la tabla en vez de al lado de un
+        # combo de visualización.
+        layout_tabla = QVBoxLayout()
+        fila_check = QHBoxLayout()
+        fila_check.addStretch()
+        self.check_ver_historial = QCheckBox("Ver el historial completo")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        fila_check.addWidget(self.check_ver_historial)
+        layout_tabla.addLayout(fila_check)
+        layout_tabla.addWidget(self.tabla)
+        layout_externo.addLayout(layout_tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
             [
@@ -4057,15 +4078,24 @@ class _PanelReservaExtraordinaria(QWidget):
         # vacío (solo el placeholder gris "Qué se está cobrando").
         self.campo_item.setText("Reserva extraordinaria")
         self.spin_monto.setValue(0)
+        # Pedido explícito de la clienta: que el foco vuelva al inicio de
+        # la cadena al cargar una reserva — mismo criterio que Reservas
+        # aisladas, que ya lo hace acá mismo (`_resetear_formulario`, no
+        # en `_crear`, para que valga también para F3/`reiniciar`).
+        self.combo_profesional.setFocus()
 
     def actualizar(self) -> None:
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         todas = [r for r in obtener_repositorio(self.conn, "ReservaAislada").listar() if r["EsExtraordinaria"]]
         if id_profesional_filtro is not None:
-            filtradas = [r for r in todas if r["IdProfesional"] == id_profesional_filtro]
-        else:
+            todas = [r for r in todas if r["IdProfesional"] == id_profesional_filtro]
+        if self.check_ver_historial.isChecked():
             filtradas = todas
+        else:
+            hoy = fecha_actual(self.conn)
+            primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+            filtradas = [r for r in todas if r["Fecha"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None, sqlite3.Row | None]] = []
         for r in filtradas:

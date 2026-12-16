@@ -4636,6 +4636,25 @@ def test_crear_reserva_extraordinaria_se_guarda_y_copia_mensaje_al_portapapeles(
     assert "Uso del consultorio para un taller puntual" in copiado[0]
 
 
+def test_crear_reserva_extraordinaria_devuelve_el_foco_al_selector_de_profesional(qtbot, conn):
+    """Pedido explícito de la clienta: "que cuando se cargue una reserva
+    el foco pase el inicio de la cadena nuevamente" — mismo criterio ya
+    pedido para Reservas aisladas."""
+    _preparar_categoria_a(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    pantalla.show()
+    qtbot.waitExposed(pantalla)
+    pantalla.pestanas.setCurrentWidget(pantalla.panel_extraordinaria)
+    panel = pantalla.panel_extraordinaria
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_item.setText("Taller puntual")
+    panel.spin_monto.setValue(1000)
+    panel.spin_monto.setFocus()
+    panel._crear()
+    qtbot.waitUntil(lambda: panel.combo_profesional.hasFocus())
+
+
 def test_crear_reserva_extraordinaria_de_profesional_a_marca_mensaje_generado_queda_azul(qtbot, conn, monkeypatch):
     """Mismo criterio que "Reservas aisladas": una extraordinaria a un
     profesional A también deja azul en el Centro de mensajería."""
@@ -4890,6 +4909,49 @@ def test_tabla_extraordinaria_ordena_por_fecha_ascendente_por_defecto(qtbot, con
     assert panel.tabla.rowCount() == 2
     assert panel.tabla.item(0, 8).text() == "Taller cercano"
     assert panel.tabla.item(1, 8).text() == "Taller lejano"
+
+
+def test_check_ver_historial_extraordinaria_oculta_por_defecto_lo_anterior_al_mes_en_curso(qtbot, conn):
+    """Pedido explícito de la clienta: "por defecto sin seleccionar, asi
+    solo muestra lo del mes en curso en adelante" — mismo criterio que
+    Reservas regulares/aisladas, acá sin grilla propia: check destildado
+    por default, oculta cualquier reserva extraordinaria de un mes
+    anterior al actual."""
+    _preparar_categoria_a(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_extraordinaria
+    assert panel.check_ver_historial.isChecked() is False
+    hoy = panel.campo_fecha.date()
+
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_item.setText("Taller del mes en curso")
+    panel.spin_monto.setValue(1000)
+    panel._crear()
+
+    panel.combo_profesional.setCurrentIndex(1)
+    panel.campo_item.setText("Taller de un mes anterior")
+    panel.spin_monto.setValue(2000)
+    panel.campo_fecha.setDate(hoy.addMonths(-2))
+    panel._crear()
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, 8).text() == "Taller del mes en curso"
+
+    panel.check_ver_historial.setChecked(True)
+    assert panel.tabla.rowCount() == 2
+
+
+def test_f3_en_extraordinaria_resetea_el_check_ver_historial(qtbot, conn):
+    _preparar_categoria_a(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_extraordinaria
+    panel.check_ver_historial.setChecked(True)
+
+    panel.reiniciar()
+
+    assert panel.check_ver_historial.isChecked() is False
 
 
 def test_columna_periodo_imputado_en_tabla_de_extraordinaria(qtbot, conn):

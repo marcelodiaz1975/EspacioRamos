@@ -11,6 +11,7 @@ from app.negocio.licencias import (
     recalcular_licencias_consultorio,
     recalcular_licencias_profesional,
 )
+from app.negocio.ausencias import crear_ausencia
 from app.negocio.reservas import crear_reserva_aislada, modificar_reserva_regular
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
@@ -65,6 +66,34 @@ def _valor_bonificado_esperado(conn, fecha_desde, fecha_hasta, porcentaje):
 def _id_tipo(conn, nombre):
     tipos = obtener_repositorio(conn, "TipoLicencia").listar(Nombre=nombre)
     return tipos[0]["IdTipoLicencia"]
+
+
+def test_crear_licencia_bloquea_si_se_superpone_con_vacacion_ya_cargada(conn, profesional_con_reserva):
+    """Pedido explícito de la clienta: bloquear la carga de cualquier
+    ausencia (vacación, licencia o motivo personal) que se superponga,
+    total o parcialmente, con otra ya cargada al mismo profesional —
+    sin importar el tipo de ninguna de las dos."""
+    from app.negocio.vacaciones import crear_vacacion
+
+    crear_vacacion(conn, id_profesional=profesional_con_reserva, fecha_desde="2026-08-01", fecha_hasta="2026-08-07")
+    id_tipo = _id_tipo(conn, "Licencia médica")
+
+    with pytest.raises(ValueError, match="vacación"):
+        crear_licencia(
+            conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+            fecha_desde="2026-08-05", fecha_hasta="2026-08-10",
+        )
+
+
+def test_crear_licencia_bloquea_si_se_superpone_con_ausencia_ya_cargada(conn, profesional_con_reserva):
+    crear_ausencia(conn, id_profesional=profesional_con_reserva, fecha_desde="2026-08-10", fecha_hasta="2026-08-10")
+    id_tipo = _id_tipo(conn, "Licencia médica")
+
+    with pytest.raises(ValueError, match="ausencia"):
+        crear_licencia(
+            conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+            fecha_desde="2026-08-05", fecha_hasta="2026-08-10",
+        )
 
 
 def test_licencia_manual_requiere_fecha_hasta(conn, profesional_con_reserva):
@@ -128,6 +157,35 @@ def test_licencia_medica_bonifica_100_por_ciento_un_dia_con_reserva(conn, profes
     descuento_pct = obtener_porcentaje_descuento(conn, HORAS_SEMANA)
     valor_dia = HORAS_SEMANA * VALOR_HORA * (1 - descuento_pct / 100)
     assert licencia["ValorBonificado"] == pytest.approx(valor_dia)
+
+
+def test_licencia_no_bonifica_de_mas_un_dia_que_ya_es_feriado(conn, profesional_con_reserva):
+    """Bug real reportado por la clienta, caso exacto adjuntado (PDF de
+    liquidación de Lic. Gabriela Icutza, 12/2026): licencia médica desde
+    el miércoles 23/12 hasta el jueves 31/12 — dentro de ese rango, el
+    viernes 25/12 (Navidad) es un feriado nacional Y además es un día
+    con reserva regular (acá, el fixture reserva los lunes, así que se
+    reproduce con un lunes feriado en vez de un viernes, mismo
+    mecanismo). Antes de este fix, `valor_regular_por_rango_dias` volvía
+    a sumar el valor de ese lunes al ValorBonificado, pese a que ya se
+    descuenta aparte en la liquidación como feriado — quedaba
+    descontado dos veces (el profesional terminaba debiendo MENOS de lo
+    que correspondía). Con el fix, ese lunes queda afuera del cálculo:
+    el período 2026-08-03 (lunes feriado) al 2026-08-10 (lunes
+    siguiente, no feriado) solo bonifica este último."""
+    obtener_repositorio(conn, "FechasEspeciales").crear(
+        Fecha="2026-08-03", Descripcion="Feriado de prueba", Tipo="Feriado nacional",
+    )
+    id_tipo = _id_tipo(conn, "Licencia médica")  # 100%, sin límite, manual
+    id_licencia, advertencias = crear_licencia(
+        conn, id_profesional=profesional_con_reserva, id_tipo_licencia=id_tipo,
+        fecha_desde="2026-08-03", fecha_hasta="2026-08-10",
+    )
+    licencia = obtener_repositorio(conn, "Licencia").obtener(id_licencia)
+    assert advertencias == []
+    descuento_pct = obtener_porcentaje_descuento(conn, HORAS_SEMANA)
+    valor_dia = HORAS_SEMANA * VALOR_HORA * (1 - descuento_pct / 100)
+    assert licencia["ValorBonificado"] == pytest.approx(valor_dia)  # solo el lunes 10/8, no el 3/8 (feriado)
 
 
 def test_licencia_no_bonifica_dia_sin_reserva(conn, profesional_con_reserva):

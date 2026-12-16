@@ -2115,3 +2115,128 @@ def test_aplicar_migraciones_no_pisa_un_destinatario_ya_cargado(tmp_path):
     ).fetchone()
     assert fila["Destinatario"] == "Otra Empresa SA"
     conn.close()
+
+
+def _armar_profesional_con_licencia_y_feriado_duplicado(conn, *, id_profesional=None):
+    """Reproduce el caso real adjuntado (Lic. Gabriela Icutza, 12/2026):
+    una `Licencia`/`Vacacion` ya guardada con un `ValorBonificado`
+    congelado ANTES del fix de `valor_regular_por_rango_dias` (ver
+    `app.negocio.valores`) — cuenta dos veces el mismo lunes feriado
+    (una vez de más, "del bug"), simulando lo que ya quedó grabado en
+    una base real."""
+    if id_profesional is None:
+        id_edificio = conn.execute("INSERT INTO Edificio (Nombre) VALUES ('Ramos 1')").lastrowid
+        id_unidad = conn.execute(
+            "INSERT INTO Unidad (IdEdificio, Departamento) VALUES (?, '1A')", (id_edificio,)
+        ).lastrowid
+        id_consultorio = conn.execute(
+            "INSERT INTO Consultorio (IdUnidad, NumeroConsultorio, ValorHoraRegularActual) VALUES (?, 1, 600)",
+            (id_unidad,),
+        ).lastrowid
+        id_profesional = conn.execute(
+            "INSERT INTO Profesional (CategoriaProfesional, Apellido) VALUES ('R', 'Icutza')"
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO ReservaRegular (IdProfesional, IdConsultorio, DiaSemana, HoraInicio, HoraFin, "
+            "VigenciaInicio) VALUES (?, ?, 'Lunes', 9, 11, '2026-01-01')",
+            (id_profesional, id_consultorio),
+        )
+    # 2026-08-03 es lunes: el único día con reserva regular dentro del
+    # rango que además cae feriado.
+    conn.execute(
+        "INSERT INTO FechasEspeciales (Fecha, Descripcion, Tipo) "
+        "VALUES ('2026-08-03', 'Feriado de prueba', 'Feriado nacional')"
+    )
+    id_tipo_licencia = conn.execute(
+        "SELECT IdTipoLicencia FROM TipoLicencia WHERE Nombre = 'Licencia médica'"
+    ).fetchone()["IdTipoLicencia"]
+    id_licencia = conn.execute(
+        "INSERT INTO Licencia (IdProfesional, IdTipoLicencia, FechaDesde, FechaHasta, "
+        "PorcentajeBonificacionAplicado, ValorSemanalAlMomentoDelRegistro, ValorBonificado) "
+        "VALUES (?, ?, '2026-08-03', '2026-08-10', 100, 1200, 2400)",
+        (id_profesional, id_tipo_licencia),
+    ).lastrowid
+    id_vacacion = conn.execute(
+        "INSERT INTO Vacacion (IdProfesional, FechaDesde, FechaHasta, "
+        "ValorSemanalAlMomentoDelRegistro, ValorBonificado) "
+        "VALUES (?, '2026-08-03', '2026-08-10', 1200, 2400)",
+        (id_profesional,),
+    ).lastrowid
+    conn.commit()
+    return id_profesional, id_licencia, id_vacacion
+
+
+def test_aplicar_migraciones_recalcula_licencia_y_vacacion_con_feriado_duplicado(tmp_path):
+    """Bug real reportado por la clienta, con PDF de liquidación
+    adjuntado: una licencia/vacación que incluye un feriado dentro de
+    su rango quedó, antes del fix, con el valor de ese feriado sumado
+    DOS VECES al `ValorBonificado` (una por el descuento de feriado en
+    sí, otra de más dentro de la licencia/vacación). La migración
+    recalcula una sola vez, con la fórmula ya corregida, toda
+    Vacacion/Licencia todavía agendada — acá, 1200 (un solo lunes
+    bonificado) en vez de los 2400 que había quedado guardados."""
+    conn = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-07-01' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    _, id_licencia, id_vacacion = _armar_profesional_con_licencia_y_feriado_duplicado(conn)
+
+    aplicar_migraciones(conn)
+
+    licencia = conn.execute(
+        "SELECT ValorBonificado FROM Licencia WHERE IdLicencia = ?", (id_licencia,)
+    ).fetchone()
+    vacacion = conn.execute(
+        "SELECT ValorBonificado FROM Vacacion WHERE IdVacacion = ?", (id_vacacion,)
+    ).fetchone()
+    assert licencia["ValorBonificado"] == pytest.approx(1200.0)
+    assert vacacion["ValorBonificado"] == pytest.approx(1200.0)
+    conn.close()
+
+
+def test_aplicar_migraciones_no_toca_licencia_ya_finalizada(tmp_path):
+    """Una Licencia/Vacacion que ya terminó (según la fecha real de hoy)
+    ya se usó para liquidar un período cerrado — no se recalcula
+    retroactivamente, mismo criterio que `recalcular_licencias_
+    profesional`/`recalcular_vacaciones_profesional` (que ya filtran
+    por "agendada")."""
+    conn = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-12-01' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    _, id_licencia, id_vacacion = _armar_profesional_con_licencia_y_feriado_duplicado(conn)
+
+    aplicar_migraciones(conn)
+
+    licencia = conn.execute(
+        "SELECT ValorBonificado FROM Licencia WHERE IdLicencia = ?", (id_licencia,)
+    ).fetchone()
+    vacacion = conn.execute(
+        "SELECT ValorBonificado FROM Vacacion WHERE IdVacacion = ?", (id_vacacion,)
+    ).fetchone()
+    assert licencia["ValorBonificado"] == pytest.approx(2400.0)  # sin tocar, ya terminada
+    assert vacacion["ValorBonificado"] == pytest.approx(2400.0)
+    conn.close()
+
+
+def test_aplicar_migraciones_recalcula_licencia_es_idempotente(tmp_path):
+    conn = init_database(tmp_path / "test.db")
+    sembrar_valores_por_defecto(conn)
+    conn.execute(
+        "UPDATE Configuracion SET ModoFechaFicticia = 1, FechaFicticia = '2026-07-01' WHERE IdConfiguracion = 1"
+    )
+    conn.commit()
+    _, id_licencia, _ = _armar_profesional_con_licencia_y_feriado_duplicado(conn)
+
+    aplicar_migraciones(conn)
+    aplicar_migraciones(conn)
+
+    licencia = conn.execute(
+        "SELECT ValorBonificado FROM Licencia WHERE IdLicencia = ?", (id_licencia,)
+    ).fetchone()
+    assert licencia["ValorBonificado"] == pytest.approx(1200.0)
+    conn.close()

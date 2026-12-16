@@ -32,6 +32,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from app.negocio.ausencias import verificar_no_superposicion_ausencias
 from app.negocio.conflictos_aisladas import aisladas_bloqueadas_por_anulacion, mensaje_conflicto_aislada
 from app.negocio.dias import fecha_actual
 from app.negocio.vacaciones import CATEGORIAS_CON_DERECHO_A_VACACIONES
@@ -143,6 +144,7 @@ def crear_licencia(
         fecha_hasta = (
             date.fromisoformat(fecha_desde) + timedelta(days=tipo["DuracionMaximaDias"] - 1)
         ).isoformat()
+    verificar_no_superposicion_ausencias(conn, id_profesional, fecha_desde, fecha_hasta)
 
     sim = simular_licencia(
         conn, id_profesional=id_profesional, id_tipo_licencia=id_tipo_licencia,

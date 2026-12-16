@@ -37,6 +37,7 @@ from datetime import date
 from PySide6.QtCore import QDate, QLocale, Qt
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
@@ -386,12 +387,14 @@ class _PanelVacaciones(QWidget):
         Profesional a "Todos los profesionales", Año calendario al
         actual, Desde/Hasta al default que corresponda (ver
         `_actualizar_fecha_default_por_anio`), orden de la tabla
-        reiniciado y foco en Profesional."""
+        reiniciado, check "Ver historial completo" destildado (mismo
+        criterio que Reservas regulares) y foco en Profesional."""
         self._orden.reiniciar()
         self._cargar_combo_profesional()
         self.combo_profesional.setCurrentIndex(0)
         self.spin_anio.setValue(fecha_actual(self.conn).year)
         self._actualizar_fecha_default_por_anio()
+        self.check_ver_historial.setChecked(False)
         self.actualizar()
         self.combo_profesional.setFocus()
 
@@ -528,6 +531,14 @@ class _PanelVacaciones(QWidget):
         # regulares'" — mismo mecanismo que esa pantalla (`fijar_modo`,
         # deja el combo "Visualización" bloqueado en ese valor).
         self.grilla.fijar_modo("regular")
+        # Pedido explícito de la clienta: check "Ver historial completo"
+        # a la derecha del combo de Visualización (bloqueado en "regular"
+        # arriba), mismo lugar/mecanismo ya usado en Reservas regulares
+        # (`agregar_widget_fila_controles`) — ver `actualizar()` para el
+        # filtro que gobierna.
+        self.check_ver_historial = QCheckBox("Ver historial completo")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        self.grilla.agregar_widget_fila_controles(self.check_ver_historial)
         # Pedido explícito de la clienta: "que no aparezcan las
         # referencias de colores ni los colores en la grilla, el único
         # color que quiero que se vea es del azul oscuro, el que marca
@@ -723,24 +734,34 @@ class _PanelVacaciones(QWidget):
         self.etiqueta_cupo_disponible.setText(f"Porcentaje cupo disponible: {disponible:.1f}%")
 
     def actualizar(self) -> None:
-        """La lista de abajo es el historial completo de vacaciones
-        registradas (todos los años) — sin profesional elegido muestra
-        las de todos, con uno elegido se acota a las suyas. El año de
-        "Año calendario a imputar" solo controla qué se va a crear y el
-        cupo mostrado más abajo, por eso la lista lleva su propia
-        columna "Año calendario" para distinguir a qué período
-        corresponde cada fila. Orden por defecto (sin ningún click en un
-        encabezado), pedido explícito de la clienta: "Año calendario" de
-        menor a mayor, luego "Desde", luego "Hasta", luego Código de
-        profesional — "Año calendario" es literalmente el año de
-        FechaDesde, así que ordenar por FechaDesde ya alcanza para los
-        dos primeros criterios a la vez."""
+        """La lista de abajo, sin profesional elegido, muestra las de
+        todos; con uno elegido se acota a las suyas. El año de "Año
+        calendario a imputar" solo controla qué se va a crear y el cupo
+        mostrado más abajo, por eso la lista lleva su propia columna
+        "Año calendario" para distinguir a qué período corresponde cada
+        fila. Orden por defecto (sin ningún click en un encabezado),
+        pedido explícito de la clienta: "Año calendario" de menor a
+        mayor, luego "Desde", luego "Hasta", luego Código de profesional
+        — "Año calendario" es literalmente el año de FechaDesde, así que
+        ordenar por FechaDesde ya alcanza para los dos primeros
+        criterios a la vez.
+
+        `check_ver_historial` (pedido explícito de la clienta, mismo
+        criterio que Reservas regulares): destildado por defecto, oculta
+        cualquier vacación que no afecte en forma total ni parcial al
+        mes en curso o posteriores (`FechaHasta` anterior al primer día
+        del mes en curso) — antes la lista era siempre el historial
+        completo, todos los años. Tildado, vuelve a mostrar todo."""
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         todas = obtener_repositorio(self.conn, "Vacacion").listar()
         filtradas = todas
         if id_profesional_filtro is not None:
             filtradas = [r for r in filtradas if r["IdProfesional"] == id_profesional_filtro]
+        if not self.check_ver_historial.isChecked():
+            hoy = fecha_actual(self.conn)
+            primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+            filtradas = [r for r in filtradas if r["FechaHasta"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None]] = [
             (r, repo_profesional.obtener(r["IdProfesional"])) for r in filtradas

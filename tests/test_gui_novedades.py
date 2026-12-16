@@ -134,6 +134,7 @@ def test_columna_anio_calendario_de_vacaciones_queda_centrada(qtbot, conn):
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
 
     assert panel.tabla.item(0, 1).textAlignment() == Qt.AlignmentFlag.AlignCenter
 
@@ -149,6 +150,7 @@ def test_vacaciones_fechas_desde_hasta_alineadas_a_la_derecha(qtbot, conn):
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
 
     assert panel.tabla.item(0, 2).textAlignment() == Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
     assert panel.tabla.item(0, 3).textAlignment() == Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -284,6 +286,64 @@ def test_vacaciones_visualizacion_de_la_grilla_queda_fija_en_regulares(qtbot, co
 
     assert panel.grilla.combo_modo.currentData() == "regular"
     assert panel.grilla.combo_modo.isEnabled() is False
+
+
+def test_check_ver_historial_vacaciones_existe_a_la_derecha_de_visualizacion(qtbot, conn):
+    """Pedido explícito de la clienta: "que haya un check para ver el
+    historial completo, el check ubicalo a la derecha del cuadro de
+    visualización de arriba de la grilla como está en la solapa de
+    'Reservas regulares'" — mismo mecanismo (`agregar_widget_fila_
+    controles`) ya usado ahí."""
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_vacaciones
+
+    assert panel.check_ver_historial.text() == "Ver historial completo"
+    assert panel.check_ver_historial.isChecked() is False
+    assert panel.grilla._fila_controles.indexOf(panel.check_ver_historial) != -1
+
+
+def test_check_ver_historial_vacaciones_oculta_por_defecto_lo_anterior_al_mes_en_curso(qtbot, conn):
+    """Pedido explícito de la clienta: "que solo aparezcan las
+    vacaciones que afecten en forma total o parcial al mes en curso o
+    posteriores por defecto" — una vacación ya terminada antes de este
+    mes queda oculta hasta tildar el check."""
+    from app.negocio.vacaciones import crear_vacacion
+
+    id_profesional = _preparar(conn)
+    periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
+    crear_vacacion(conn, id_profesional=id_profesional, fecha_desde=f"{anio}-{mes}-01", fecha_hasta=f"{anio}-{mes}-07")
+    anio_ant, mes_ant = sumar_meses(periodo, -2).split("-")
+    conn.execute(
+        "INSERT INTO Vacacion (IdProfesional, FechaDesde, FechaHasta, ValorBonificado) VALUES (?, ?, ?, 0)",
+        (id_profesional, f"{anio_ant}-{mes_ant}-01", f"{anio_ant}-{mes_ant}-07"),
+    )
+    conn.commit()
+
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_vacaciones
+    panel.actualizar()
+
+    assert panel.tabla.rowCount() == 1
+    assert panel.tabla.item(0, 1).text() == anio
+
+    panel.check_ver_historial.setChecked(True)
+    assert panel.tabla.rowCount() == 2
+
+
+def test_f3_en_vacaciones_resetea_el_check_ver_historial(qtbot, conn):
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_vacaciones
+    panel.check_ver_historial.setChecked(True)
+
+    panel.reiniciar()
+
+    assert panel.check_ver_historial.isChecked() is False
 
 
 def test_vacaciones_solo_azul_oscuro_sin_otros_colores(qtbot, conn):
@@ -825,6 +885,7 @@ def test_anular_vacacion_muestra_alerta_final_de_exito(qtbot, conn, monkeypatch)
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.tabla.selectRow(0)
 
     textos: list[tuple] = []
@@ -926,6 +987,7 @@ def test_cancelar_vacacion_seleccionada_elimina(qtbot, conn):
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 1
 
     panel.tabla.selectRow(0)
@@ -1062,6 +1124,10 @@ def test_tabla_vacaciones_muestra_todos_los_anios_y_filtra_por_profesional(qtbot
     panel.campo_hasta.setDate(QDate(anio_actual + 1, 1, 10))
     panel._crear()
     assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 2
+    # Una de las dos puede caer en un año/mes ya pasado respecto a la
+    # fecha real del sandbox — "Ver historial completo" tildado para
+    # seguir probando las dos juntas, que es el propósito de este test.
+    panel.check_ver_historial.setChecked(True)
 
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(otro_profesional))
     assert panel.tabla.rowCount() == 0  # sin nada del otro profesional, en ningún año
@@ -1268,6 +1334,7 @@ def test_tabla_vacaciones_muestra_cupo_utilizado_junto_al_restante(qtbot, conn):
     panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
     panel.campo_hasta.setDate(QDate(anio_actual, 9, 7))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
 
     assert panel.tabla.horizontalHeaderItem(5).text() == "Cupo utilizado %"
     assert panel.tabla.horizontalHeaderItem(6).text() == "Cupo restante %"
@@ -1328,6 +1395,7 @@ def test_modificar_vacacion_seleccionada_anula_y_precarga_formulario(qtbot, conn
     panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
     panel.campo_hasta.setDate(QDate(anio_actual, 9, 7))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     assert conn.execute("SELECT COUNT(*) c FROM Vacacion").fetchone()["c"] == 1
 
     panel.tabla.selectRow(0)
@@ -1354,6 +1422,7 @@ def test_modificar_vacacion_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot
     panel.campo_desde.setDate(QDate(anio_actual, 9, 1))
     panel.campo_hasta.setDate(QDate(anio_actual, 9, 7))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
 
     textos = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: textos.append(a)))
@@ -1382,6 +1451,7 @@ def test_cancelar_vacacion_bloqueada_por_aislada_muestra_advertencia(qtbot, conn
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
     panel._crear()
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     crear_reserva_aislada(
         conn, id_profesional=otro_profesional, id_consultorio=id_consultorio,
         fecha="2026-09-07", hora_inicio=9, hora_fin=10,

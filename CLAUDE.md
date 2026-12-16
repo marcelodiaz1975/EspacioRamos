@@ -414,6 +414,209 @@ lugar. Confirmado con `git stash` que reproducen igual sin ningún
 cambio de esta ronda — no es una regresión, mismo criterio que los
 otros 10 ("si reaparecen, no bloquean cerrar una ronda").
 
+## Ronda 2026-12-16: filtros de historial en Vacaciones/Extraordinarias, bloqueo de ausencias superpuestas, Fecha de nacimiento, alerta de documentación y bug de feriado duplicado en liquidaciones
+
+Pedido de la clienta, en un solo mensaje con dos adjuntos (un PDF de una
+liquidación real regenerada y una copia de su base de datos real,
+`sistemadf.db`, usada para investigar y verificar el bug con datos
+reales en vez de solo fixtures sintéticos):
+
+### Vacaciones: filtro por defecto + check "Ver historial completo"
+
+> "Quiero que solo aparezcan las vacaciones que afecten en forma total o
+> parcial al mes en curso o posteriores por defecto, que haya un check
+> para ver el historial completo, el check ubicalo a la derecha del
+> cuadro de visualización de arriba de la grilla como está en la solapa
+> de 'Reservas regulares'"
+
+`_PanelVacaciones` (`app/gui/pantallas/novedades.py`) ya embebe un
+`GrillaOperativaWidget` fijado a modo "regular" (`fijar_modo("regular")`)
+con su fila de controles "Período:"/"Visualización:" — mismo mecanismo
+que ya usa Reservas regulares para su propio check de historial, así que
+se reutiliza tal cual `agregar_widget_fila_controles` (ya existía en
+`app/gui/widgets/grilla_operativa.py`, sin tocar) para sumar
+`self.check_ver_historial` a la derecha de "Visualización". Sin tildar
+(default), `actualizar()` oculta las filas cuya `FechaHasta` sea anterior
+al primer día del mes en curso; tildado, muestra todo. `reiniciar()`
+(F3/F5) destilda el check — mismo criterio de "F5 reinicia, `showEvent`
+no" que el resto del sistema.
+
+Rompió 9 tests preexistentes que usaban fechas fijas "2026-09-xx" (el
+reloj simulado del sandbox está en diciembre 2026, así que esas fechas
+quedaron en el pasado respecto al mes en curso): se corrigieron tildando
+`check_ver_historial` antes de verificar la tabla en los que su objetivo
+real no era el filtro de fecha
+(`test_columna_anio_calendario_de_vacaciones_queda_centrada`,
+`test_vacaciones_fechas_desde_hasta_alineadas_a_la_derecha`,
+`test_anular_vacacion_muestra_alerta_final_de_exito`,
+`test_cancelar_vacacion_seleccionada_elimina`,
+`test_tabla_vacaciones_muestra_todos_los_anios_y_filtra_por_profesional`,
+`test_tabla_vacaciones_muestra_cupo_utilizado_junto_al_restante`,
+`test_modificar_vacacion_seleccionada_anula_y_precarga_formulario`,
+`test_modificar_vacacion_avisa_que_se_anulo_para_corregir_y_reconfirmar`,
+`test_cancelar_vacacion_bloqueada_por_aislada_muestra_advertencia`).
+
+Tests nuevos en `tests/test_gui_novedades.py`:
+`test_check_ver_historial_vacaciones_existe_a_la_derecha_de_visualizacion`,
+`test_check_ver_historial_vacaciones_oculta_por_defecto_lo_anterior_al_mes_en_curso`,
+`test_f3_en_vacaciones_resetea_el_check_ver_historial`.
+
+### Ausencias: bloquear carga superpuesta entre vacación/licencia/ausencia
+
+> "Para cualquier tipo de ausencia, ya se vacación, licencia o motivo
+> personal, si yo le intento cargar por duplicado a un profesional por
+> error algo que tenía cargado previamente sin importar el tipo de
+> ausencia registrada, sino el período que se carga, quiero que emita
+> una validación y que bloquee la carga por superponerse en forma total
+> o parcial con lo que estaba cargado de antemano."
+
+Nueva función `verificar_no_superposicion_ausencias(conn, id_profesional,
+fecha_desde, fecha_hasta)` en `app/negocio/ausencias.py`: revisa las
+tres tablas (`Vacacion`, `Licencia`, `Ausencia`) buscando cualquier
+registro del mismo profesional cuyo rango se solape (total o
+parcialmente) con el nuevo período, y si encuentra uno levanta
+`ValueError` nombrando qué tabla y qué fechas chocan — a diferencia de
+la mayoría de las validaciones del sistema (que solo avisan), esta
+BLOQUEA, como pidió la clienta explícitamente. Se llama desde
+`crear_vacacion` y `crear_licencia` (antes de `simular_*`, y en
+`crear_licencia` después de resolver la `fecha_hasta` automática para
+los tipos no manuales) y desde el propio `crear_ausencia`.
+
+`crear_ausencia` sumó un parámetro `verificar_superposicion: bool =
+True`: el flujo automático de reubicación
+(`reservas.py::_registrar_ausencia_por_reubicacion`, disparado cuando una
+reserva aislada desplaza un turno regular y el operador marca "Es
+reubicación") también llama a `crear_ausencia` y puede generar
+legítimamente una ausencia el mismo día en otro consultorio — bloquearla
+ahí sería una regresión, así que ese único llamado pasa
+`verificar_superposicion=False`; el panel manual de "Ausencias" (y los
+nuevos llamados desde Vacaciones/Licencias) usan el default `True`.
+
+Tests nuevos: `tests/test_ausencias.py`
+(`test_crear_ausencia_bloquea_si_se_superpone_con_vacacion_ya_cargada`,
+`test_crear_ausencia_bloquea_si_se_superpone_con_licencia_ya_cargada`,
+`test_crear_ausencia_sin_superposicion_real_no_bloquea`,
+`test_crear_ausencia_no_bloquea_por_una_de_otro_profesional`,
+`test_crear_ausencia_por_reubicacion_no_bloquea_pese_a_superponerse`),
+`tests/test_vacaciones.py`
+(`test_crear_vacacion_bloquea_si_se_superpone_con_ausencia_ya_cargada`),
+`tests/test_licencias.py`
+(`test_crear_licencia_bloquea_si_se_superpone_con_vacacion_ya_cargada`,
+`test_crear_licencia_bloquea_si_se_superpone_con_ausencia_ya_cargada`).
+
+### Reservas extraordinarias: check de historial + foco tras cargar
+
+> "Agregame un check de 'Ver el historial completo', por defecto sin
+> seleccionar, asi solo muestra lo del mes en curso en adelante, con el
+> check se para en el día de hoy, pero pone a disposición las reservas
+> anteriores para ser consultadas" / "Que cuando se cargue una reserva
+> el foco pase el inicio de la cadena nuevamente"
+
+Mismo patrón que Vacaciones, pero `_PanelReservaExtraordinaria`
+(`app/gui/pantallas/reservas.py`) no tiene `GrillaOperativaWidget`, así
+que el check se arma con un `QHBoxLayout` propio encima de la tabla
+(alineado a la derecha). El foco: `_resetear_formulario()` (ya llamado
+al final de `_crear()`) suma `self.combo_profesional.setFocus()` al
+final, calcando exactamente lo que ya hace la versión de Reservas
+aisladas.
+
+Tests nuevos en `tests/test_gui_reservas.py`:
+`test_crear_reserva_extraordinaria_devuelve_el_foco_al_selector_de_profesional`,
+`test_check_ver_historial_extraordinaria_oculta_por_defecto_lo_anterior_al_mes_en_curso`,
+`test_f3_en_extraordinaria_resetea_el_check_ver_historial`.
+
+### Profesionales: Fecha de nacimiento -30 años por defecto, alerta de documentación
+
+> "Cuando se agregue un registro, o mientras el campo 'Fecha de
+> nacimiento' esté vacío, que la fecha seleccionada por defecto sea 30
+> años anterior al día en curso" / "Alerta de proceso exitoso al cargar
+> un archivo de documentación"
+
+`crud_generico.py::Campo` suma `default_hace_anios: int | None`,
+generalización de `default_hoy` (que fija HOY como valor real cuando el
+campo está vacío) a "hoy menos N años" — a diferencia de
+`anio_calendario_inicial` (que solo reposiciona el año visible del
+calendario emergente sin fijar ningún valor). El campo `FechaNacimiento`
+de Profesionales pasa de `anio_calendario_inicial=2000` a
+`default_hace_anios=30`. `_agregar_documento` suma
+`QMessageBox.information(..., "Archivo cargado con éxito.")` al final
+del camino exitoso.
+
+Tests: `tests/test_crud_generico.py` sin regresiones (36 passed).
+`tests/test_profesionales.py`:
+`test_fecha_nacimiento_sin_cargar_arranca_30_anios_atras`,
+`test_fecha_nacimiento_se_puede_vaciar_igual`,
+`test_fecha_nacimiento_calendario_arranca_30_anios_atras_en_un_alta_nueva`,
+`test_fecha_nacimiento_ya_cargada_no_usa_el_default_de_30_anios`,
+`test_agregar_documento_muestra_alerta_de_exito`.
+
+### Bug de liquidaciones: feriado descontado dos veces en licencias/vacaciones
+
+> "SI yo cargara una licencia médica, vacación, o ausencia alguna que se
+> descuente de la liquidación del profesional, si dentro del período que
+> cargo hay feriado registrados que no los vuelva a descontar. Recién le
+> cargué una licencia a una profesional, puse desde el 23/12 hasta el
+> 31/12, le descontó el feriado (o dia especial) del 31/12 que tengo
+> cargado dentro de ese mismo item cuando ya estaba descontado por otro
+> lado. Adjunto un PDF de la liquidación regenerada con ese descuento
+> para que verifiques"
+
+Investigado contra la base real adjuntada (Profesional #16, Gabriela
+Icutza, licencia 23/12–31/12/2026, reserva regular miércoles 9-21hs y
+viernes 15-21hs): `valor_regular_por_rango_dias`
+(`app/negocio/valores.py`, función compartida por los 4 puntos que
+congelan o prorratean `ValorBonificado`: `licencias.py`, `vacaciones.py`
+y dos usos dentro de `liquidaciones.py::_prorratear_valor_bonificado`)
+contaba TODOS los días del rango que coincidían con un día de reserva
+regular, sin excluir los que ya son feriado relevante
+(`es_feriado_relevante`, ya usada aparte por
+`liquidaciones.py::_calcular_descuentos_feriados` para armar la línea
+"Descuento por feriado") — el viernes 25/12 (Navidad) quedaba descontado
+DOS veces: una por la línea de feriado, y otra de más dentro del
+`ValorBonificado` congelado de la licencia. Con los datos reales:
+`ValorBonificado` pasó de $147.775,92 (con el bug) a $121.086,72
+(correcto, excluyendo el 25/12), y el total de la liquidación de
+$235.008,00 a $261.698,00 — coincide con el cálculo manual.
+
+Arreglado en la raíz: `valor_regular_por_rango_dias` ahora salta
+(`continue`) cualquier día que `es_feriado_relevante` marque como
+feriado, antes de sumarle su valor — corrige de rebote los 4 puntos que
+dependen de la función, sin tocar cada uno por separado.
+
+Nueva migración `_recalcular_vacaciones_y_licencias_con_feriado_duplicado`
+(`app/db/migraciones.py`): recorre todos los profesionales con
+vacaciones o licencias cargadas y llama a
+`recalcular_vacaciones_profesional`/`recalcular_licencias_profesional`
+(ya existentes) — ambas se restringen solas a lo "agendado" (no
+finalizado), así que el historial ya cerrado queda intacto. Sin
+bandera de "ya corrida": recalcular con la fórmula correcta siempre da
+el mismo resultado correcto, es naturalmente idempotente. Verificada de
+punta a punta contra una copia de la base real: el `ValorBonificado` de
+la licencia de Gabriela Icutza pasa de 147775.92 a 121086.72 al correr
+`aplicar_migraciones`.
+
+Tests nuevos: `tests/test_vacaciones.py`
+(`test_vacacion_no_bonifica_de_mas_un_dia_que_ya_es_feriado`),
+`tests/test_licencias.py`
+(`test_licencia_no_bonifica_de_mas_un_dia_que_ya_es_feriado`),
+`tests/test_migraciones.py`
+(`test_aplicar_migraciones_recalcula_licencia_y_vacacion_con_feriado_duplicado`,
+`test_aplicar_migraciones_no_toca_licencia_ya_finalizada`,
+`test_aplicar_migraciones_recalcula_licencia_es_idempotente`).
+
+### Resultado de la ronda
+
+pyflakes limpio en todos los archivos tocados. Capturas con Qt offscreen
+verificadas: check de Vacaciones a la derecha de "Visualización", check
+de Reservas extraordinarias arriba de la tabla, y "Fecha de nacimiento"
+en el alta de Profesionales mostrando "16-12-1996" (30 años antes del
+día simulado, 16-12-2026). Suite dirigida
+(`test_ausencias.py`/`test_vacaciones.py`/`test_licencias.py`/
+`test_gui_novedades.py`/`test_gui_reservas.py`): 436 passed, 2 failed
+(los 2 fallos son el mismo problema preexistente de calibración de
+fuentes del sandbox ya documentado arriba, confirmado reproducible sin
+ningún cambio de esta ronda).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

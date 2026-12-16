@@ -2,6 +2,7 @@ import pytest
 
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
+from app.negocio.ausencias import crear_ausencia
 from app.negocio.reservas import crear_reserva_aislada, modificar_reserva_regular
 from app.negocio.vacaciones import (
     cancelar_vacacion,
@@ -63,6 +64,18 @@ def test_sin_reserva_regular_no_tiene_derecho(conn):
         crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-08-01", fecha_hasta="2026-08-07")
 
 
+def test_crear_vacacion_bloquea_si_se_superpone_con_ausencia_ya_cargada(conn, consultorio):
+    """Pedido explícito de la clienta: bloquear la carga de cualquier
+    ausencia (vacación, licencia o motivo personal) que se superponga,
+    total o parcialmente, con otra ya cargada al mismo profesional —
+    sin importar el tipo de ninguna de las dos."""
+    id_prof = _profesional_con_reserva(conn, consultorio)
+    crear_ausencia(conn, id_profesional=id_prof, fecha_desde="2026-08-05", fecha_hasta="2026-08-05")
+
+    with pytest.raises(ValueError, match="ausencia"):
+        crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-08-01", fecha_hasta="2026-08-07")
+
+
 def test_vacacion_puede_cruzar_de_un_mes_a_otro_dentro_del_mismo_anio(conn, consultorio):
     id_prof = _profesional_con_reserva(conn, consultorio)
     crear_vacacion(conn, id_profesional=id_prof, fecha_desde="2026-08-25", fecha_hasta="2026-09-05")
@@ -113,6 +126,28 @@ def test_vacacion_solo_bonifica_dias_efectivamente_reservados(conn, consultorio)
     esperado_bonificado = 2 * valor_por_dia_reservado  # lunes + miércoles
     assert vacacion["ValorBonificado"] == pytest.approx(esperado_bonificado)
     assert vacacion["FraccionSemanaConsumida"] == pytest.approx(esperado_bonificado / valor_semanal)
+
+
+def test_vacacion_no_bonifica_de_mas_un_dia_que_ya_es_feriado(conn, consultorio):
+    """Bug real reportado por la clienta (con un caso de licencia, mismo
+    mecanismo compartido): un feriado DENTRO del rango de la ausencia
+    volvía a sumarse al ValorBonificado, pese a que ese mismo día ya se
+    descuenta aparte en la liquidación como feriado — quedaba
+    descontado dos veces. Acá: solo reserva lunes, y el único lunes de
+    la semana de vacaciones (2026-08-03) se carga como feriado nacional
+    (100% por default) — el ValorBonificado tiene que quedar en 0, no
+    en el valor de ese lunes."""
+    id_prof = _profesional_con_reserva(conn, consultorio, dias=("Lunes",), horas_por_dia=2)
+    obtener_repositorio(conn, "FechasEspeciales").crear(
+        Fecha="2026-08-03", Descripcion="Feriado de prueba", Tipo="Feriado nacional",
+    )
+
+    id_vacacion, advertencias = crear_vacacion(
+        conn, id_profesional=id_prof, fecha_desde="2026-08-03", fecha_hasta="2026-08-09",
+    )
+    vacacion = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+    assert advertencias == []
+    assert vacacion["ValorBonificado"] == pytest.approx(0.0)
 
 
 def test_vacacion_que_excede_cupo_no_bloquea_y_prorratea(conn, consultorio):
