@@ -617,6 +617,163 @@ día simulado, 16-12-2026). Suite dirigida
 fuentes del sandbox ya documentado arriba, confirmado reproducible sin
 ningún cambio de esta ronda).
 
+## Ronda 2026-12-22: orden de Licencias, mensaje de horas aisladas, unificación del check de historial en seis pantallas
+
+### Licencias: orden por fecha próxima + código de profesional (tabla y PDF)
+
+> "Que las licencias se ordenen en la tabla de más próximo arriba a lo
+> que viene después luego, de la misma manera se tienen que trasladar
+> al PDF de las liquidaciones" / "En caso de igualdad de fechas que sea
+> por código de profesional el siguiente criterio."
+
+`_PanelLicencias.actualizar()` (`novedades.py`) pasa de "más nueva
+primero" a `FechaDesde` ascendente (empate: código de profesional). El
+mismo orden se traslada al PDF: `_calcular_descuento_licencias`
+(`liquidaciones.py`) — que alimenta `Liquidacion.descuento_licencias`,
+iterado tal cual por `liquidacion_pdf.py` — ahora devuelve la lista ya
+ordenada por `(FechaDesde, código)`, duplicando en chico (sin
+importarlo) el orden natural de código que ya usa
+`app.gui.widgets.orden_tabla.clave_orden_codigo`, para no hacer que
+`negocio` dependa de `gui`. Relevante cuando un R consolida las
+licencias de sus E (`ids_consolidados` siempre devuelve primero al R,
+pero el orden final tiene que ser por fecha, no por ese orden de
+consolidación).
+
+Tests: `tests/test_gui_novedades.py`
+(`test_tabla_licencias_orden_por_defecto_fecha_mas_proxima_arriba`,
+renombrado del anterior "...fecha_mas_nueva_primero"),
+`tests/test_liquidaciones.py`
+(`test_descuento_licencias_se_ordena_por_fecha_y_luego_codigo_de_profesional`,
+con un R y su E para probar el desempate contra el orden de
+`ids_consolidados`).
+
+### Mensaje de horas aisladas: "Pagos registrados" al final de la cuenta
+
+> "Quiero que item que dice 'Pagos registrados en el mes en curso' sea
+> el último de la cuenta, justo antes de la linea que informa el saldo
+> a abonar. Todos los items que conforman la cuenta deben estar antes."
+
+`mensaje_detalle_reserva_aislada` (`mensajes.py`): el bloque de pagos
+registrados (antes el paso 4, antes del ítem libre) pasa a ir después
+del ítem libre (ahora paso 4, pagos paso 5) — el cálculo de
+`SALDO A ABONAR` en sí no cambia (sigue viniendo de
+`saldo_actual_aislada`, independiente del orden de las líneas de
+texto).
+
+Test nuevo: `tests/test_mensajes.py`
+(`test_detalle_aislada_pagos_registrados_queda_ultimo_antes_del_saldo`).
+
+### Check "Ver historial completo": unificación de texto, posición y criterio en las seis pantallas con grilla
+
+> "Usando el criterio que se ve en la solapa 'Reservas regulares'
+> quiero replicar y reubicar el check que dice 'Ver historial completo'
+> en varias solapas del sistema. Tiene que estar ubicado en la misma
+> posición, en la derecha del cuadro de selección de visualización. La
+> etiqueta de check debe decir 'Ver reservas anteriores (historial
+> completo)'. [...] Esto se debe replicar a las solapas 'Reservas
+> aisladas' como reubicación del check, y como creación del check a las
+> solapas 'Vacaciones', 'Licencias', 'Ausencias por motivos varios'. En
+> la solapa 'Reservas extraordinarias' no hay grilla, igual creame el
+> check abajo del botón cancelar reserva con el mismo comportamiento."
+
+Antes de tocar código se le pidió a la clienta precisar el criterio de
+corte exacto (Reservas regulares/Vacaciones ocultan por "mes en curso o
+posteriores"; Reservas aisladas, en cambio, oculta por "hoy" exacto y
+al tildar el check hace scroll a la fila de hoy) — respuesta: "Reservas
+regulares y aisladas: sin cambios, sigue como hasta ahora. Vacaciones,
+licencias y Ausencias por motivos varios: sin el check seleccionado que
+muestre a partir del primer día del mes en curso [...] con el check
+seleccionado que se ponga a disposición lo anterior para ser mostrado,
+seleccionado el primer registro del mes en curso. [...] Reservas
+extraordinarias: que muestre la primer reserva del mes en curso si el
+nuevo check está deseleccionado" — y, sobre si el tildado debe hacer
+scroll automático a ese primer registro en las pantallas nuevas/
+reubicadas: "Sí, agregar ese scroll automático a todas" (menos
+Regulares/Aisladas, que no cambian).
+
+Resultado, pantalla por pantalla:
+
+- **Reservas regulares**: sin cambios de criterio ni posición — solo se
+  le renombra la etiqueta a "Ver reservas anteriores (historial
+  completo)" (antes "Ver historial completo"), referencia que copian
+  todas las demás.
+- **Reservas aisladas**: el check `check_mostrar_todas` se reubica de
+  debajo del filtro de Profesional (con su propia línea divisoria,
+  ahora eliminada) a la derecha del combo "Visualización" de la grilla
+  (`agregar_widget_fila_controles`, el mismo mecanismo de Regulares) —
+  se saca también de la cadena de foco explícita de esa columna
+  (`_foco_filtros_grilla`), mismo criterio que el resto de las
+  pantallas con esta grilla (el check de historial nunca forma parte de
+  una cadena de Tab/Enter). El criterio de filtrado (hoy exacto + scroll
+  a hoy al tildar) no se toca. Etiqueta renombrada igual que el resto.
+- **Reservas extraordinarias**: etiqueta renombrada; el check se mueve
+  de su propia fila arriba de la tabla a debajo del botón "Cancelar
+  reserva" (no hay grilla acá). Se suma scroll automático al primer
+  registro del mes en curso al tildarlo (antes solo mostraba/ocultaba
+  filas, sin mover el scroll) — mismo mecanismo que ya usa Aisladas,
+  anclado al mes en curso en vez de a hoy exacto (coincide con el
+  criterio de esta pantalla).
+- **Vacaciones**: etiqueta renombrada; se suma el mismo scroll
+  automático al primer registro del mes en curso al tildar el check (el
+  filtro de mes en curso/posteriores ya existía de la ronda anterior).
+- **Licencias**: check nuevo (antes no tenía ninguno), mismo mecanismo
+  y posición que Vacaciones — oculta por defecto lo anterior al mes en
+  curso, tildado muestra todo y hace scroll al primer registro vigente.
+- **Ausencias por motivos varios**: check nuevo, mismo mecanismo que
+  Vacaciones/Licencias. Pedido adicional de la clienta en la misma
+  ronda — "que la tabla de Ausencias por motivos varios se ordene por
+  fecha como en reservas aisladas o regulares" — el orden por defecto
+  pasa de (código de profesional, luego fecha) a (`FechaDesde`
+  ascendente, luego código), igual criterio que el nuevo orden de
+  Licencias.
+
+`F3`/`F5` (`reiniciar()`) destildan el check nuevo/reubicado en las
+cuatro pantallas que lo tenían o lo suman, mismo criterio que el resto
+del sistema.
+
+Rompió varios tests preexistentes de Licencias/Ausencias con fechas
+fijas "2026-09-xx" (ahora en el pasado respecto al mes en curso real del
+sandbox) al quedar ocultas por el nuevo filtro por defecto — se
+corrigieron tildando `check_ver_historial` antes de la aserción
+afectada (mismo criterio que la corrección análoga de Vacaciones en la
+ronda anterior), incluido un caso donde hace falta volver a tildarlo
+después de reentrar a la solapa (`showEvent`/`reiniciar()` también lo
+destilda).
+
+Tests nuevos: `tests/test_gui_novedades.py`
+(`test_check_ver_historial_licencias_existe_a_la_derecha_de_visualizacion`,
+`test_check_ver_historial_licencias_oculta_por_defecto_lo_anterior_al_mes_en_curso`,
+`test_f3_en_licencias_resetea_el_check_ver_historial`,
+`test_check_ver_historial_ausencias_existe_a_la_derecha_de_visualizacion`,
+`test_check_ver_historial_ausencias_oculta_por_defecto_lo_anterior_al_mes_en_curso`,
+`test_f3_en_ausencias_resetea_el_check_ver_historial`,
+`test_tabla_ausencias_orden_por_defecto_es_por_fecha`),
+`tests/test_gui_reservas.py`
+(`test_check_mostrar_todas_etiqueta_unificada_y_a_la_derecha_de_visualizacion`,
+`test_check_ver_historial_extraordinaria_etiqueta_unificada_y_debajo_de_cancelar`).
+
+### Liquidaciones simuladas: "no generaba para categoría C"
+
+> "No me generó una liquidación de un profesional categoría C, si de
+> uno R. Se podría simular liquidación de cualquier categoría de
+> profesional."
+
+Investigado a fondo (combo de profesional, cascada de ubicación,
+`calcular_liquidacion_simulada`, `generar_pdf_liquidacion_simulada`) sin
+lograr reproducir ninguna falla — la solapa ya está abierta a cualquier
+categoría desde una ronda de octubre (`ceaa964`, "Liquidaciones
+simuladas: abrir a todas las categorías, anonimizar unidad para C"), y
+un caso de prueba manual con un profesional C genera el PDF sin
+problemas. A pedido explícito de la clienta ("Desestimá el comentario,
+cuando vuelva a aparecer te lo recuerdo") queda sin tocar por ahora.
+
+### Resultado de la ronda
+
+pyflakes limpio en todos los archivos tocados. Suite dirigida
+(`test_gui_novedades.py`/`test_gui_reservas.py`): 382 passed, 2 failed
+(los 2 fallos de calibración de fuentes del sandbox ya documentados
+arriba).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

@@ -37,6 +37,7 @@ from datetime import date
 from PySide6.QtCore import QDate, QLocale, Qt
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -531,12 +532,14 @@ class _PanelVacaciones(QWidget):
         # regulares'" — mismo mecanismo que esa pantalla (`fijar_modo`,
         # deja el combo "Visualización" bloqueado en ese valor).
         self.grilla.fijar_modo("regular")
-        # Pedido explícito de la clienta: check "Ver historial completo"
-        # a la derecha del combo de Visualización (bloqueado en "regular"
+        # Pedido explícito de la clienta: check "Ver reservas anteriores
+        # (historial completo)" (etiqueta unificada en una ronda
+        # posterior, antes decía solo "Ver historial completo") a la
+        # derecha del combo de Visualización (bloqueado en "regular"
         # arriba), mismo lugar/mecanismo ya usado en Reservas regulares
         # (`agregar_widget_fila_controles`) — ver `actualizar()` para el
         # filtro que gobierna.
-        self.check_ver_historial = QCheckBox("Ver historial completo")
+        self.check_ver_historial = QCheckBox("Ver reservas anteriores (historial completo)")
         self.check_ver_historial.stateChanged.connect(self.actualizar)
         self.grilla.agregar_widget_fila_controles(self.check_ver_historial)
         # Pedido explícito de la clienta: "que no aparezcan las
@@ -751,16 +754,18 @@ class _PanelVacaciones(QWidget):
         cualquier vacación que no afecte en forma total ni parcial al
         mes en curso o posteriores (`FechaHasta` anterior al primer día
         del mes en curso) — antes la lista era siempre el historial
-        completo, todos los años. Tildado, vuelve a mostrar todo."""
+        completo, todos los años. Tildado, vuelve a mostrar todo y la
+        tabla se para en el primer registro del mes en curso (pedido
+        explícito de la clienta en la ronda de unificación del check)."""
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         todas = obtener_repositorio(self.conn, "Vacacion").listar()
         filtradas = todas
         if id_profesional_filtro is not None:
             filtradas = [r for r in filtradas if r["IdProfesional"] == id_profesional_filtro]
+        hoy = fecha_actual(self.conn)
+        primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
         if not self.check_ver_historial.isChecked():
-            hoy = fecha_actual(self.conn)
-            primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
             filtradas = [r for r in filtradas if r["FechaHasta"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None]] = [
@@ -792,6 +797,18 @@ class _PanelVacaciones(QWidget):
             cupo_restante = r["CupoRestantePorcentaje"]
             self.tabla.setItem(i, 6, item_numero(f"{cupo_restante:.1f}%" if cupo_restante is not None else ""))
         _ajustar_columnas(self.tabla)
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: al tildar "Ver reservas
+        # anteriores (historial completo)", la tabla queda parada en el
+        # primer registro del mes en curso en vez de arrancar escroleada
+        # en lo más viejo — mismo mecanismo que ya usa Reservas aisladas
+        # (acá anclado al mes en curso, no a hoy exacto, porque son
+        # rangos de fechas y no un día puntual). Solo con el orden por
+        # defecto — un click en un encabezado cambia el criterio.
+        if self.check_ver_historial.isChecked() and self._orden.columna is None:
+            indice = next((i for i, r in enumerate(self._registros) if r["FechaHasta"] >= primer_dia), None)
+            if indice is not None:
+                self.tabla.scrollToItem(self.tabla.item(indice, 0), QAbstractItemView.ScrollHint.PositionAtTop)
         self._actualizar_cupo()
         self.grilla.actualizar()
 
@@ -936,7 +953,8 @@ class _PanelLicencias(QWidget):
         """Punto #1.4: vuelve la solapa al estado "recién entrada" —
         Profesional a "Todos los profesionales", Tipo de licencia al
         primero (con su % de bonificación precargado), Desde a hoy,
-        Hasta a "(sin fecha)", orden de la tabla reiniciado y foco en
+        Hasta a "(sin fecha)", check "Ver reservas anteriores (historial
+        completo)" destildado, orden de la tabla reiniciado y foco en
         Profesional."""
         self._orden.reiniciar()
         self._cargar_combo_profesional()
@@ -947,6 +965,7 @@ class _PanelLicencias(QWidget):
         hoy = fecha_actual(self.conn)
         self.campo_desde.setDate(QDate(hoy.year, hoy.month, hoy.day))
         self.campo_hasta.setDate(_FECHA_SIN_DATO)
+        self.check_ver_historial.setChecked(False)
         self.actualizar()
         self.combo_profesional.setFocus()
 
@@ -1062,6 +1081,14 @@ class _PanelLicencias(QWidget):
         # en `_PanelVacaciones._armar_ui`.
         self.grilla.fijar_modo("regular")
         self.grilla.activar_filtro_exclusivo_profesional(True)
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: "Ver reservas anteriores
+        # (historial completo)" a la derecha del combo de Visualización,
+        # mismo mecanismo y misma etiqueta que Vacaciones/Reservas
+        # regulares — ver `actualizar()` para el filtro que gobierna.
+        self.check_ver_historial = QCheckBox("Ver reservas anteriores (historial completo)")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        self.grilla.agregar_widget_fila_controles(self.check_ver_historial)
         # Pedido explícito de la clienta, extendido desde Oferta de
         # consultorios a toda pantalla con esta grilla: Tipo de bloque/
         # Horario y las filas de encabezado quedan siempre visibles al
@@ -1170,9 +1197,21 @@ class _PanelLicencias(QWidget):
         """Sin profesional elegido ("Todos los profesionales") muestra
         las licencias de todos; con uno elegido, todas las de ese
         profesional (no hay filtro de año: los cupos de licencia no son
-        anuales). Orden por defecto: más nueva primero y, a igualdad de
-        fecha, por profesional — overridable haciendo click en el
-        título de una columna (ver `OrdenTabla`)."""
+        anuales). Orden por defecto (pedido explícito de la clienta: "que
+        las licencias se ordenen en la tabla de más próximo arriba a lo
+        que viene después luego"): `FechaDesde` ascendente y, a igualdad
+        de fecha, por código de profesional — overridable haciendo click
+        en el título de una columna (ver `OrdenTabla`). El mismo orden se
+        traslada al PDF de liquidaciones (`_calcular_descuento_licencias`
+        en `liquidaciones.py`, que ordena igual).
+
+        `check_ver_historial` (pedido explícito de la clienta, ronda de
+        unificación del check en todas las pantallas con grilla, mismo
+        criterio que Vacaciones): destildado por defecto, oculta
+        cualquier licencia que no afecte en forma total ni parcial al
+        mes en curso o posteriores (`FechaHasta` anterior al primer día
+        del mes en curso). Tildado, vuelve a mostrar todo y la tabla se
+        para en el primer registro del mes en curso."""
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         cache_tipo = {t["IdTipoLicencia"]: t for t in obtener_repositorio(self.conn, "TipoLicencia").listar()}
@@ -1180,12 +1219,16 @@ class _PanelLicencias(QWidget):
         filtradas = todas
         if id_profesional_filtro is not None:
             filtradas = [r for r in filtradas if r["IdProfesional"] == id_profesional_filtro]
+        hoy = fecha_actual(self.conn)
+        primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+        if not self.check_ver_historial.isChecked():
+            filtradas = [r for r in filtradas if r["FechaHasta"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None]] = [
             (r, repo_profesional.obtener(r["IdProfesional"])) for r in filtradas
         ]
         filas.sort(key=lambda t: clave_orden_codigo(t[1]["IdCodigo"]) if t[1] else ("", -1, ""))
-        filas.sort(key=lambda t: t[0]["FechaDesde"], reverse=True)
+        filas.sort(key=lambda t: t[0]["FechaDesde"])
         if self._orden.columna is not None:
             clave = self._clave_orden(self._orden.columna, cache_tipo)
             filas.sort(key=clave, reverse=not self._orden.ascendente)
@@ -1206,6 +1249,13 @@ class _PanelLicencias(QWidget):
             texto_valor = _texto_valor_bonificado(r["ValorBonificado"], r["FechaDesde"], periodo_en_curso)
             self.tabla.setItem(i, 5, item_numero(texto_valor))
         _ajustar_columnas(self.tabla)
+        # Mismo mecanismo que Vacaciones: al tildar el check, la tabla
+        # queda parada en el primer registro del mes en curso (solo con
+        # el orden por defecto, sin ningún click en un encabezado).
+        if self.check_ver_historial.isChecked() and self._orden.columna is None:
+            indice = next((i for i, r in enumerate(self._registros) if r["FechaHasta"] >= primer_dia), None)
+            if indice is not None:
+                self.tabla.scrollToItem(self.tabla.item(indice, 0), QAbstractItemView.ScrollHint.PositionAtTop)
         self.grilla.actualizar()
 
     @staticmethod
@@ -1353,7 +1403,8 @@ class _PanelAusencias(QWidget):
         """Punto #1.4: vuelve la solapa al estado "recién entrada" —
         Profesional a "Todos los profesionales", Motivo al primero,
         Desde/Hasta a hoy, Horario puntual destildado con su horario
-        default (9 a 10), orden de la tabla reiniciado y foco en
+        default (9 a 10), check "Ver reservas anteriores (historial
+        completo)" destildado, orden de la tabla reiniciado y foco en
         Profesional."""
         self._orden.reiniciar()
         self._cargar_combo_profesional()
@@ -1365,6 +1416,7 @@ class _PanelAusencias(QWidget):
         self.grupo_horario.setChecked(False)
         self.spin_hora_desde.setValue(9)
         self.spin_hora_hasta.setValue(10)
+        self.check_ver_historial.setChecked(False)
         self.actualizar()
         self.combo_profesional.setFocus()
 
@@ -1478,6 +1530,14 @@ class _PanelAusencias(QWidget):
         self.grilla.fijar_modo("regular")
         self.grilla.activar_filtro_exclusivo_profesional(True)
         self.grilla.activar_resalte_ausencias(True)
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: "Ver reservas anteriores
+        # (historial completo)" a la derecha del combo de Visualización,
+        # mismo mecanismo y misma etiqueta que Vacaciones/Licencias —
+        # ver `actualizar()` para el filtro que gobierna.
+        self.check_ver_historial = QCheckBox("Ver reservas anteriores (historial completo)")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        self.grilla.agregar_widget_fila_controles(self.check_ver_historial)
         # Pedido explícito de la clienta, extendido desde Oferta de
         # consultorios a toda pantalla con esta grilla: Tipo de bloque/
         # Horario y las filas de encabezado quedan siempre visibles al
@@ -1605,7 +1665,18 @@ class _PanelAusencias(QWidget):
     def actualizar(self) -> None:
         """Sin profesional elegido, muestra las ausencias de todos los
         profesionales; con uno elegido, se acota a las de ese profesional
-        únicamente. Orden: código del profesional y luego fecha desde."""
+        únicamente. Orden por defecto (pedido explícito de la clienta,
+        ronda de unificación del check: "que la tabla de Ausencias por
+        motivos varios se ordene por fecha como en reservas aisladas o
+        regulares"): `FechaDesde` ascendente y, a igualdad de fecha, por
+        código de profesional — antes era al revés (código primero).
+
+        `check_ver_historial` (mismo criterio que Vacaciones/Licencias):
+        destildado por defecto, oculta cualquier ausencia que no afecte
+        en forma total ni parcial al mes en curso o posteriores
+        (`FechaHasta` anterior al primer día del mes en curso). Tildado,
+        vuelve a mostrar todo y la tabla se para en el primer registro
+        del mes en curso."""
         id_profesional_filtro = self.combo_profesional.currentData()
         repo_profesional = obtener_repositorio(self.conn, "Profesional")
         todas = obtener_repositorio(self.conn, "Ausencia").listar()
@@ -1613,11 +1684,15 @@ class _PanelAusencias(QWidget):
             filtradas = [r for r in todas if r["IdProfesional"] == id_profesional_filtro]
         else:
             filtradas = todas
+        hoy = fecha_actual(self.conn)
+        primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+        if not self.check_ver_historial.isChecked():
+            filtradas = [r for r in filtradas if r["FechaHasta"] >= primer_dia]
 
         filas: list[tuple[sqlite3.Row, sqlite3.Row | None]] = [
             (r, repo_profesional.obtener(r["IdProfesional"])) for r in filtradas
         ]
-        filas.sort(key=lambda t: (clave_orden_codigo(t[1]["IdCodigo"]) if t[1] else ("", -1, ""), t[0]["FechaDesde"]))
+        filas.sort(key=lambda t: (t[0]["FechaDesde"], clave_orden_codigo(t[1]["IdCodigo"]) if t[1] else ("", -1, "")))
         if self._orden.columna is not None:
             filas.sort(key=self._clave_orden(self._orden.columna), reverse=not self._orden.ascendente)
         self._registros = [t[0] for t in filas]
@@ -1633,6 +1708,13 @@ class _PanelAusencias(QWidget):
             self.tabla.setItem(i, 4, QTableWidgetItem(r["Motivo"] or ""))
             self.tabla.setItem(i, 5, QTableWidgetItem(self._origen(r)))
         _ajustar_columnas(self.tabla)
+        # Mismo mecanismo que Vacaciones/Licencias: al tildar el check,
+        # la tabla queda parada en el primer registro del mes en curso
+        # (solo con el orden por defecto).
+        if self.check_ver_historial.isChecked() and self._orden.columna is None:
+            indice = next((i for i, r in enumerate(self._registros) if r["FechaHasta"] >= primer_dia), None)
+            if indice is not None:
+                self.tabla.scrollToItem(self.tabla.item(indice, 0), QAbstractItemView.ScrollHint.PositionAtTop)
         self.grilla.actualizar()
         self._actualizar_botones()
 

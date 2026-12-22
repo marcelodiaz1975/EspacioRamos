@@ -1791,7 +1791,16 @@ class _PanelReservasRegulares(QWidget):
         # borran de la base (las reservas finalizadas siguen pudiendo
         # hacer falta para revisar un historial puntual), desactivado
         # por defecto. F5 lo resetea a desactivado.
-        self.check_ver_historial = QCheckBox("Ver historial completo")
+        #
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: la etiqueta pasa a "Ver
+        # reservas anteriores (historial completo)" en TODAS (acá,
+        # Vacaciones, Licencias, Ausencias, Reservas aisladas y
+        # extraordinarias) — el criterio y la posición de ESTA pantalla
+        # (mes en curso o posteriores por defecto, a la derecha de
+        # "Visualización") siguen igual, es la referencia que las demás
+        # copian.
+        self.check_ver_historial = QCheckBox("Ver reservas anteriores (historial completo)")
         self.check_ver_historial.stateChanged.connect(self.actualizar)
         # Pedido explícito de la clienta en una ronda posterior: "El
         # check de ver historial completo ponelo a la derecha del
@@ -2844,27 +2853,28 @@ class _PanelReservasAisladas(QWidget):
         # Pedido explícito de la clienta: la tabla de abajo acumulaba
         # TODAS las aisladas que se hayan cargado alguna vez, sin ningún
         # filtro de fecha — con el tiempo queda larga de reservas que ya
-        # pasaron y no aportan nada para el trabajo del día a día. Debajo
-        # del filtro de Profesional de esta columna (la de la grilla, no
-        # la del formulario de alta de la columna 1), una línea divisoria
-        # y un check "Ver reservas anteriores" — desactivado por
-        # defecto, así que la tabla solo muestra desde hoy en adelante
-        # (ver `actualizar`); activado, muestra el historial completo
-        # como antes. Puro filtro de VISUALIZACIÓN (mismo criterio que
-        # "Filtros que solo afectan la visualización" de Vista rápida/
-        # Aumentos): no borra ni deja de leer ninguna fila de la base —
-        # Estadísticas (Historial general) y Balance del negocio siguen
-        # necesitando las aisladas viejas para sus reportes de períodos
-        # pasados, así que nunca se tocan.
-        layout_filtros_aisladas = panel_filtros_aisladas.layout()
-        indice_profesional = layout_filtros_aisladas.indexOf(self.grilla.campo_profesional)
-        linea_mostrar_todas = QFrame()
-        linea_mostrar_todas.setFrameShape(QFrame.Shape.HLine)
-        linea_mostrar_todas.setFrameShadow(QFrame.Shadow.Sunken)
-        self.check_mostrar_todas = QCheckBox("Ver reservas anteriores")
+        # pasaron y no aportan nada para el trabajo del día a día. Check
+        # "Ver reservas anteriores (historial completo)" — desactivado
+        # por defecto, así que la tabla solo muestra desde hoy en
+        # adelante (ver `actualizar`); activado, muestra el historial
+        # completo como antes. Puro filtro de VISUALIZACIÓN (mismo
+        # criterio que "Filtros que solo afectan la visualización" de
+        # Vista rápida/Aumentos): no borra ni deja de leer ninguna fila
+        # de la base — Estadísticas (Historial general) y Balance del
+        # negocio siguen necesitando las aisladas viejas para sus
+        # reportes de períodos pasados, así que nunca se tocan.
+        #
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: reubicado de debajo del
+        # filtro de Profesional (con su propia línea divisoria) a la
+        # derecha del combo "Visualización" de la grilla — mismo
+        # mecanismo y misma posición que Reservas regulares
+        # (`agregar_widget_fila_controles`); el criterio de filtrado en
+        # sí (hoy exacto, no mes en curso) no cambia, es el único que
+        # sigue "como hasta ahora" junto con Reservas regulares.
+        self.check_mostrar_todas = QCheckBox("Ver reservas anteriores (historial completo)")
         self.check_mostrar_todas.stateChanged.connect(self.actualizar)
-        layout_filtros_aisladas.insertWidget(indice_profesional + 1, linea_mostrar_todas)
-        layout_filtros_aisladas.insertWidget(indice_profesional + 2, self.check_mostrar_todas)
+        self.grilla.agregar_widget_fila_controles(self.check_mostrar_todas)
 
         layout_col_filtros = QVBoxLayout()
         layout_col_filtros.setContentsMargins(0, 0, 0, 0)
@@ -2927,9 +2937,13 @@ class _PanelReservasAisladas(QWidget):
         self.grilla.limitar_alto_grilla(self._alto_referencia_aisladas)
         # Mismo criterio que Reservas regulares (ver esa solapa): cadena
         # de foco propia para el panel de Filtros de la grilla, separada
-        # de `self._foco` (el formulario de alta).
+        # de `self._foco` (el formulario de alta). `check_mostrar_todas`
+        # ya no forma parte de esta cadena desde que se reubicó junto a
+        # "Visualización" — mismo criterio que esa pantalla, donde su
+        # propio check tampoco está en ninguna cadena de Tab/Enter (es
+        # un control de solo visualización, no de carga de datos).
         self._foco_filtros_grilla = instalar_enter_avanza_foco(
-            [*self.grilla.widgets_filtro_para_foco(), self.check_mostrar_todas], parent=self.grilla,
+            self.grilla.widgets_filtro_para_foco(), parent=self.grilla,
         )
         fila_columnas.addWidget(self.grilla, stretch=1)
 
@@ -3790,6 +3804,17 @@ class _PanelReservaExtraordinaria(QWidget):
         self.boton_cancelar.clicked.connect(self._cancelar)
         form.addWidget(self.boton_cancelar)
 
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: acá no hay grilla propia
+        # embebida (a diferencia de Vacaciones/Licencias/Ausencias), así
+        # que en vez de ir a la derecha de un combo "Visualización" va
+        # debajo de "Cancelar reserva" — mismo criterio y mismo nombre de
+        # etiqueta que el resto de las pantallas ("Ver reservas
+        # anteriores (historial completo)"), destildado por defecto.
+        self.check_ver_historial = QCheckBox("Ver reservas anteriores (historial completo)")
+        self.check_ver_historial.stateChanged.connect(self.actualizar)
+        form.addWidget(self.check_ver_historial)
+
         form.addStretch()
         layout_externo.addWidget(panel_form)
 
@@ -3807,21 +3832,7 @@ class _PanelReservaExtraordinaria(QWidget):
         self._orden = OrdenTabla(self.tabla, self.actualizar)
         self.tabla.itemSelectionChanged.connect(self._actualizar_botones)
         instalar_eliminar_con_tecla(self.tabla, self._cancelar)
-
-        # Pedido explícito de la clienta: check "Ver el historial
-        # completo" (destildado por defecto, mismo criterio que
-        # Regulares/Aisladas) — acá, sin grilla propia embebida, va en
-        # su propia fila arriba de la tabla en vez de al lado de un
-        # combo de visualización.
-        layout_tabla = QVBoxLayout()
-        fila_check = QHBoxLayout()
-        fila_check.addStretch()
-        self.check_ver_historial = QCheckBox("Ver el historial completo")
-        self.check_ver_historial.stateChanged.connect(self.actualizar)
-        fila_check.addWidget(self.check_ver_historial)
-        layout_tabla.addLayout(fila_check)
-        layout_tabla.addWidget(self.tabla)
-        layout_externo.addLayout(layout_tabla, stretch=1)
+        layout_externo.addWidget(self.tabla, stretch=1)
 
         self._foco = instalar_enter_avanza_foco(
             [
@@ -4148,6 +4159,21 @@ class _PanelReservaExtraordinaria(QWidget):
             self.tabla.setItem(fila_idx, 10, QTableWidgetItem(r["Estado"]))
             self.tabla.setItem(fila_idx, 11, QTableWidgetItem(r["PeriodoImputado"] or ""))
         _ajustar_columnas(self.tabla)
+        # Pedido explícito de la clienta, ronda de unificación del check
+        # en todas las pantallas con grilla: al tildar "Ver reservas
+        # anteriores (historial completo)" (que pasa a mostrar TODO, ver
+        # arriba), la tabla queda parada en el primer registro del mes en
+        # curso en vez de arrancar escroleada en lo más viejo — mismo
+        # mecanismo que ya usa Reservas aisladas, acá anclado al mes en
+        # curso (el criterio de ESTA pantalla) en vez de a hoy exacto.
+        # Solo tiene sentido con el orden por defecto (fecha/hora) — un
+        # click en un encabezado de columna cambia el criterio de orden.
+        if self.check_ver_historial.isChecked() and self._orden.columna is None:
+            hoy = fecha_actual(self.conn)
+            primer_dia = primer_dia_mes(hoy.year, hoy.month).isoformat()
+            indice = next((i for i, (r, _, _) in enumerate(filas) if r["Fecha"] >= primer_dia), None)
+            if indice is not None:
+                self.tabla.scrollToItem(self.tabla.item(indice, 0), QAbstractItemView.ScrollHint.PositionAtTop)
         self._actualizar_botones()
 
     def _reajustar_ancho_tabla(self) -> None:

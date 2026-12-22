@@ -86,6 +86,7 @@ mes, en el avance de mes).
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -818,25 +819,56 @@ def _calcular_descuento_vacaciones(
     return items
 
 
+_PATRON_PREFIJO_NUMERO_CODIGO = re.compile(r"^(\D*)(\d+)")
+
+
+def _clave_orden_codigo_profesional(codigo: str | None) -> tuple:
+    """Orden natural de un código de profesional ("R1" antes que "R10") —
+    mismo criterio que `clave_orden_codigo` de
+    `app.gui.widgets.orden_tabla`, duplicado acá en chico (sin importarlo)
+    para no hacer que `negocio` dependa de `gui`. Usado solo para
+    desempatar licencias con la misma `FechaDesde` dentro de un mismo
+    grupo consolidado (un R y sus E, ver `ids_consolidados`)."""
+    texto = (codigo or "").strip()
+    coincidencia = _PATRON_PREFIJO_NUMERO_CODIGO.match(texto)
+    if not coincidencia:
+        return (texto, -1, texto)
+    prefijo, numero = coincidencia.groups()
+    return (prefijo, int(numero), texto)
+
+
 def _calcular_descuento_licencias(
     conn: sqlite3.Connection, ids: list[int], primer_dia: str, ultimo_dia: str,
 ) -> list[ItemLicencia]:
     """Igual criterio que vacaciones (DC-05 §2.4/§2.5), prorrateando contra
     la franja realmente bonificada (hasta el tope de duración máxima del
-    tipo si el pedido lo excedió), no contra el FechaHasta completo."""
-    items = []
+    tipo si el pedido lo excedió), no contra el FechaHasta completo.
+
+    Pedido explícito de la clienta ("que las licencias se ordenen... de
+    más próximo arriba a lo que viene después luego... en caso de
+    igualdad de fechas que sea por código de profesional"): se devuelve
+    ordenado por `FechaDesde` ascendente y, a igualdad, por el código del
+    profesional al que pertenece cada licencia — el mismo orden se
+    traslada solo (sin tocar nada en `liquidacion_pdf.py`) porque el PDF
+    itera `liquidacion.descuento_licencias` tal cual viene de acá."""
+    repo_profesional = obtener_repositorio(conn, "Profesional")
+    filas: list[tuple[tuple, ItemLicencia]] = []
     for id_prof in ids:
+        profesional = repo_profesional.obtener(id_prof)
+        clave_codigo = _clave_orden_codigo_profesional(profesional["IdCodigo"] if profesional else None)
         for l in obtener_repositorio(conn, "Licencia").listar(IdProfesional=id_prof):
             fecha_hasta_bonificable = _fecha_hasta_bonificable_licencia(conn, l)
             monto = _prorratear_valor_bonificado(
                 conn, id_prof, l["ValorBonificado"], l["FechaDesde"], fecha_hasta_bonificable, primer_dia, ultimo_dia,
             )
             if monto:
-                items.append(ItemLicencia(
+                item = ItemLicencia(
                     id_licencia=l["IdLicencia"], id_tipo_licencia=l["IdTipoLicencia"],
                     fecha_desde=l["FechaDesde"], fecha_hasta=fecha_hasta_bonificable, monto=monto,
-                ))
-    return items
+                )
+                filas.append(((l["FechaDesde"], clave_codigo), item))
+    filas.sort(key=lambda t: t[0])
+    return [item for _clave, item in filas]
 
 
 # --------------------------------------------------------------------------- aisladas

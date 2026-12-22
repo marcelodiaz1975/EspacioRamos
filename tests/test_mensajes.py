@@ -914,6 +914,32 @@ def test_detalle_aislada_item_libre_debito_y_credito(conn, profesional_aislada_c
     assert "- Bonificación $100" in texto
 
 
+def test_detalle_aislada_pagos_registrados_queda_ultimo_antes_del_saldo(conn, profesional_aislada_con_edificios):
+    """Pedido explícito de la clienta: "quiero que [el] item que dice
+    'Pagos registrados en el mes en curso' sea el último de la cuenta,
+    justo antes de la línea que informa el saldo a abonar. Todos los
+    items que conforman la cuenta deben estar antes" — antes, la línea
+    de pagos salía ANTES que el ítem libre (ej. "Diferencia consul..."),
+    quedando intercalada en el medio de la cuenta en vez de al final."""
+    id_prof, c1, _, _, _ = profesional_aislada_con_edificios
+    obtener_repositorio(conn, "ReservaAislada").crear(
+        IdProfesional=id_prof, IdConsultorio=c1, Fecha="2026-08-05", HoraInicio=10, HoraFin=12,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    crear_cargo_especial(
+        conn, id_profesional=id_prof, tipo="Débito", concepto="Diferencia consul 1 y consul 4 del 9no C",
+        monto=200, periodo_imputado="2026-08",
+    )
+    registrar_pago(conn, id_profesional=id_prof, monto=-500, fecha="2026-08-15", periodo_imputado="2026-08")
+
+    texto = mensaje_detalle_reserva_aislada(conn, id_profesional=id_prof, periodo="2026-08")
+    lineas = texto.splitlines()
+    indice_diferencia = next(i for i, l in enumerate(lineas) if "Diferencia consul" in l)
+    indice_pagos = next(i for i, l in enumerate(lineas) if "Pagos registrados en mes en curso" in l)
+    indice_saldo = next(i for i, l in enumerate(lineas) if "SALDO A ABONAR" in l)
+    assert indice_diferencia < indice_pagos < indice_saldo
+
+
 def test_detalle_aislada_item_libre_no_incluye_cargos_de_llave(conn, profesional_aislada_con_edificios):
     """Los CargoEspecial ligados a IdLlave (depósito/reintegro) no se
     listan de nuevo como ítem libre — ya se muestran vía LlaveProfesional."""

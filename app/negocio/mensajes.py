@@ -947,10 +947,28 @@ def mensaje_detalle_reserva_aislada(
     elif saldo_anterior < 0:
         lineas.append(f"- Saldo a favor mes anterior {_moneda(-saldo_anterior)}")
 
-    # 4. pagos registrados en el mes en curso: una sola línea con los ajustes ya incluidos
+    # 4. ítem libre opcional: CargoEspecial sin llave asociada (ajustes y bonificación
+    # unificados, decisión confirmada durante la auditoría).
+    items_libres = [
+        c for c in obtener_repositorio(conn, "CargoEspecial").listar(IdProfesional=id_profesional, PeriodoImputado=periodo)
+        if c["IdLlave"] is None
+    ]
+    total_item_libre = 0.0
+    for c in items_libres:
+        signo = "+" if c["Monto"] >= 0 else "-"
+        lineas.append(f"{signo} {c['Concepto']} {_moneda(abs(c['Monto']))}")
+        total_item_libre += c["Monto"]
+
+    # 5. pagos registrados en el mes en curso: una sola línea con los ajustes ya incluidos
     # (confirmado por el usuario — sin detalle pago por pago).
     #
-    # Pedido explícito de la clienta — bug real, encontrado con un pago
+    # Pedido explícito de la clienta ("que el item que dice 'Pagos
+    # registrados en el mes en curso' sea el último de la cuenta, justo
+    # antes de la línea que informa el saldo a abonar"): va DESPUÉS del
+    # ítem libre de arriba (antes iba justo antes, como paso 4) — todos
+    # los demás ítems de la cuenta tienen que quedar por encima.
+    #
+    # Pedido anterior de la clienta — bug real, encontrado con un pago
     # cargado estando parada en noviembre pero imputado a octubre (mes
     # anterior): filtra por `PeriodoImputado`, NO por `Fecha` (fecha de
     # CARGA del pago en el sistema) — un pago cargado este mes pero
@@ -963,24 +981,12 @@ def mensaje_detalle_reserva_aislada(
     if pagos:
         # `Monto` ya viene con signo (negativo = pago recibido, resta de
         # la cuenta — ver `registrar_pago`): sumarlo directo, igual que
-        # `total_llaves`/`total_reservas`/`total_item_libre` más abajo.
+        # `total_llaves`/`total_reservas`/`total_item_libre` más arriba.
         # Restarlo (como hacía antes) lo contaba dos veces a favor del
         # profesional en vez de una — bug real, de la mano del anterior:
         # un pago del mes en curso terminaba SUMANDO al saldo a abonar
         # en vez de descontarlo.
         lineas.append(f"- Pagos registrados en mes en curso {_moneda(abs(total_pagos))}")
-
-    # 5. ítem libre opcional: CargoEspecial sin llave asociada (ajustes y bonificación
-    # unificados, decisión confirmada durante la auditoría).
-    items_libres = [
-        c for c in obtener_repositorio(conn, "CargoEspecial").listar(IdProfesional=id_profesional, PeriodoImputado=periodo)
-        if c["IdLlave"] is None
-    ]
-    total_item_libre = 0.0
-    for c in items_libres:
-        signo = "+" if c["Monto"] >= 0 else "-"
-        lineas.append(f"{signo} {c['Concepto']} {_moneda(abs(c['Monto']))}")
-        total_item_libre += c["Monto"]
 
     # Mismo número exacto que `saldo_actual_aislada` (Centro de
     # mensajería): se llama a esa función en vez de volver a sumar estas

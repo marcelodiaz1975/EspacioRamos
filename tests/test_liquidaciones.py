@@ -723,6 +723,39 @@ def test_descuento_licencias_respeta_tope_de_duracion_maxima_sin_duplicar(conn, 
     assert suma == pytest.approx(licencia["ValorBonificado"])
 
 
+def test_descuento_licencias_se_ordena_por_fecha_y_luego_codigo_de_profesional(conn, consultorio):
+    """Pedido explícito de la clienta: "que las licencias se ordenen en
+    la tabla de más próximo arriba a lo que viene después luego... en
+    caso de igualdad de fechas que sea por código de profesional" — el
+    mismo orden de la tabla de la solapa Licencias se traslada al PDF de
+    liquidaciones, que itera `liquidacion.descuento_licencias` tal cual
+    viene de `_calcular_descuento_licencias`. Un R consolida
+    económicamente las horas y licencias de sus E (DC-01 §1.1,
+    `ids_consolidados`, que siempre devuelve primero al R); acá el E
+    tiene código "A1" (alfabéticamente antes que "R5" del R) y, con la
+    MISMA FechaDesde que la licencia del R, tiene que listarse primero
+    en el PDF pese a que `ids_consolidados` devuelve al R antes."""
+    from app.negocio.licencias import crear_licencia
+
+    id_r = _crear_profesional(conn, categoria="R")
+    obtener_repositorio(conn, "Profesional").actualizar(id_r, IdCodigo="R5")
+    _crear_reserva(conn, id_r, consultorio, "Lunes", horas=2)
+    id_e = _crear_profesional(conn, categoria="E", cabeza_equipo=id_r)
+    obtener_repositorio(conn, "Profesional").actualizar(id_e, IdCodigo="A1")
+    _crear_reserva(conn, id_e, consultorio, "Martes", horas=2)
+
+    id_tipo = obtener_repositorio(conn, "TipoLicencia").listar(Nombre="Licencia médica")[0]["IdTipoLicencia"]
+    id_licencia_r, _ = crear_licencia(
+        conn, id_profesional=id_r, id_tipo_licencia=id_tipo, fecha_desde="2026-08-03", fecha_hasta="2026-08-09",
+    )
+    id_licencia_e, _ = crear_licencia(
+        conn, id_profesional=id_e, id_tipo_licencia=id_tipo, fecha_desde="2026-08-03", fecha_hasta="2026-08-09",
+    )
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=id_r, periodo=PERIODO)
+    assert [item.id_licencia for item in liquidacion.descuento_licencias] == [id_licencia_e, id_licencia_r]
+
+
 def test_emitir_liquidacion_rechaza_reemitir_periodo_anterior_a_uno_ya_emitido(conn, consultorio):
     """El período posterior (septiembre) tiene que estar REALMENTE
     alcanzado por el período operativo para que bloquee — fijado acá

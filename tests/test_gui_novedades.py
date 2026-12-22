@@ -293,13 +293,15 @@ def test_check_ver_historial_vacaciones_existe_a_la_derecha_de_visualizacion(qtb
     historial completo, el check ubicalo a la derecha del cuadro de
     visualización de arriba de la grilla como está en la solapa de
     'Reservas regulares'" — mismo mecanismo (`agregar_widget_fila_
-    controles`) ya usado ahí."""
+    controles`) ya usado ahí. Etiqueta unificada en una ronda posterior
+    ("Ver reservas anteriores (historial completo)") en todas las
+    pantallas con este check."""
     _preparar(conn)
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_vacaciones
 
-    assert panel.check_ver_historial.text() == "Ver historial completo"
+    assert panel.check_ver_historial.text() == "Ver reservas anteriores (historial completo)"
     assert panel.check_ver_historial.isChecked() is False
     assert panel.grilla._fila_controles.indexOf(panel.check_ver_historial) != -1
 
@@ -405,6 +407,7 @@ def test_licencias_fechas_desde_hasta_alineadas_a_la_derecha(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -483,6 +486,65 @@ def test_licencias_visualizacion_de_la_grilla_queda_fija_en_regulares(qtbot, con
     assert panel.grilla.combo_modo.isEnabled() is False
 
 
+def test_check_ver_historial_licencias_existe_a_la_derecha_de_visualizacion(qtbot, conn):
+    """Pedido explícito de la clienta, ronda de unificación del check en
+    todas las pantallas con grilla: check "Ver reservas anteriores
+    (historial completo)" creado en Licencias (antes solo existía en
+    Vacaciones/Reservas regulares), mismo mecanismo y misma etiqueta."""
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_licencias
+
+    assert panel.check_ver_historial.text() == "Ver reservas anteriores (historial completo)"
+    assert panel.check_ver_historial.isChecked() is False
+    assert panel.grilla._fila_controles.indexOf(panel.check_ver_historial) != -1
+
+
+def test_check_ver_historial_licencias_oculta_por_defecto_lo_anterior_al_mes_en_curso(qtbot, conn):
+    """Mismo criterio que Vacaciones: destildado por defecto, oculta
+    cualquier licencia que no afecte al mes en curso o posteriores."""
+    from app.negocio.licencias import crear_licencia
+
+    id_profesional = _preparar(conn)
+    id_tipo = obtener_repositorio(conn, "TipoLicencia").listar()[0]["IdTipoLicencia"]
+    periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
+    crear_licencia(
+        conn, id_profesional=id_profesional, id_tipo_licencia=id_tipo,
+        fecha_desde=f"{anio}-{mes}-01", fecha_hasta=f"{anio}-{mes}-02",
+    )
+    anio_ant, mes_ant = sumar_meses(periodo, -2).split("-")
+    conn.execute(
+        "INSERT INTO Licencia (IdProfesional, IdTipoLicencia, FechaDesde, FechaHasta, ValorBonificado) "
+        "VALUES (?, ?, ?, ?, 0)",
+        (id_profesional, id_tipo, f"{anio_ant}-{mes_ant}-01", f"{anio_ant}-{mes_ant}-02"),
+    )
+    conn.commit()
+
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_licencias
+    panel.actualizar()
+
+    assert panel.tabla.rowCount() == 1
+
+    panel.check_ver_historial.setChecked(True)
+    assert panel.tabla.rowCount() == 2
+
+
+def test_f3_en_licencias_resetea_el_check_ver_historial(qtbot, conn):
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)
+
+    panel.reiniciar()
+
+    assert panel.check_ver_historial.isChecked() is False
+
+
 def test_licencias_solo_azul_oscuro_sin_otros_colores(qtbot, conn):
     """Replicado de Vacaciones (#54)."""
     _preparar(conn)
@@ -530,6 +592,7 @@ def test_ausencias_fechas_desde_hasta_alineadas_a_la_derecha(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-03"))
@@ -607,6 +670,96 @@ def test_ausencias_visualizacion_de_la_grilla_queda_fija_en_regulares(qtbot, con
 
     assert panel.grilla.combo_modo.currentData() == "regular"
     assert panel.grilla.combo_modo.isEnabled() is False
+
+
+def test_check_ver_historial_ausencias_existe_a_la_derecha_de_visualizacion(qtbot, conn):
+    """Pedido explícito de la clienta, ronda de unificación del check en
+    todas las pantallas con grilla: check "Ver reservas anteriores
+    (historial completo)" creado en Ausencias por motivos varios (antes
+    solo existía en Vacaciones/Reservas regulares), mismo mecanismo y
+    misma etiqueta."""
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ausencias
+
+    assert panel.check_ver_historial.text() == "Ver reservas anteriores (historial completo)"
+    assert panel.check_ver_historial.isChecked() is False
+    assert panel.grilla._fila_controles.indexOf(panel.check_ver_historial) != -1
+
+
+def test_check_ver_historial_ausencias_oculta_por_defecto_lo_anterior_al_mes_en_curso(qtbot, conn):
+    """Mismo criterio que Vacaciones/Licencias: destildado por defecto,
+    oculta cualquier ausencia que no afecte al mes en curso o
+    posteriores."""
+    id_profesional = _preparar(conn)
+    periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
+    crear_ausencia(
+        conn, id_profesional=id_profesional, fecha_desde=f"{anio}-{mes}-01", fecha_hasta=f"{anio}-{mes}-02",
+    )
+    anio_ant, mes_ant = sumar_meses(periodo, -2).split("-")
+    conn.execute(
+        "INSERT INTO Ausencia (IdProfesional, FechaDesde, FechaHasta) VALUES (?, ?, ?)",
+        (id_profesional, f"{anio_ant}-{mes_ant}-01", f"{anio_ant}-{mes_ant}-02"),
+    )
+    conn.commit()
+
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ausencias
+    panel.actualizar()
+
+    assert panel.tabla.rowCount() == 1
+
+    panel.check_ver_historial.setChecked(True)
+    assert panel.tabla.rowCount() == 2
+
+
+def test_f3_en_ausencias_resetea_el_check_ver_historial(qtbot, conn):
+    _preparar(conn)
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)
+
+    panel.reiniciar()
+
+    assert panel.check_ver_historial.isChecked() is False
+
+
+def test_tabla_ausencias_orden_por_defecto_es_por_fecha(qtbot, conn):
+    """Pedido explícito de la clienta: "que la tabla de Ausencias por
+    motivos varios se ordene por fecha como en reservas aisladas o
+    regulares" — antes el orden por defecto era por código de
+    profesional primero; ahora es por `FechaDesde` ascendente y, a
+    igualdad de fecha, por código de profesional."""
+    id_a = _preparar(conn)
+    conn.execute("UPDATE Profesional SET IdCodigo = 'R9' WHERE IdProfesional = ?", (id_a,))
+    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
+    id_b = obtener_repositorio(conn, "Profesional").crear(CategoriaProfesional="R", Apellido="Aaronson", IdCodigo="A1")
+    conn.execute(
+        "INSERT INTO ReservaRegular (IdProfesional, IdConsultorio, DiaSemana, HoraInicio, HoraFin, VigenciaInicio) "
+        "VALUES (?, ?, 'Martes', 9, 12, '2020-01-01')",
+        (id_b, id_consultorio),
+    )
+    conn.commit()
+    periodo = periodo_actual(conn)
+    anio, mes = periodo.split("-")
+    # El profesional con fecha más próxima (código R9, pero antes) tiene
+    # que quedar arriba del que tiene la fecha más lejana (código A1,
+    # alfabéticamente antes pero con una fecha posterior).
+    crear_ausencia(conn, id_profesional=id_a, fecha_desde=f"{anio}-{mes}-01", fecha_hasta=f"{anio}-{mes}-01")
+    crear_ausencia(conn, id_profesional=id_b, fecha_desde=f"{anio}-{mes}-10", fecha_hasta=f"{anio}-{mes}-10")
+
+    pantalla = PantallaRegistroAusencias(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ausencias
+    panel.actualizar()
+
+    assert panel.tabla.rowCount() == 2
+    assert panel.tabla.item(0, 0).text().startswith("R9")
+    assert panel.tabla.item(1, 0).text().startswith("A1")
 
 
 def test_ausencias_solo_azul_oscuro_sin_otros_colores(qtbot, conn):
@@ -833,6 +986,7 @@ def test_crear_ausencia_persiste(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-03"))
@@ -913,6 +1067,7 @@ def test_anular_licencia_muestra_alerta_final_de_exito(qtbot, conn, monkeypatch)
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-03"))
@@ -930,6 +1085,7 @@ def test_anular_ausencia_muestra_alerta_final_de_exito(qtbot, conn, monkeypatch)
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-03"))
@@ -963,6 +1119,7 @@ def test_botones_ausencias_deshabilitados_sin_seleccion(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     assert not panel.boton_modificar.isEnabled()
     assert not panel.boton_cancelar.isEnabled()
 
@@ -1471,6 +1628,7 @@ def test_cancelar_licencia_seleccionada_elimina(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -1501,6 +1659,7 @@ def test_cancelar_licencia_bloqueada_por_aislada_muestra_advertencia(qtbot, conn
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -1548,6 +1707,7 @@ def test_tabla_licencias_muestra_columna_bonificacion(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1605,6 +1765,7 @@ def test_crear_licencia_con_porcentaje_editado_pide_confirmacion(qtbot, conn, mo
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1631,11 +1792,15 @@ def test_crear_licencia_con_porcentaje_editado_cancelado_no_persiste(qtbot, conn
     assert conn.execute("SELECT COUNT(*) c FROM Licencia").fetchone()["c"] == 0
 
 
-def test_tabla_licencias_orden_por_defecto_fecha_mas_nueva_primero(qtbot, conn):
+def test_tabla_licencias_orden_por_defecto_fecha_mas_proxima_arriba(qtbot, conn):
+    """Pedido explícito de la clienta: "que las licencias se ordenen en
+    la tabla de más próximo arriba a lo que viene después luego" — la
+    que arranca antes (Desde más próximo) va arriba."""
     id_profesional = _preparar(conn)
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1645,8 +1810,8 @@ def test_tabla_licencias_orden_por_defecto_fecha_mas_nueva_primero(qtbot, conn):
     panel._crear()
 
     assert panel.tabla.rowCount() == 2
-    assert panel.tabla.item(0, 2).text() == "mar 15-09-2026"
-    assert panel.tabla.item(1, 2).text() == "mar 01-09-2026"
+    assert panel.tabla.item(0, 2).text() == "mar 01-09-2026"
+    assert panel.tabla.item(1, 2).text() == "mar 15-09-2026"
 
 
 def test_tabla_licencias_todos_ordena_por_fecha_y_luego_profesional(qtbot, conn):
@@ -1663,6 +1828,7 @@ def test_tabla_licencias_todos_ordena_por_fecha_y_luego_profesional(qtbot, conn)
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
 
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_a))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
@@ -1685,6 +1851,7 @@ def test_tabla_licencias_click_en_columna_ordena_y_alterna_sentido(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1708,6 +1875,7 @@ def test_tabla_licencias_vuelve_al_orden_por_defecto_al_reabrir_la_solapa(qtbot,
     qtbot.addWidget(pantalla)
     pantalla.show()
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1722,7 +1890,11 @@ def test_tabla_licencias_vuelve_al_orden_por_defecto_al_reabrir_la_solapa(qtbot,
     pantalla.pestanas.setCurrentWidget(pantalla.panel_vacaciones)
     pantalla.pestanas.setCurrentWidget(panel)
     assert panel._orden.columna is None
-    assert panel.tabla.item(0, 2).text() == "mar 15-09-2026"
+    # `showEvent`/`reiniciar()` también destilda el check (F3/F5 y volver a
+    # entrar a la solapa comparten el mismo reset) — se vuelve a tildar
+    # para poder seguir viendo las fechas fijas de este test.
+    panel.check_ver_historial.setChecked(True)
+    assert panel.tabla.item(0, 2).text() == "mar 01-09-2026"
 
 
 def test_licencias_no_tiene_seccion_de_cupo(qtbot, conn):
@@ -1742,6 +1914,7 @@ def test_modificar_licencia_seleccionada_anula_y_precarga_formulario(qtbot, conn
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija (mes 9), puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     from app.negocio.dias import fecha_actual
 
@@ -1768,6 +1941,7 @@ def test_modificar_licencia_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_licencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija (mes 9), puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     from app.negocio.dias import fecha_actual
 
@@ -1794,6 +1968,7 @@ def test_cancelar_ausencia_seleccionada_elimina(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -1820,6 +1995,7 @@ def test_tabla_ausencias_click_en_columna_ordena_y_alterna_sentido(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -1850,6 +2026,7 @@ def test_modificar_ausencia_seleccionada_anula_y_precarga_formulario(qtbot, conn
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -1879,6 +2056,7 @@ def test_modificar_ausencia_avisa_que_se_anulo_para_corregir_y_reconfirmar(qtbot
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -1941,6 +2119,7 @@ def test_tabla_ausencias_muestra_origen_de_reubicacion(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     assert panel.tabla.horizontalHeaderItem(5).text() == "Origen"
     origenes = {panel.tabla.item(f, 1).text(): panel.tabla.item(f, 5).text() for f in range(panel.tabla.rowCount())}
     assert origenes["lun 17-08-2026"] == "Reubicación (aislada del 2026-08-10)"
@@ -1956,6 +2135,7 @@ def test_cancelar_ausencia_bloqueada_por_aislada_muestra_advertencia(qtbot, conn
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-07"))
     panel.campo_hasta.setDate(_fecha("2026-09-07"))
@@ -2086,6 +2266,7 @@ def test_crear_ausencia_con_horario_puntual_persiste_y_se_ve_en_la_tabla(qtbot, 
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fecha fija, puede caer antes del mes en curso real
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))
     panel.campo_desde.setDate(_fecha("2026-09-01"))
     panel.campo_hasta.setDate(_fecha("2026-09-01"))
@@ -2111,6 +2292,7 @@ def test_tabla_ausencias_filtra_por_profesional_seleccionado(qtbot, conn):
     pantalla = PantallaRegistroAusencias(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ausencias
+    panel.check_ver_historial.setChecked(True)  # fechas fijas, pueden caer antes del mes en curso real
     assert panel.tabla.rowCount() == 2
 
     panel.combo_profesional.setCurrentIndex(panel.combo_profesional.findData(id_profesional))

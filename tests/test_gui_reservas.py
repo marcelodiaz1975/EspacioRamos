@@ -439,6 +439,21 @@ def test_tabla_reservas_aisladas_escrolea_con_mas_filas_de_las_que_entran(qtbot,
     assert pantalla.panel_aisladas.tabla.verticalScrollBar().maximum() > 0
 
 
+def test_check_mostrar_todas_etiqueta_unificada_y_a_la_derecha_de_visualizacion(qtbot, conn):
+    """Pedido explícito de la clienta, ronda de unificación del check en
+    todas las pantallas con grilla: etiqueta "Ver reservas anteriores
+    (historial completo)" (antes "Ver reservas anteriores") y reubicado
+    de debajo del filtro de Profesional a la derecha del combo
+    "Visualización" de la grilla — mismo mecanismo que Reservas
+    regulares. El criterio de filtrado en sí (hoy exacto) no cambia."""
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_aisladas
+
+    assert panel.check_mostrar_todas.text() == "Ver reservas anteriores (historial completo)"
+    assert panel.grilla._fila_controles.indexOf(panel.check_mostrar_todas) != -1
+
+
 def test_tabla_aisladas_columnas_angostadas_sin_scroll_horizontal(qtbot, conn):
     """Pedido explícito de la clienta, cierre de esta solapa: "El objetivo
     es que se vea todo sin escrolear en horizontal" — ajuste puntual de
@@ -4952,6 +4967,24 @@ def test_f3_en_extraordinaria_resetea_el_check_ver_historial(qtbot, conn):
     panel.reiniciar()
 
     assert panel.check_ver_historial.isChecked() is False
+
+
+def test_check_ver_historial_extraordinaria_etiqueta_unificada_y_debajo_de_cancelar(qtbot, conn):
+    """Pedido explícito de la clienta, ronda de unificación del check en
+    todas las pantallas con grilla: etiqueta "Ver reservas anteriores
+    (historial completo)" (antes "Ver el historial completo") y, al no
+    haber grilla propia en esta solapa, ubicado debajo del botón
+    "Cancelar reserva" en vez de en su propia fila arriba de la tabla."""
+    _preparar_categoria_a(conn)
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_extraordinaria
+
+    assert panel.check_ver_historial.text() == "Ver reservas anteriores (historial completo)"
+    layout_form = panel.boton_cancelar.parentWidget().layout()
+    indice_cancelar = layout_form.indexOf(panel.boton_cancelar)
+    indice_check = layout_form.indexOf(panel.check_ver_historial)
+    assert indice_check == indice_cancelar + 1
 
 
 def test_columna_periodo_imputado_en_tabla_de_extraordinaria(qtbot, conn):
