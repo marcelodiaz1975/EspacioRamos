@@ -751,9 +751,16 @@ class _PanelRegistrarPago(QWidget):
             # transferencia a cualquier cuenta, dejar listo en el
             # portapapeles el agradecimiento al profesional — pisa a
             # propósito lo que haya dejado la línea de arriba (el
-            # "Detalle reserva" de un A), este mensaje nuevo es el que
-            # importa justo después de cobrar una transferencia.
-            QGuiApplication.clipboard().setText(mensaje_agradecimiento_transferencia(self.conn, id_profesional))
+            # "Detalle reserva" de un A). Pedido posterior, acotado a
+            # categoría A: en vez de que el agradecimiento pise del todo
+            # el detalle, el portapapeles queda con los dos, el detalle
+            # primero y el agradecimiento al final separados por una
+            # línea en blanco — el resto de las categorías sigue
+            # exactamente como antes (agradecimiento solo).
+            agradecimiento = mensaje_agradecimiento_transferencia(self.conn, id_profesional)
+            detalle_aislada = self._texto_detalle_aislada_o_none(id_profesional)
+            texto_portapapeles = f"{detalle_aislada}\n\n{agradecimiento}" if detalle_aislada is not None else agradecimiento
+            QGuiApplication.clipboard().setText(texto_portapapeles)
         self.actualizar()
         self._resetear_formulario()
         QMessageBox.information(self, "Registrar pago", "Pago registrado con éxito.")
@@ -813,6 +820,23 @@ class _PanelRegistrarPago(QWidget):
         if periodo_imputado and periodo_imputado < periodo_actual(self.conn):
             regenerar_si_corresponde(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
 
+    def _texto_detalle_aislada_o_none(self, id_profesional: int) -> str | None:
+        """Texto de "Detalle reserva" del mes en curso para un profesional
+        categoría A — `None` para cualquier otra categoría, o si
+        `mensaje_detalle_reserva_aislada` no tiene nada que armar (sin
+        bloques ni mes anterior/posterior con datos). Separado de
+        `_actualizar_portapapeles_si_es_aislada` para que `_registrar`
+        pueda combinarlo con el mensaje de agradecimiento de una
+        transferencia sin recalcular la lógica de categoría/excepción
+        dos veces."""
+        profesional = obtener_repositorio(self.conn, "Profesional").obtener(id_profesional)
+        if profesional is None or profesional["CategoriaProfesional"] != "A":
+            return None
+        try:
+            return mensaje_detalle_reserva_aislada(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
+        except ValueError:
+            return None
+
     def _actualizar_portapapeles_si_es_aislada(self, id_profesional: int) -> None:
         """Bug real reportado por la clienta: registrar/modificar/
         eliminar un pago (o deshacer el último movimiento) de un
@@ -825,14 +849,9 @@ class _PanelRegistrarPago(QWidget):
         copia sola, sin pedir nada aparte. `periodo_actual` (no el
         período imputado del pago) porque es el mismo mensaje que ya se
         viene copiando en el resto del sistema para este profesional."""
-        profesional = obtener_repositorio(self.conn, "Profesional").obtener(id_profesional)
-        if profesional is None or profesional["CategoriaProfesional"] != "A":
-            return
-        try:
-            texto = mensaje_detalle_reserva_aislada(self.conn, id_profesional=id_profesional, periodo=periodo_actual(self.conn))
-        except ValueError:
-            return
-        QGuiApplication.clipboard().setText(texto)
+        texto = self._texto_detalle_aislada_o_none(id_profesional)
+        if texto is not None:
+            QGuiApplication.clipboard().setText(texto)
 
     def _eliminar(self) -> None:
         registro = self._fila_seleccionada()

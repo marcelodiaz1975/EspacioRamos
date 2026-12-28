@@ -354,6 +354,36 @@ def test_registrar_pago_por_transferencia_copia_el_agradecimiento_al_portapapele
     assert copiado[-1] == "Muchas gracias Gomi 😊\n\nSeguimos en contacto por cualquier cosa, saludos..!"
 
 
+def test_registrar_pago_por_transferencia_a_profesional_aislada_combina_detalle_y_agradecimiento(
+    qtbot, conn, monkeypatch,
+):
+    """Pedido explícito de la clienta: para categoría A, un pago por
+    transferencia ya no pisa el "Detalle reserva" con el agradecimiento
+    — el portapapeles queda con los dos, el detalle primero y el
+    agradecimiento al final separados por una línea en blanco. El resto
+    de las categorías sigue exactamente como antes (agradecimiento
+    solo, ver `test_registrar_pago_por_transferencia_copia_el_
+    agradecimiento_al_portapapeles`)."""
+    id_profesional = _crear_profesional_aislada(conn)
+    obtener_repositorio(conn, "Profesional").actualizar(id_profesional, Apodo="Marce")
+    copiado = _monkeypatch_clipboard(monkeypatch)
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+    _seleccionar_profesional(panel, id_profesional)
+    panel.combo_medio_pago.setCurrentText("Celeste - Transferencia a cta propia")
+    panel.combo_cuenta_receptora.setCurrentText("Celeste - CA Banco Macro")
+    panel.spin_monto.setValue(-500)
+
+    panel._registrar()
+
+    assert len(copiado) == 2  # el detalle (vía _actualizar_portapapeles_si_es_aislada) y luego el combinado
+    texto_final = copiado[-1]
+    assert "DETALLE RESERVA" in texto_final
+    assert texto_final.endswith("Muchas gracias Marce 😊\n\nSeguimos en contacto por cualquier cosa, saludos..!")
+    assert "\n\nMuchas gracias" in texto_final  # detalle y agradecimiento separados por una línea en blanco
+
+
 def test_registrar_pago_sin_transferencia_no_copia_el_agradecimiento(qtbot, conn, monkeypatch):
     id_profesional = _crear_profesional(conn)
     copiado = _monkeypatch_clipboard(monkeypatch)

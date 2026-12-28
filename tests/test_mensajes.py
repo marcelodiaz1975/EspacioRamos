@@ -5,6 +5,7 @@ import pytest
 from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.mensajes import (
+    _fecha_cierre_y_envio,
     _lista_con_y,
     dias_desde_ultimo_pago,
     mensaje_agradecimiento_transferencia,
@@ -260,6 +261,42 @@ def test_recordatorio_fin_de_mes_con_feriados_los_lista_uno_por_uno(conn, consul
     assert "* Lunes 21/9" in texto
 
 
+def test_recordatorio_fin_de_mes_en_diciembre_sin_vacaciones_informadas_muestra_vacaciones(conn, consultorio):
+    """Pedido explícito de la clienta: parado en diciembre o enero (los dos
+    meses de temporada alta de vacaciones) y sin ninguna `Vacacion`
+    informada para el año nuevo que se le recuerda planificar, el
+    recordatorio suma una sección "VACACIONES"."""
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=0)
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, "2026-12")
+    assert "VACACIONES" in texto
+    assert "* Informar período de vacaciones con anticipación" in texto
+
+
+def test_recordatorio_fin_de_mes_en_enero_sin_vacaciones_informadas_muestra_vacaciones(conn, consultorio):
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=0)
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, "2026-01")
+    assert "VACACIONES" in texto
+
+
+def test_recordatorio_fin_de_mes_fuera_de_temporada_alta_no_muestra_vacaciones(conn, consultorio):
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=0)
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, PERIODO)  # PERIODO = "2026-08"
+    assert "VACACIONES" not in texto
+
+
+def test_recordatorio_fin_de_mes_en_diciembre_con_vacacion_ya_informada_no_muestra_vacaciones(conn, consultorio):
+    """Si el profesional ya informó algo de vacaciones para el año nuevo
+    que se le recordaría planificar (parado en diciembre: el año que
+    sigue, 2027), se desestima la sección."""
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=0)
+    obtener_repositorio(conn, "Vacacion").crear(
+        IdProfesional=id_prof, FechaDesde="2027-01-04", FechaHasta="2027-01-10",
+        FraccionSemanaConsumida=1.0,
+    )
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, "2026-12")
+    assert "VACACIONES" not in texto
+
+
 def test_mensaje_situacion_5_incluye_saldo_anterior(conn, consultorio):
     id_prof = _crear_regular(conn, consultorio, Apodo="Male", SaldoCuentaAnterior=8500)
     texto = mensaje_situacion_5(conn, id_prof, PERIODO)
@@ -376,6 +413,20 @@ def test_mensaje_grupal_con_varios_feriados_concuerda_en_plural(conn):
     texto = mensaje_grupal(conn, PERIODO)
     assert "esos días" in texto
     assert " y " in texto
+
+
+def test_fecha_cierre_y_envio_clampea_al_ultimo_dia_real_del_mes(conn):
+    """Pregunta explícita de la clienta: si `DiaLimiteInformarCambios`
+    queda en 31 pero el mes que cierra tiene menos días, informa el
+    último día real de ESE mes (no un 31 inexistente) — confirmado,
+    mismo criterio de clamping que `DiaPlazoExtendidoAutomatico`."""
+    obtener_repositorio(conn, "Configuracion").actualizar(
+        1, DiaLimiteInformarCambios=31, DiaEnvioLiquidaciones=1,
+    )
+    fecha_cierre, _fecha_envio = _fecha_cierre_y_envio(conn, "2026-02")  # febrero, 28 días en 2026
+    assert fecha_cierre.isoformat() == "2026-02-28"
+    fecha_cierre, _fecha_envio = _fecha_cierre_y_envio(conn, "2026-04")  # abril, 30 días
+    assert fecha_cierre.isoformat() == "2026-04-30"
 
 
 # ------------------------------------------------------------- Mensaje 1: detalle de aisladas (DC-03)

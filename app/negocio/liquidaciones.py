@@ -799,18 +799,31 @@ def _prorratear_valor_bonificado(
 def _calcular_descuento_vacaciones(
     conn: sqlite3.Connection, ids: list[int], primer_dia: str, ultimo_dia: str,
 ) -> list[ItemVacacion]:
-    """Prorratea el ValorBonificado ya congelado de cada Vacacion (de R y
-    de sus E) — evita descontar dos veces una vacación que cruza fin de mes
-    (DC-01 §1.7, DC-05 §1.6) y respeta el recorte por cupo agotado, que
-    `vacaciones.crear_vacacion` aplica como un escalado de todo el período,
-    no como un corte de fecha. Un ítem por Vacacion (no un total): el PDF
-    de liquidación detalla cada una con su rango de fechas."""
+    """El ValorBonificado ya congelado de cada Vacacion (de R y de sus E)
+    se descuenta completo en el PRIMER mes del período — nunca
+    prorrateado entre los meses que cruza — y los meses siguientes
+    quedan sin ningún impacto económico (DC-01 §1.7, DC-05 §1.6: evita
+    descontar dos veces, y además respeta el recorte por cupo agotado,
+    que `vacaciones.crear_vacacion` aplica como un escalado de todo el
+    período, no como un corte de fecha). Pedido explícito de la clienta
+    con el caso de ejemplo 1/1 al 14/2: "por defecto quiero que el
+    descuento se haga dentro del primer mes, es decir al principio y no
+    al final... el período queda registrado para tener en cuenta la
+    disponibilidad del consultorio pero ya sin impacto económico en la
+    reserva [del mes siguiente]" — si quisiera el descuento en el mes
+    siguiente en vez del primero, lo carga como dos registros separados
+    (Ausencia para el primer mes, sin impacto económico, y Vacación
+    recién para el segundo). Se compara el mes calendario de FechaDesde
+    contra el mes de la liquidación que se está calculando (`primer_dia`,
+    siempre el primer día de ese mes) en vez de prorratear por
+    intersección de rango. Un ítem por Vacacion (no un total): el PDF de
+    liquidación detalla cada una con su rango de fechas."""
     items = []
     for id_prof in ids:
         for v in obtener_repositorio(conn, "Vacacion").listar(IdProfesional=id_prof):
-            monto = _prorratear_valor_bonificado(
-                conn, id_prof, v["ValorBonificado"], v["FechaDesde"], v["FechaHasta"], primer_dia, ultimo_dia,
-            )
+            if v["FechaDesde"][:7] != primer_dia[:7]:
+                continue
+            monto = v["ValorBonificado"] or 0.0
             if monto:
                 items.append(ItemVacacion(
                     id_vacacion=v["IdVacacion"], fecha_desde=v["FechaDesde"], fecha_hasta=v["FechaHasta"],

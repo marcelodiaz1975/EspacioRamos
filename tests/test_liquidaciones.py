@@ -594,7 +594,12 @@ def test_reserva_extraordinaria_de_un_r_usa_el_monto_manual_no_hora_por_tarifa(c
     assert liquidacion.aisladas_mes_en_curso[0].item_extraordinario == "Ajuste puntual"
 
 
-def test_descuento_vacaciones_no_se_duplica_al_cruzar_fin_de_mes(conn, consultorio):
+def test_descuento_vacaciones_al_cruzar_fin_de_mes_se_carga_entero_en_el_primer_mes(conn, consultorio):
+    """Pedido explícito de la clienta: un período de vacaciones que cruza
+    de un mes a otro descuenta el ValorBonificado completo dentro del
+    PRIMER mes (al principio, no prorrateado ni al final) — el mes
+    siguiente queda sin impacto económico, aunque el período sigue
+    registrado para la disponibilidad del consultorio."""
     dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
     id_prof = _crear_profesional(conn)
     for dia in dias:
@@ -608,15 +613,15 @@ def test_descuento_vacaciones_no_se_duplica_al_cruzar_fin_de_mes(conn, consultor
     liq_agosto = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-08")
     liq_septiembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-09")
 
-    assert liq_agosto.total_descuento_vacaciones > 0
-    assert liq_septiembre.total_descuento_vacaciones > 0
-    suma = liq_agosto.total_descuento_vacaciones + liq_septiembre.total_descuento_vacaciones
-    assert suma == pytest.approx(vacacion["ValorBonificado"])
+    assert liq_agosto.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"])
+    assert liq_septiembre.total_descuento_vacaciones == 0
 
 
-def test_descuento_vacaciones_no_se_duplica_al_cruzar_fin_de_anio_en_registro_viejo(conn, consultorio, monkeypatch):
+def test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_se_carga_en_el_primer_mes(
+    conn, consultorio, monkeypatch,
+):
     # Una vacación no puede cargarse cruzando de año calendario (el cupo es
-    # anual), pero el prorrateo de liquidaciones tiene que seguir
+    # anual), pero el cálculo de liquidaciones tiene que seguir
     # funcionando bien con registros viejos/importados de antes de esa
     # regla que sí cruzan de año — se simula ese caso salteando la
     # validación acá.
@@ -634,10 +639,31 @@ def test_descuento_vacaciones_no_se_duplica_al_cruzar_fin_de_anio_en_registro_vi
     liq_diciembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-12")
     liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
 
-    assert liq_diciembre.total_descuento_vacaciones > 0
-    assert liq_enero.total_descuento_vacaciones > 0
-    suma = liq_diciembre.total_descuento_vacaciones + liq_enero.total_descuento_vacaciones
-    assert suma == pytest.approx(vacacion["ValorBonificado"])
+    assert liq_diciembre.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"])
+    assert liq_enero.total_descuento_vacaciones == 0
+
+
+def test_descuento_vacaciones_periodo_de_mas_de_un_mes_no_tiene_impacto_economico_en_el_segundo_mes(
+    conn, consultorio,
+):
+    """Caso de ejemplo de la clienta: un período de vacaciones que toma
+    más de un mes entero (1/1 al 14/2) — el descuento se hace íntegro
+    dentro de enero (el primer mes), febrero queda en cero."""
+    dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+    id_prof = _crear_profesional(conn)
+    for dia in dias:
+        _crear_reserva(conn, id_prof, consultorio, dia, horas=2)
+    from app.negocio.vacaciones import crear_vacacion
+    id_vacacion, _ = crear_vacacion(
+        conn, id_profesional=id_prof, fecha_desde="2027-01-01", fecha_hasta="2027-02-14",
+    )
+    vacacion = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
+    liq_febrero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-02")
+
+    assert liq_enero.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"])
+    assert liq_febrero.total_descuento_vacaciones == 0
 
 
 def test_descuento_licencias_dia_por_dia(conn, consultorio):

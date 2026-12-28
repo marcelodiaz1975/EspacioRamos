@@ -183,6 +183,25 @@ def mensaje_situacion_3(conn: sqlite3.Connection, id_profesional: int, periodo: 
     })
 
 
+def _corresponde_recordar_vacaciones(conn: sqlite3.Connection, id_profesional: int, mes: int, anio_nuevo: int) -> bool:
+    """Pedido explícito de la clienta: la sección "VACACIONES" del
+    recordatorio de fin de mes solo aparece en los dos recordatorios de
+    temporada alta — el que se arma parado en diciembre (para enero) y
+    el que se arma parado en enero (para febrero), los únicos meses en
+    que `mes` (el que se está cerrando) cae en {12, 1} — y solo si el
+    profesional todavía no cargó ninguna `Vacacion` para el año
+    calendario nuevo que se le recuerda planificar (`anio_nuevo`, el
+    año de `mes_siguiente` — el mismo tanto parado en diciembre como en
+    enero). Para los otros 10 meses, o si ya informó algo, no corresponde."""
+    if mes not in (12, 1):
+        return False
+    ya_informo = conn.execute(
+        "SELECT 1 FROM Vacacion WHERE IdProfesional = ? AND substr(FechaDesde, 1, 4) = ? LIMIT 1",
+        (id_profesional, str(anio_nuevo)),
+    ).fetchone()
+    return ya_informo is None
+
+
 def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: int, periodo: str) -> str:
     """Bordó, botón "Generar texto" (al generarlo vuelve a gris — el
     llamador es responsable de avisarle a
@@ -211,6 +230,7 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     # necesita `app.gui.widgets.resumen_saldo.saldo_actual_mostrado`).
     saldo = (profesional["SaldoCuentaAnterior"] or 0.0) + (profesional["SaldoCuentaActual"] or 0.0)
 
+    mes = int(periodo.split("-")[1])
     mes_siguiente = sumar_meses(periodo, 1)
     anio_sig, mes_sig = (int(p) for p in mes_siguiente.split("-"))
     fecha_cierre, fecha_envio = _fecha_cierre_y_envio(conn, periodo)
@@ -236,11 +256,17 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     bloque_feriados = ""
     feriados = feriados_relevantes_periodo(conn, anio_sig, mes_sig)
     if feriados:
-        lineas_feriados = ["", "", "PROXIMOS FERIADOS 👇", ""]
+        lineas_feriados = ["", "", "_PROXIMOS FERIADOS_👇"]
         for f in feriados:
             d = date.fromisoformat(f["Fecha"])
             lineas_feriados.append(f"* {DIAS_SEMANA[d.weekday()]} {fecha_corta(f['Fecha'])}")
         bloque_feriados = "\n".join(lineas_feriados)
+
+    bloque_vacaciones = ""
+    if _corresponde_recordar_vacaciones(conn, id_profesional, mes, anio_sig):
+        bloque_vacaciones = "\n".join([
+            "", "", "_VACACIONES_👇", "* Informar período de vacaciones con anticipación",
+        ])
 
     plantilla = resolver_plantilla(
         conn, "mensaje_recordatorio_fin_de_mes", DEFAULT_RECORDATORIO_FIN_DE_MES,
@@ -252,6 +278,7 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
             f"{DIAS_SEMANA[fecha_envio.weekday()]} {fecha_corta(fecha_envio.isoformat())}"
         ),
         "bloque_feriados": bloque_feriados,
+        "bloque_vacaciones": bloque_vacaciones,
     })
 
 
@@ -412,6 +439,7 @@ def mensaje_grupal(conn: sqlite3.Connection, periodo_liquidacion: str) -> str:
         esos_ese_dias = "esos días" if len(feriados) > 1 else "ese día"
         texto_fechas, texto_tipos = _texto_feriados_grupal(feriados)
         bloque_feriados = "\n".join([
+            "",
             "",
             f"_FERIADOS DE {mes_texto(mes_sig).upper()}_ 👇",
             f"• {texto_fechas} se descontará{'n' if len(feriados) > 1 else ''} de la liquidación por ser "

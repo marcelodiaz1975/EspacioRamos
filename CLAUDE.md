@@ -982,6 +982,159 @@ preexistentes del sandbox — 7 de calibración de fuentes, 3 de
 `test_avance_mes.py`, 3 de `test_gui_mensajeria.py` — confirmados
 reproducibles sin ningún cambio de esta ronda).
 
+## Ronda 2026-12-28 (2): Pagos categoría A, vacaciones que cruzan de mes, mensaje grupal y recordatorio de fin de mes
+
+Pedido de la clienta, en un solo mensaje con varios puntos.
+
+### Pagos: clipboard combina Detalle reserva + agradecimiento para categoría A
+
+> "Si el pago es de un profesional categoría A quiero me regenere el
+> detalle del mes y me lo carge en el portapapeles con el mensaje de
+> agradecimiento al final separado por una linea en blanco, en lugar de
+> solo el mensaje de agradecimiento que está cargado actualmente. Esto
+> es solo para los profesionales categoría A, el resto sin cambios,
+> como hasta ahora."
+
+`_PanelRegistrarPago._actualizar_portapapeles_si_es_aislada`
+(`app/gui/pantallas/pagos.py`) ya armaba el "Detalle reserva" del mes en
+curso para categoría A y lo copiaba al portapapeles; al procesar un
+pago por transferencia, `_registrar()` lo pisaba después con
+`mensaje_agradecimiento_transferencia` (sin relación con la categoría).
+Se extrajo `_texto_detalle_aislada_o_none(id_profesional)` (devuelve
+`None` para cualquier categoría que no sea A, o si
+`mensaje_detalle_reserva_aislada` no tiene nada que armar) para poder
+reusar ese mismo cálculo en los dos puntos sin duplicarlo: `_registrar()`
+ahora arma el agradecimiento y, si hay detalle (categoría A), deja los
+dos juntos en el portapapeles (`detalle\n\nagradecimiento`); para el
+resto de las categorías sigue copiando solo el agradecimiento, igual
+que antes.
+
+Test nuevo en `tests/test_gui_pagos.py`:
+`test_registrar_pago_por_transferencia_a_profesional_aislada_combina_detalle_y_agradecimiento`.
+
+### Vacaciones: período que cruza de mes descuenta completo en el primer mes
+
+> "Si yo cargo un período que toma mas de un mes, por ejemplo desde el
+> 1/1 hasta el 14/2... por defecto quiero que el descuento se haga
+> dentro del primer mes, es decir al principio y no al final. [...] el
+> período queda registrado para tener en cuenta la disponibilidad del
+> consultorio pero ya sin impacto económico en la reserva [del mes
+> siguiente]. Si yo quisiera que el descuento se cargue en febrero,
+> tendría que cargar como ausencia el período de enero, y como vacación
+> lo de febrero."
+
+Investigado antes de tocar nada: `_calcular_descuento_vacaciones`
+(`app/negocio/liquidaciones.py`) prorrateaba el `ValorBonificado` ya
+congelado de cada `Vacacion` entre los meses que cruzaba, ponderado por
+el bruto de horas reservadas que caía en cada uno (vía
+`_prorratear_valor_bonificado`, función compartida con Licencias) — un
+período 1/1 al 14/2 terminaba descontando una parte en enero y otra en
+febrero, nunca todo de entrada. Cambiado solo en
+`_calcular_descuento_vacaciones` (Licencias, pedido no mencionado por
+la clienta en esta ronda, sigue prorrateando igual que antes con
+`_prorratear_valor_bonificado` sin tocar): en vez de prorratear por
+intersección de rango, compara el mes calendario de `FechaDesde` de la
+vacación contra el mes que se está liquidando (`primer_dia`, siempre el
+primer día de ese mes) — si coinciden, descuenta el `ValorBonificado`
+completo; si no, cero. El período (`FechaDesde`/`FechaHasta`) no se
+toca, así que `tiene_vacacion` sigue liberando el consultorio en todo
+el rango real — sin impacto económico fuera del primer mes es
+exactamente el pedido.
+
+Dos tests preexistentes que verificaban el prorrateo viejo entre dos
+meses se reescribieron para el nuevo criterio (sin perder la cobertura
+de "no se duplica el descuento al cruzar de mes/año", ahora expresada
+como "todo en el primer mes, cero en el segundo"):
+`test_descuento_vacaciones_al_cruzar_fin_de_mes_se_carga_entero_en_el_primer_mes`
+(ex `..._no_se_duplica_al_cruzar_fin_de_mes`) y
+`test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_se_carga_en_el_primer_mes`
+(ex `..._no_se_duplica_al_cruzar_fin_de_anio_en_registro_viejo`). Test
+nuevo calcando el caso de ejemplo exacto de la clienta (1/1 al 14/2):
+`test_descuento_vacaciones_periodo_de_mas_de_un_mes_no_tiene_impacto_economico_en_el_segundo_mes`.
+
+### Parámetro "Último día del mes para informar cambios": confirmado el clampeo en meses cortos
+
+> "Si está seteado en 31 pero el mes tiene 30 días, informa 30, ¿verdad?"
+
+Confirmado sin tocar código: `_fecha_cierre_y_envio`
+(`app/negocio/mensajes.py`, de la ronda anterior) ya clampea
+`DiaLimiteInformarCambios` contra `ultimo_dia_mes(...).day` del mes real
+— con el parámetro en 31, en febrero informa el 28 (o 29) y en abril el
+30. Test nuevo en `tests/test_mensajes.py`:
+`test_fecha_cierre_y_envio_clampea_al_ultimo_dia_real_del_mes`.
+
+### Mensaje grupal: línea en blanco antes de cada título de sección
+
+> "Agregame una linea en blanco luego de 'Recordatorios varios', y antes
+> de cada título, es decir 'Cierre de reservas', 'Envio de
+> liquidaciones' y 'Feriados de {mes}'."
+
+Una línea en blanco sumada en `DEFAULT_GRUPAL`
+(`app/negocio/plantillas_texto.py`) antes de `_CIERRE DE RESERVAS_` y
+antes de `_ENVÍO DE LIQUIDACIONES_` (el `bloque_feriados` que arma
+`mensajes.py` ya traía la suya propia antes de `_FERIADOS DE..._`, sin
+cambios ahí). Verificado sin regresiones contra la suite existente de
+`test_mensajes.py`/`test_plantillas_texto.py`/`test_gui_mensajeria.py`.
+
+### Mensaje recordatorio de fin de mes (color Bordó): reformateado + sección VACACIONES condicional
+
+Pedido con un mensaje modelo completo (negrita/itálica en los títulos,
+mismo criterio "ficha" de WhatsApp que el resto de los mensajes) y una
+sección nueva:
+
+> "Si el profesional aún no informó vacaciones para el nuevo período y
+> estamos parados en diciembre y enero, es decir haciendo recordatorios
+> para enero y febrero, que son los meses de temporada alta de
+> vacaciones, que el mensaje salga así: [...] VACACIONES 👇 * Informar
+> período de vacaciones con anticipación. Respetar formatos,
+> suprimimos la linea en blanco de abajo de los subtítulos, si el
+> profesional ya informó algo de vacaciones para el nuevo período
+> desestimar ese último texto. Solo para esos meses de alta demanda,
+> para los otros 10 meses no incluír ese título."
+
+`DEFAULT_RECORDATORIO_FIN_DE_MES` (`app/negocio/plantillas_texto.py`)
+reformateado con negrita/itálica en los 4 títulos existentes
+(`_ESTADO DE CUENTA ACTUAL_`, `_CIERRE DE RESERVAS_`, `_ENVIO DE
+LIQUIDACIONES_`, `_PROXIMOS FERIADOS_` — este último ya armado en
+`mensajes.py`) y una línea en blanco ANTES de cada título (no debajo,
+pedido explícito) para que sea igual de "ficha" que el resto de los
+mensajes del sistema.
+
+Nueva función `_corresponde_recordar_vacaciones(conn, id_profesional,
+mes, anio_nuevo)` (`app/negocio/mensajes.py`): `True` solo si `mes` (el
+que se está cerrando) es 12 o 1 — los dos únicos meses en que el
+recordatorio cae en temporada alta (parado en diciembre, para enero;
+parado en enero, para febrero) — y si el profesional todavía no tiene
+ninguna `Vacacion` con `FechaDesde` en `anio_nuevo` (el año de
+`mes_siguiente`, el mismo tanto parado en diciembre como en enero,
+porque diciembre→enero cae en el año que sigue y enero→febrero cae en
+ese mismo año nuevo). `mensaje_recordatorio_fin_de_mes` arma
+`bloque_vacaciones` con ese criterio (mismo patrón que `bloque_feriados`:
+cadena vacía si no corresponde) y lo suma a `MENSAJES_EDITABLES` como
+nueva variable de la plantilla.
+
+Verificado manualmente contra dos escenarios (diciembre sin vacaciones
+informadas: aparece la sección completa; marzo, fuera de temporada: no
+aparece) — coincide con el modelo de la clienta. Tests nuevos en
+`tests/test_mensajes.py`:
+`test_recordatorio_fin_de_mes_en_diciembre_sin_vacaciones_informadas_muestra_vacaciones`,
+`test_recordatorio_fin_de_mes_en_enero_sin_vacaciones_informadas_muestra_vacaciones`,
+`test_recordatorio_fin_de_mes_fuera_de_temporada_alta_no_muestra_vacaciones`,
+`test_recordatorio_fin_de_mes_en_diciembre_con_vacacion_ya_informada_no_muestra_vacaciones`.
+Los 8 tests preexistentes de esta función (fechas en agosto, fuera de
+temporada alta) no necesitaron tocarse — el `bloque_vacaciones` les da
+siempre cadena vacía.
+
+### Resultado de la ronda
+
+pyflakes limpio en todos los archivos tocados. Suite dirigida
+(`test_gui_pagos.py`/`test_liquidaciones.py`/`test_vacaciones.py`/
+`test_pdf_liquidacion.py`/`test_mensajes.py`/`test_plantillas_texto.py`/
+`test_gui_mensajeria.py`): sin regresiones nuevas (los únicos fallos
+son los 3 ya documentados de `test_gui_mensajeria.py`, reloj real del
+sandbox cerca de fin de mes). Suite completa corriendo al cierre de esta
+ronda.
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

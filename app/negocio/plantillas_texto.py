@@ -188,9 +188,11 @@ DEFAULT_PLAZO_EXTENDIDO = (
 
 DEFAULT_GRUPAL = (
     "*_RECORDATORIOS VARIOS_*\n"
+    "\n"
     "_CIERRE DE RESERVAS_ 👇\n"
     "• El *{dia_cierre} {fecha_cierre}* cerramos las reservas de *{mes}*. Hasta ese día inclusive por "
     "privado podrán informar pagos, vacaciones o cualquier modificación relacionada con dichas reservas.\n"
+    "\n"
     "_ENVÍO DE LIQUIDACIONES_👇\n"
     "• El *{dia_envio} {fecha_envio}* se enviarán las liquidaciones de *{mes}*.\n"
     "• Se mantendrán los descuentos habituales por cantidad de horas semanales para las cuentas al día o "
@@ -210,14 +212,18 @@ DEFAULT_RECORDATORIO_DEUDA_PROFESIONAL_X = (
 )
 
 DEFAULT_RECORDATORIO_FIN_DE_MES = (
-    "MENSAJE AUTOMATICO\n\n"
-    "(Texto recordatorio de carácter informativo, no es necesario responder)\n\n"
-    "ESTADO DE CUENTA ACTUAL 👇\n\n"
-    "{estado_cuenta}\n\n"
-    "CIERRE DE RESERVAS 👇\n\n"
-    "* {fecha_cierre_reservas}\n\n"
-    "ENVIO DE LIQUIDACIONES 👇\n\n"
-    "* {fecha_envio_liquidaciones}{bloque_feriados}"
+    "*_MENSAJE AUTOMATICO_*\n"
+    "\n"
+    "(Texto recordatorio de carácter informativo, no es necesario responder)\n"
+    "\n"
+    "_ESTADO DE CUENTA ACTUAL_ 👇\n"
+    "{estado_cuenta}\n"
+    "\n"
+    "_CIERRE DE RESERVAS_👇\n"
+    "* {fecha_cierre_reservas}\n"
+    "\n"
+    "_ENVIO DE LIQUIDACIONES_ 👇\n"
+    "* {fecha_envio_liquidaciones}{bloque_feriados}{bloque_vacaciones}"
 )
 
 DEFAULT_DETALLE_RESERVA_AISLADA = (
@@ -297,7 +303,7 @@ MENSAJES_EDITABLES: list[PlantillaMensaje] = [
     PlantillaMensaje(
         "mensaje_recordatorio_fin_de_mes", "Recordatorio de fin de mes (color Bordó)",
         DEFAULT_RECORDATORIO_FIN_DE_MES, ("estado_cuenta", "fecha_cierre_reservas",
-                                           "fecha_envio_liquidaciones", "bloque_feriados"),
+                                           "fecha_envio_liquidaciones", "bloque_feriados", "bloque_vacaciones"),
     ),
     PlantillaMensaje(
         "mensaje_recordatorio_deuda_profesional_x",
