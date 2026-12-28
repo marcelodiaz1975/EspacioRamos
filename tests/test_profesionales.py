@@ -799,6 +799,44 @@ def test_al_guardar_permite_guardar_el_mismo_r_sin_cambiar_su_categoria(conn):
     assert _al_guardar_profesional(valores, registro, conn) == valores
 
 
+def test_al_guardar_bloquea_cambiar_categoria_de_r_con_plan_de_pagos_activo(conn):
+    """Pedido explícito de la clienta (caso real: profesional que pasa a
+    X con dos cuotas pendientes de un plan de pagos): cambiarle la
+    categoría a un R con un `PlanPago` Activo se bloquea — primero hay
+    que cancelarlo (desde "Registrar pagos") para que las cuotas
+    pendientes pasen a `SaldoCuentaAnterior`, el saldo de cuenta propia
+    que sigue existiendo para cualquier categoría."""
+    from app.negocio.pagos import crear_plan_pago
+
+    id_r = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Con plan", SaldoCuentaAnterior=10000,
+    )
+    crear_plan_pago(conn, id_profesional=id_r, monto_refinanciado=10000, cantidad_cuotas=2)
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_r)
+    valores = {"CategoriaProfesional": "X"}
+
+    assert _al_guardar_profesional(valores, registro, conn) is None
+    # El bloqueo es real: la categoría del R no se tocó.
+    assert obtener_repositorio(conn, "Profesional").obtener(id_r)["CategoriaProfesional"] == "R"
+
+
+def test_al_guardar_permite_cambiar_categoria_de_r_luego_de_cancelar_el_plan_de_pagos(conn):
+    """Una vez cancelado el plan (con `pagos.cancelar_plan`, el camino ya
+    existente para volcar las cuotas pendientes al saldo general), el
+    cambio de categoría queda permitido sin más trámite."""
+    from app.negocio.pagos import cancelar_plan, crear_plan_pago
+
+    id_r = obtener_repositorio(conn, "Profesional").crear(
+        CategoriaProfesional="R", Apellido="Con plan", SaldoCuentaAnterior=10000,
+    )
+    id_plan = crear_plan_pago(conn, id_profesional=id_r, monto_refinanciado=10000, cantidad_cuotas=2)
+    cancelar_plan(conn, id_plan)
+    registro = obtener_repositorio(conn, "Profesional").obtener(id_r)
+    valores = {"CategoriaProfesional": "X"}
+
+    assert _al_guardar_profesional(valores, registro, conn) == valores
+
+
 # ---------------------------------------------- saldo combinado (al_guardar)
 
 def test_al_guardar_nuevo_profesional_vuelve_el_combinado_al_bucket_real(conn):

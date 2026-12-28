@@ -1135,6 +1135,54 @@ son los 3 ya documentados de `test_gui_mensajeria.py`, reloj real del
 sandbox cerca de fin de mes). Suite completa corriendo al cierre de esta
 ronda.
 
+## Ronda 2026-12-28 (3): bloquear cambio de categoría R con plan de pagos activo
+
+Pedido de la clienta a partir de un caso real: una profesional R que
+abandona el espacio en enero, con dos cuotas de un plan de pagos
+todavía pendientes a partir de ese mes.
+
+> "Lo cancelo a mano con lo que está implementado. Solo agregame un
+> alerta recordatorio para que antes de pasar a X que cancele el plan
+> asi pasan las cuotas al saldo general, que me bloquee de hecho mejor
+> el cambio de categoría con ese aviso. Luego cuando ya no hay plan ahí
+> sí que me permita el cambio de categoría."
+
+Investigado antes de responder: la combinación "cambiar a una categoría
+sin liquidación mensual + plan de pagos activo" no estaba contemplada
+en ningún lado, y además es un riesgo real de pérdida silenciosa de
+plata — `liquidaciones.CATEGORIAS_CON_LIQUIDACION_MENSUAL` es solo
+`("R",)`, así que ninguna otra categoría vuelve a generar una
+liquidación que cobre las `CuotaPlan` pendientes; el avance de mes
+(`avance_mes._cerrar_cuotas`) las marca "Cerrada" igual, pagas o no, al
+llegar su período imputado — el importe se perdería sin sumarse a
+ningún lado. `pagos.cancelar_plan` (ya existente) es el camino correcto
+para este caso: vuelca las cuotas pendientes a `SaldoCuentaAnterior`,
+el mismo bucket que usan R/A/X como saldo de cuenta propia.
+
+Tercer guardarraíl de categoría en `_al_guardar_profesional`
+(`app/gui/pantallas/profesionales.py`, junto a los dos ya existentes de
+"E necesita Cabeza de equipo R" y "no se puede sacar a un R con equipo E
+vinculado"): si el registro era R y la categoría nueva no es R, y el
+profesional tiene un `PlanPago` con `Estado="Activo"`
+(`pagos.plan_activo_de`), se bloquea el cambio con un alerta que remite
+a "Registrar pagos → Cancelar plan seleccionado" en vez de duplicar esa
+lógica acá. Generalizado a CUALQUIER categoría nueva (no solo X): el
+mismo riesgo técnico (ninguna liquidación futura que cobre las cuotas)
+aplica igual para A/B/C/E, aunque el caso real de la clienta haya sido
+R→X. Una vez cancelado el plan, el cambio queda permitido sin más
+trámite — no hace falta ningún estado nuevo, alcanza con que
+`plan_activo_de` ya no encuentre ningún plan Activo.
+
+Tests nuevos en `tests/test_profesionales.py`:
+`test_al_guardar_bloquea_cambiar_categoria_de_r_con_plan_de_pagos_activo`,
+`test_al_guardar_permite_cambiar_categoria_de_r_luego_de_cancelar_el_plan_de_pagos`.
+
+### Resultado de la ronda
+
+pyflakes limpio en todo el proyecto. Suite de `test_profesionales.py`:
+102 passed, 1 failed (el fallo es el ya documentado de calibración de
+fuentes del sandbox, confirmado preexistente y no relacionado).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

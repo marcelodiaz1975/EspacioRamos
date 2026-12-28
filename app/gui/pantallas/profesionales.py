@@ -56,7 +56,7 @@ from app.negocio.formato import decimales_configurados, formatear_moneda
 from app.negocio.imagenes import CATEGORIA_OTRAS_IMAGENES, CATEGORIA_OTROS_DOCUMENTOS
 from app.negocio.liquidaciones import recargo_pendiente_de_revertir, regenerar_si_corresponde
 from app.negocio.listas_editables import opciones_lista
-from app.negocio.pagos import saldo_actual_mostrado
+from app.negocio.pagos import plan_activo_de, saldo_actual_mostrado
 from app.negocio.profesionales import (
     normalizar_cuit,
     opciones_tratamiento,
@@ -541,7 +541,7 @@ def _al_abrir_dialogo(dialogo) -> None:
 
 
 def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: sqlite3.Connection) -> dict | None:
-    """Dos guardarraíles de categoría (ronda de validaciones de
+    """Tres guardarraíles de categoría (ronda de validaciones de
     categorías, consultada y confirmada con la clienta), corridos ANTES
     de guardar — nunca después, para no dejar nunca un estado inválido
     aunque sea por un instante:
@@ -560,7 +560,21 @@ def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: s
       categoría — `sugerir_codigos_multiples` en una sola pasada, para no
       sugerirle el mismo número a dos E distintos en el mismo alerta
       (cada `sugerir_codigo` por separado devolvería el más bajo libre
-      SIN saber de los demás, ya que ninguno está guardado todavía)."""
+      SIN saber de los demás, ya que ninguno está guardado todavía).
+    - Cambiarle la categoría a un R que todavía tiene un `PlanPago`
+      Activo también se bloquea (pedido explícito de la clienta, caso
+      real: profesional que pasa a X con dos cuotas pendientes). Motivo
+      técnico: `liquidaciones.CATEGORIAS_CON_LIQUIDACION_MENSUAL` es
+      solo `("R",)`, así que ninguna categoría fuera de R vuelve a
+      generar una liquidación que cobre esas cuotas — el avance de mes
+      (`avance_mes._cerrar_cuotas`) las marcaría "Cerrada" igual, pagas
+      o no, al llegar su período imputado, perdiendo ese importe sin que
+      se sume a ningún lado. `pagos.cancelar_plan` ya existe y hace
+      exactamente lo que hace falta (vuelca las cuotas pendientes a
+      `SaldoCuentaAnterior`, el mismo bucket que usan R/A/X como saldo
+      de cuenta propia) — el alerta remite a ese botón en vez de
+      duplicar la lógica acá; una vez cancelado el plan, el cambio de
+      categoría queda permitido sin más trámite."""
     categoria_nueva = valores.get("CategoriaProfesional")
 
     if categoria_nueva == "E":
@@ -592,6 +606,19 @@ def _al_guardar_profesional(valores: dict, registro: sqlite3.Row | None, conn: s
                 f"{detalle}\n\n"
                 "Primero hay que desvincularlos (pasarlos a categoría X, o asignarles otro "
                 "Cabeza de equipo) antes de poder cambiar este profesional.",
+            )
+            return None
+
+        if plan_activo_de(conn, registro["IdProfesional"]) is not None:
+            QMessageBox.warning(
+                None, "Categoría",
+                "Este profesional todavía tiene un plan de pagos activo — no se puede cambiar "
+                "la categoría así nomás, porque las cuotas que le quedan pendientes dejarían de "
+                "cobrarse (ninguna categoría fuera de R vuelve a generar una liquidación que las "
+                "cobre).\n\n"
+                "Primero hay que cancelarlo desde \"Registrar pagos\" (botón \"Cancelar plan "
+                "seleccionado\") para que las cuotas pendientes pasen al saldo general del "
+                "profesional. Recién entonces se puede cambiar la categoría.",
             )
             return None
 
