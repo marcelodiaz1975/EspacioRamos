@@ -160,6 +160,29 @@ class _SpinMonto(QDoubleSpinBox):
         QTimer.singleShot(0, self.selectAll)
 
 
+class _SpinMontoAbsoluto(_SpinMonto):
+    """Pedido explícito de la clienta, acotado a la solapa "Registrar
+    pagos" (`_PanelRegistrarPago`): no importa si el operador tipea el
+    monto en negativo o en positivo, el cuadro queda cargado siempre en
+    positivo (valor absoluto) — la resta a la cuenta del profesional se
+    sigue aplicando como hasta ahora, poniendo el monto en negativo al
+    registrar el pago (ver `_PanelRegistrarPago._registrar`/
+    `_actualizar_saldos`); acá solo cambia lo que queda cargado en el
+    campo en sí. Ningún otro cuadro de Monto del sistema (este mismo
+    "Modificar pago", Cargos especiales, etc.) usa esta subclase."""
+
+    def valueFromText(self, text: str) -> float:  # noqa: N802
+        return abs(super().valueFromText(text))
+
+    def setValue(self, val: float) -> None:  # noqa: N802
+        """`valueFromText` alcanza para lo que tipea el operador (el
+        único camino real), pero un `setValue(-n)` directo desde código
+        (reinicio del formulario, u otro código que opere sobre el
+        campo) no pasa por ahí — se corrige acá también para que CUALQUIER
+        forma de cargar el campo respete el mismo "siempre absoluto"."""
+        super().setValue(abs(val))
+
+
 class _DialogoModificarPago(QDialog):
     """Pedido explícito de la clienta: "Modificar pago" pasa de reusar
     los campos del formulario de alta (que sigue siendo solo para
@@ -350,8 +373,8 @@ class _PanelRegistrarPago(QWidget):
         form.addWidget(QLabel("Período imputado"))
         form.addWidget(self.combo_periodo)
 
-        self.spin_monto = _SpinMonto()
-        self.spin_monto.setRange(-100_000_000, 100_000_000)
+        self.spin_monto = _SpinMontoAbsoluto()
+        self.spin_monto.setRange(0, 100_000_000)
         self.spin_monto.setDecimals(2)
         self.spin_monto.valueChanged.connect(self._actualizar_color_monto)
         self.spin_monto.valueChanged.connect(self._actualizar_saldos)
@@ -527,7 +550,10 @@ class _PanelRegistrarPago(QWidget):
         # total" intermedia (pedido explícito de la clienta: dos saldos
         # nada más, el de antes y el de después del movimiento).
         saldo_actual = saldo_actual_mostrado(self.conn, profesional) if profesional else 0.0
-        nuevo_saldo = saldo_actual + self.spin_monto.value()
+        # `self.spin_monto` ahora solo admite valor absoluto (pedido de la
+        # clienta, ver `_SpinMontoAbsoluto`) — el monto real que impacta en
+        # la cuenta sigue siendo negativo, como hasta ahora.
+        nuevo_saldo = saldo_actual - self.spin_monto.value()
         # Pedido explícito de la clienta: "Nuevo saldo anterior" recalcula
         # EN VIVO lo que quedaría en `SaldoCuentaAnterior` si este pago se
         # imputa al período anterior (único caso en que ese campo se
@@ -539,7 +565,7 @@ class _PanelRegistrarPago(QWidget):
         # cero o a favor), en cuyo caso vuelve al formato normal.
         periodo_imputado = self.combo_periodo.currentData()
         imputa_a_anterior = bool(periodo_imputado) and periodo_imputado < periodo_actual(self.conn)
-        nuevo_saldo_anterior = saldo_anterior + self.spin_monto.value() if imputa_a_anterior else saldo_anterior
+        nuevo_saldo_anterior = saldo_anterior - self.spin_monto.value() if imputa_a_anterior else saldo_anterior
         pendiente = saldo_anterior > 0 and not (imputa_a_anterior and nuevo_saldo_anterior <= 0)
         self.etiqueta_saldo_anterior.setText(
             self._fmt_saldo_label("Saldo anterior", saldo_anterior, pendiente_resaltado=pendiente)
@@ -661,7 +687,10 @@ class _PanelRegistrarPago(QWidget):
     def _registrar(self) -> None:
         id_profesional = self.combo_profesional.currentData()
         periodo_imputado = self.combo_periodo.currentData()
-        monto = self.spin_monto.value()
+        # El cuadro solo admite valor absoluto (`_SpinMontoAbsoluto`) — el
+        # monto que de verdad se registra sigue siendo negativo, resta de
+        # la cuenta del profesional como hasta ahora.
+        monto = -self.spin_monto.value()
         medio_pago = self.combo_medio_pago.currentText().strip()
         if id_profesional is None or monto == 0 or not medio_pago:
             QMessageBox.warning(self, "Registrar pago", "Completá profesional, período, monto y medio de pago.")

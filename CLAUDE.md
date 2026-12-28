@@ -774,6 +774,214 @@ pyflakes limpio en todos los archivos tocados. Suite dirigida
 (los 2 fallos de calibración de fuentes del sandbox ya documentados
 arriba).
 
+## Ronda 2026-12-28: Reservas aisladas, Pagos valor absoluto, mensaje grupal rediseñado, nuevos parámetros de días, cupo anual de vacaciones en el PDF
+
+Pedido de la clienta, en un solo mensaje con varios puntos. Uno quedó
+pendiente (ver abajo), el resto se implementó esta ronda.
+
+### Horas aisladas para imputar al siguiente período: investigado, no reproducido (pendiente)
+
+> "Confirmalo, pero creo que me pone como Situación regular en verde en
+> el centro de mensajería, no regenera el PDF, pero no tendría que
+> salir del gris la situación del profesional si es que ya se envió el
+> archivo, ya que el movimiento afecta al período siguiente."
+
+Investigado a fondo: reproducido el escenario exacto (R directo y E
+redirigido a su cabeza R, con la liquidación del mes ya "Enviada",
+cargando una aislada imputada a "Período siguiente") tanto a nivel de
+negocio (`_resolver_periodo_imputar`/`regenerar_si_corresponde`) como con
+el flujo completo de la pantalla real (`_PanelReservaAislada._crear()`,
+con `qtbot`) — en todos los casos el color se mantuvo en gris y no se
+tocó la liquidación del mes en curso, sin lograr reproducir el salto a
+verde. El guard de `_resolver_periodo_imputar` (`periodo_real <=
+periodo_actual`) ya bloquea por completo cualquier regeneración para un
+período genuinamente futuro, consistente con el fix de una ronda
+anterior (bug de Laura Garrido R51, `_aisladas_periodo`). A pedido de la
+clienta, consultada sobre cómo seguir, queda pendiente por ahora (no se
+tocó código) — se retoma si vuelve a reproducirse con más detalle del
+caso real.
+
+### Reservas aisladas: el check de historial selecciona la fila, no solo la escrolea
+
+> "Al clicquear en 'Ver reservas anteriores...' en la tabla tiene que
+> quedar seleccionada y a la vista la primer reserva del día de la
+> fecha si es que la hubiera, o bien la primer reserva posterior si ese
+> día no hubiera ninguna"
+
+El mecanismo de scroll ya existente (`indice_hoy`, primer índice con
+`Fecha >= hoy`) ya resolvía exactamente ese criterio — solo faltaba
+seleccionar la fila, no solo escrolear hasta ella.
+`_PanelReservaAislada.actualizar()` (`app/gui/pantallas/reservas.py`)
+suma `self.tabla.selectRow(indice_hoy)` junto al `scrollToItem` ya
+existente.
+
+Tests nuevos en `tests/test_gui_reservas.py`:
+`test_check_mostrar_todas_aisladas_selecciona_la_reserva_de_hoy` (hoy
+tiene una reserva de por medio: esa queda seleccionada, ni la anterior
+ni una posterior) y
+`test_check_mostrar_todas_aisladas_selecciona_la_primera_posterior_si_hoy_no_tiene`
+(sin ninguna reserva exactamente hoy: la primera posterior).
+
+### Pagos: el cuadro "Monto" siempre toma valor absoluto
+
+> "Quiero que en el cuadro 'Monto' ya sea si pongo el número en
+> negativo o en positivo, en el cuadro quede cargado como positivo
+> siempre [...] Resumiendo, no importa como pongo un número, si
+> negativo o positivo, cuando esté cargado toma el valor absoluto, eso
+> es lo que queda, y luego ese valor lo descuenta de la cuenta del
+> profesional. [...] Unico cambio en la solapa, no implica cambio en
+> otras solapas."
+
+Acotado a "Registrar pagos" (`_PanelRegistrarPago`), no a "Modificar
+pago" ni a otros `_SpinMonto` del sistema (Cargos especiales, etc.).
+Nueva subclase `_SpinMontoAbsoluto(_SpinMonto)` (`app/gui/pantallas/
+pagos.py`) que sobreescribe `valueFromText` (cubre el camino real,
+tipear en el campo) y `setValue` (cubre cualquier `setValue()` directo
+desde código — `reiniciar()`, y los tests existentes) para que el valor
+que queda cargado en el cuadro sea siempre `abs()`, sin importar el
+signo. El rango del spin pasa de `(-100_000_000, 100_000_000)` a `(0,
+100_000_000)`. El monto que de verdad se registra y resta de la cuenta
+sigue siendo negativo como hasta ahora: `_registrar()` pasa `monto =
+-self.spin_monto.value()` a `registrar_pago`, y `_actualizar_saldos()`
+resta en vez de sumar — con esto, el comportamiento resultante para
+cualquier test que ya cargaba un monto negativo con `setValue(-N)`
+(ahora coercionado a `N` en el cuadro, y re-negado al registrar) da
+exactamente `-N` como antes, sin romper ningún test existente. El único
+test que SÍ contradecía el nuevo pedido explícito
+(`test_registrar_pago_positivo_suma_saldo_actual`, que verificaba que un
+monto tipeado en positivo SUMABA) se renombró y reescribió
+(`test_registrar_pago_con_monto_tipeado_en_positivo_tambien_descuenta_saldo_actual`)
+para confirmar que ahora también resta. Test nuevo:
+`test_spin_monto_registrar_pagos_siempre_toma_valor_absoluto` (prueba
+tanto `valueFromText` como `setValue` directo).
+
+### Mensaje grupal: reformateado con negrita/itálica y nuevo texto, día de envío y día límite configurables
+
+Pedido con un mensaje modelo completo, con instrucción explícita de
+"considerar las variables y los formatos de negrita e itálica" del
+texto mandado. Nueva estructura en `DEFAULT_GRUPAL`
+(`app/negocio/plantillas_texto.py`): título fijo `*_RECORDATORIOS
+VARIOS_*` (ya no incluye el mes), secciones en itálica con el mismo
+estilo "ficha" de WhatsApp (`_CIERRE DE RESERVAS_ 👇`, `_ENVÍO DE
+LIQUIDACIONES_👇`, `_FERIADOS DE {MES}_ 👇` — sin la palabra "MES" que
+tenía antes), viñetas con "•" en vez de "*", fechas resaltadas en
+negrita (`*{día} {fecha}*`), y una nueva línea sobre la tolerancia de
+deuda ("con una deuda máxima de {tolerancia} al momento de la
+emisión" — `tolerancia` sale de `Configuracion.ToleranciaDeudaDescuento`
+en vivo, no hardcodeado) y otra sobre plazo excepcional para quien tenga
+dificultades puntuales. `_texto_feriados_grupal`
+(`app/negocio/mensajes.py`) separa la lista de fechas (en negrita) de la
+lista de tipos, para que singular/plural ("se descontará"/"se
+descontarán") quede bien gramaticalmente sin importar cuántos feriados
+haya ese mes. Variables nuevas: `mes_que_cierra` (el mes que se está
+cerrando, en minúscula) y `tolerancia`; se sacan `mes_mayus`/`nos_o_me`
+(ya no se usan en esta plantilla — siguen existiendo para otras).
+
+**Parámetros nuevos** (pedido en el mismo mensaje, "ya que estamos"):
+antes de implementar se investigó si ya existían — no había nada
+(`DiasEnvioLiquidacionesRemanentes` es para OTRO mensaje, "Situación 1"
+remanente, no para el cierre/envío del mensaje grupal). Dos columnas
+nuevas en `Configuracion` (`DiaEnvioLiquidaciones` INTEGER DEFAULT 1,
+`DiaLimiteInformarCambios` INTEGER DEFAULT 31 — ambas con migración
+`ALTER TABLE` vía `_COLUMNAS_NUEVAS`), expuestas en "Espacio Ramos
+Consultorios → Vista rápida y configuración → Valores y liquidación"
+("Día del mes siguiente para enviar las liquidaciones" / "Último día
+del mes en curso para informar cambios"). El default de cada una
+reproduce EXACTO el comportamiento de siempre (día 1 del mes siguiente
+/ último día real del mes que cierra, vía `min(dia_configurado,
+ultimo_dia_mes(...).day)`, mismo criterio de clamping que
+`DiaPlazoExtendidoAutomatico`). Nuevo helper compartido
+`_fecha_cierre_y_envio(conn, periodo_liquidacion)`
+(`app/negocio/mensajes.py`), usado tanto por `mensaje_grupal` como por
+`mensaje_recordatorio_fin_de_mes` (que "repite, casi textual, las
+secciones de Mensaje grupal" según su propio docstring) — las dos
+mensajes hablan del mismo cierre/envío real, así que no podían quedar
+con cálculos independientes.
+
+Tests actualizados en `tests/test_mensajes.py`/`tests/
+test_plantillas_texto.py`/`tests/test_gui_mensajeria.py` (texto viejo
+reemplazado por el nuevo formato); ninguno de `test_recordatorio_fin_de_
+mes_*` necesitó tocarse (los defaults reproducen el comportamiento
+exacto de antes).
+
+### PDF de Liquidaciones: nueva sección "Cupo anual por vacaciones"
+
+> "Luego de la sección 'Recordatorios varios para el profesional' poner
+> otra sección antes de la grilla que diga 'Cupo anual por
+> vacaciones'" — con 4 puntos: cupo reconocido (en letras, "Dos semanas
+> por año calendario"), % utilizado y % disponible del período (en
+> vivo, por profesional), y una referencia al punto 3 de Condiciones y
+> normas. Se oculta con el mismo check "Ocultar condiciones de
+> Vacaciones/Licencias en el PDF" que ya oculta el punto 3.
+
+Nueva función `_cupo_vacaciones` (`app/pdf/liquidacion_pdf.py`), armada
+entre "Recordatorios varios para el profesional" y la grilla de
+disponibilidad. El cupo reconocido sale de
+`Configuracion.SemanasVacacionesMaximasPorAnio` convertido a letras
+(nuevo `entero_en_letras`, wrapper público de `app.pdf.numeros_en_
+letras._entero_en_letras`, ya existía para montos en pesos — "una
+semana" singular a mano para el caso 1, ya que "uno" no concuerda en
+género con "semana"). Los dos porcentajes salen de
+`cupo_restante_actual` (`app.negocio.vacaciones`, el mismo cálculo "en
+vivo" que ya usa la pantalla de Vacaciones) — el año de referencia es
+el de `fecha_actual(conn)` (el año en el que se GENERA/envía el PDF),
+no el del período que cubre la liquidación: para cuando el profesional
+recibe el archivo, el cupo que le importa es el del año en curso, no el
+del mes ya cerrado que se está liquidando.
+
+También se actualizó el texto del punto 3) VACACIONES de "Condiciones y
+normas" (catálogo `CondicionNorma`) a la redacción nueva que dio la
+clienta completa, con los nuevos matices (uso continuo o fraccionado,
+plazo para informar el período elegido, cálculo del cupo por incidencia
+económica, y qué pasa al agotarlo). Actualizado en `CONDICIONES_NORMAS`
+(`app/db/seed.py`, para una base nueva) y migración nueva
+`_actualizar_texto_condicion_vacaciones` (`app/db/migraciones.py`, para
+una base ya sembrada — mismo criterio que `_fijar_concepto_pacientes_de_
+celeste`: el `UPDATE` pisa específicamente el texto VIEJO de fábrica,
+nunca cualquier valor actual, así que una personalización de la
+clienta a mano queda intacta).
+
+Tests nuevos en `tests/test_pdf_liquidacion.py`
+(`test_cupo_anual_por_vacaciones_aparece_entre_recordatorios_y_la_grilla`,
+`test_cupo_anual_por_vacaciones_refleja_el_consumo_real_del_profesional`,
+`test_cupo_anual_por_vacaciones_se_oculta_con_el_check_de_ocultar_condiciones`,
+`test_cupo_anual_por_vacaciones_usa_las_semanas_configuradas`) y en
+`tests/test_migraciones.py`
+(`test_aplicar_migraciones_actualiza_el_texto_viejo_de_vacaciones_en_condiciones_y_normas`,
+`test_aplicar_migraciones_no_pisa_una_personalizacion_del_texto_de_vacaciones`,
+`test_aplicar_migraciones_sin_tabla_condicion_norma_no_rompe_texto_de_vacaciones`).
+
+### PDF de Liquidaciones/Disponibilidad: nueva línea aclaratoria en la sección de grilla
+
+> "Abajo de la aclaración que comienza con 'Horarios flexibles...' poner
+> otra línea más que diga 'Grilla de carácter orientativo: la ocupación
+> es dinámica y puede variar constantemente. Por lo tanto, ante
+> cualquier duda o interés particular, se recomienda consultar con el
+> administrador para obtener información actualizada y una respuesta
+> más precisa.'"
+
+Una sola línea nueva en `secciones_disponibilidad`
+(`app/pdf/grilla_pdf.py`, función compartida por el PDF de
+Disponibilidad standalone y por la sección "Disponibilidad" embebida en
+el de Liquidación — confirmado por su propio docstring antes de tocar
+nada, así que el cambio aplica a los dos PDF de una sola vez). Test
+nuevo en `tests/test_grilla_pdf.py`:
+`test_secciones_disponibilidad_incluye_aclaracion_de_caracter_orientativo`.
+
+### Resultado de la ronda
+
+pyflakes limpio en todos los archivos tocados. Verificación visual con
+Qt offscreen/xvfb: campo Monto de Pagos mostrando positivo pese a
+cargarse en negativo (con el "Nuevo saldo" restando igual que antes),
+selección de la fila de hoy en Reservas aisladas al tildar el check,
+los dos parámetros nuevos en "Valores y liquidación", y la sección
+"Cupo anual por vacaciones" en el PDF de Liquidación entre
+"Recordatorios varios" y la grilla. Suite completa: 4085 passed, 13
+failed (los 13 fallos son los mismos ya documentados arriba como
+preexistentes del sandbox — 7 de calibración de fuentes, 3 de
+`test_avance_mes.py`, 3 de `test_gui_mensajeria.py` — confirmados
+reproducibles sin ningún cambio de esta ronda).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

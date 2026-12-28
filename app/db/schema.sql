@@ -838,6 +838,15 @@ CREATE TABLE IF NOT EXISTS Configuracion (
     -- "bordó" del Centro de mensajería (ver EstadoMensajeriaPeriodo más
     -- abajo).
     DiasAntesFinMesRecordatorioGeneral INTEGER NOT NULL DEFAULT 5,
+    -- Mensaje grupal (app.negocio.mensajes.mensaje_grupal): día del mes
+    -- SIGUIENTE en que se van a enviar las liquidaciones (default 1 =
+    -- primer día del mes siguiente) y último día del mes EN CURSO hasta
+    -- el que se pueden informar cambios relacionados con las reservas
+    -- (default 31 = último día real de cada mes, clampeado — ver
+    -- `_dia_del_mes_clampeado`). Ninguno de los dos afecta ningún cálculo
+    -- de saldo ya liquidado, solo el texto de ese mensaje.
+    DiaEnvioLiquidaciones INTEGER NOT NULL DEFAULT 1,
+    DiaLimiteInformarCambios INTEGER NOT NULL DEFAULT 31,
     -- Centro de mensajería, categoría X con deuda: días desde el último
     -- recordatorio generado (Profesional.FechaUltimoRecordatorioDeudaX)
     -- para que el profesional vuelva a aparecer marrón.

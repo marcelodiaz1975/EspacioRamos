@@ -187,20 +187,18 @@ DEFAULT_PLAZO_EXTENDIDO = (
 )
 
 DEFAULT_GRUPAL = (
-    "LIQUIDACIONES DE {mes_mayus} - AVISOS VARIOS\n\n"
-    "CIERRE DE RESERVA 👇\n\n"
-    "* El {dia_cierre} {fecha_cierre} cerramos las reservas de {mes}. Por informes de pago, avisos de "
-    "vacaciones o por cualquier otra cosa relacionada con las reservas escribir por privado hasta ese día "
-    "inclusive.\n\n"
-    "ENVIO DE LIQUIDACIONES 👇\n\n"
-    "* El {dia_envio} {fecha_envio} se enviarán a través de un programa en forma automática las liquidaciones "
-    "sin otro mensaje complementario solo a los profesionales que estén sin saldos pendientes a la fecha.\n"
-    "* No hace falta responder el mensaje, si se pide abrir en ese momento el archivo para que les quede en "
-    "el teléfono.\n"
-    "* Dichas liquidaciones contarán con los habituales descuentos por cantidad de horas semanales "
-    "reservadas.\n"
-    "* El profesional que tenga alguna duda por su saldo actual puede escribir{nos_o_me} por privado para "
-    "consultar{nos_o_me} el estado de cuenta.{bloque_feriados}"
+    "*_RECORDATORIOS VARIOS_*\n"
+    "_CIERRE DE RESERVAS_ 👇\n"
+    "• El *{dia_cierre} {fecha_cierre}* cerramos las reservas de *{mes}*. Hasta ese día inclusive por "
+    "privado podrán informar pagos, vacaciones o cualquier modificación relacionada con dichas reservas.\n"
+    "_ENVÍO DE LIQUIDACIONES_👇\n"
+    "• El *{dia_envio} {fecha_envio}* se enviarán las liquidaciones de *{mes}*.\n"
+    "• Se mantendrán los descuentos habituales por cantidad de horas semanales para las cuentas al día o "
+    "con una deuda máxima de {tolerancia} al momento de la emisión.\n"
+    "• Los saldos pendientes se actualizarán al trasladarse de un mes a otro.\n"
+    "• Quienes tengan dificultades puntuales para cancelar {mes_que_cierra} podrán solicitar por privado, "
+    "antes del cierre de reservas, un plazo excepcional para evitar perder los descuentos y recibir los "
+    "ajustes mencionados.{bloque_feriados}"
 )
 
 DEFAULT_RECORDATORIO_DEUDA_PROFESIONAL_X = (
@@ -293,8 +291,8 @@ MENSAJES_EDITABLES: list[PlantillaMensaje] = [
     ),
     PlantillaMensaje(
         "mensaje_grupal", "Mensaje grupal de fin de mes (cierre de reservas y envío de liquidaciones)",
-        DEFAULT_GRUPAL, ("mes_mayus", "dia_cierre", "fecha_cierre", "mes", "dia_envio", "fecha_envio",
-                          "nos_o_me", "bloque_feriados"),
+        DEFAULT_GRUPAL, ("dia_cierre", "fecha_cierre", "mes", "mes_que_cierra", "dia_envio", "fecha_envio",
+                          "tolerancia", "bloque_feriados"),
     ),
     PlantillaMensaje(
         "mensaje_recordatorio_fin_de_mes", "Recordatorio de fin de mes (color Bordó)",

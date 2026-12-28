@@ -88,6 +88,13 @@ def _entero_y_centavos(monto: float) -> tuple[int, int]:
     return entero, centavos
 
 
+def entero_en_letras(n: int) -> str:
+    """Wrapper público de `_entero_en_letras` para usos fuera de este
+    módulo que no son de moneda (ej. "Dos semanas" en la sección "Cupo
+    anual por vacaciones" del PDF de Liquidación)."""
+    return _entero_en_letras(n)
+
+
 def monto_en_letras(monto: float) -> str:
     """'Pesos cuarenta y cinco mil seiscientos setenta y ocho con 50/100'."""
     entero, centavos = _entero_y_centavos(monto)

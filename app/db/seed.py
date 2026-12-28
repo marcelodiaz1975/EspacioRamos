@@ -58,8 +58,15 @@ CONDICIONES_NORMAS = [
         "sean. Por cualquier duda consultar la fuente oficial: https://www.argentina.gob.ar/feriados"
     )),
     (3, "Vacaciones", (
-        "Se reconocerá al profesional un máximo de dos semanas por año calendario en concepto de vacaciones. "
-        "Dicho período no será abonado y el profesional conservará la reserva del espacio."
+        "Se reconocerá a cada profesional un máximo de dos semanas de vacaciones por año calendario. Durante "
+        "dicho período, las horas reservadas no serán abonadas y el profesional conservará la reserva del "
+        "espacio, siempre que no haga uso del mismo por ese motivo. El beneficio podrá utilizarse de manera "
+        "continua o fraccionada a lo largo del año, a criterio del profesional. El período elegido deberá "
+        "informarse al espacio, como máximo, durante el mes anterior a aquel en el que se hará uso del "
+        "beneficio. El cupo de vacaciones se calculará en función de la incidencia económica de los días de "
+        "descanso sobre el valor total de la reserva semanal correspondiente al período en cuestión. Una vez "
+        "agotado el cupo anual, los días adicionales que se informen como vacaciones serán liquidados "
+        "normalmente."
     )),
     (4, "Esquema de descuentos", (
         "Queda a criterio del espacio conservar, ampliar, modificar o eliminar el actual esquema de descuentos a "

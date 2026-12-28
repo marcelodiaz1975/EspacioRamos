@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from PySide6.QtCore import QDate, Qt
@@ -14,6 +14,7 @@ from app.db.seed import sembrar_valores_por_defecto
 from app.gui.estilos import hoja_estilos
 from app.gui.pantallas.reservas import (
     _ALTO_BASE_GRUPO_GRILLA, _COLCHON_SCROLL_HORIZONTAL_GRILLA, _FECHA_SIN_DATO, PantallaReservas, _alto_para_filas,
+    _fmt_fecha_dia_abrev,
 )
 from app.gui.widgets.selector_profesional import _ProxyBusquedaSinAcentos
 from app.negocio.dias import fecha_actual, periodo_actual
@@ -452,6 +453,80 @@ def test_check_mostrar_todas_etiqueta_unificada_y_a_la_derecha_de_visualizacion(
 
     assert panel.check_mostrar_todas.text() == "Ver reservas anteriores (historial completo)"
     assert panel.grilla._fila_controles.indexOf(panel.check_mostrar_todas) != -1
+
+
+def test_check_mostrar_todas_aisladas_selecciona_la_reserva_de_hoy(qtbot, conn):
+    """Pedido explícito de la clienta: al tildar "Ver reservas
+    anteriores..." la tabla no solo tiene que escrolear hasta la
+    primera reserva de hoy en adelante (`indice_hoy`, ya existía) —
+    también tiene que quedar SELECCIONADA. Caso con una reserva de hoy
+    de por medio: esa es la que queda elegida, ni la anterior ni una
+    posterior."""
+    _preparar(conn)
+    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
+    id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
+    hoy = fecha_actual(conn)
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=(hoy - timedelta(days=5)).isoformat(), HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=hoy.isoformat(), HoraInicio=11, HoraFin=12,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=(hoy + timedelta(days=5)).isoformat(), HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    conn.commit()
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_aisladas
+
+    panel.check_mostrar_todas.setChecked(True)
+
+    filas_seleccionadas = {indice.row() for indice in panel.tabla.selectedIndexes()}
+    assert filas_seleccionadas == {1}
+    assert panel.tabla.item(1, 6).text() == _fmt_fecha_dia_abrev(hoy.isoformat())
+
+
+def test_check_mostrar_todas_aisladas_selecciona_la_primera_posterior_si_hoy_no_tiene(qtbot, conn):
+    """Mismo pedido que el test de arriba, caso sin ninguna reserva
+    exactamente hoy: queda seleccionada la primera posterior."""
+    _preparar(conn)
+    id_consultorio = conn.execute("SELECT IdConsultorio FROM Consultorio").fetchone()["IdConsultorio"]
+    id_profesional = conn.execute("SELECT IdProfesional FROM Profesional").fetchone()["IdProfesional"]
+    hoy = fecha_actual(conn)
+    repo = obtener_repositorio(conn, "ReservaAislada")
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=(hoy - timedelta(days=5)).isoformat(), HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=(hoy + timedelta(days=3)).isoformat(), HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    repo.crear(
+        IdProfesional=id_profesional, IdConsultorio=id_consultorio,
+        Fecha=(hoy + timedelta(days=5)).isoformat(), HoraInicio=9, HoraFin=10,
+        Estado="Confirmada", AplicaRecargo=0,
+    )
+    conn.commit()
+    pantalla = PantallaReservas(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_aisladas
+
+    panel.check_mostrar_todas.setChecked(True)
+
+    filas_seleccionadas = {indice.row() for indice in panel.tabla.selectedIndexes()}
+    assert filas_seleccionadas == {1}
+    assert panel.tabla.item(1, 6).text() == _fmt_fecha_dia_abrev((hoy + timedelta(days=3)).isoformat())
 
 
 def test_tabla_aisladas_columnas_angostadas_sin_scroll_horizontal(qtbot, conn):

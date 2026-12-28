@@ -523,6 +523,18 @@ def secciones_disponibilidad(
                 "Horarios flexibles: las horas comprendidas dentro de estos bloques se pueden reservar sin "
                 "restricción y sin mínimo alguno.", style_nota,
             ),
+            # Pedido explícito de la clienta: aclaración adicional sobre el
+            # carácter orientativo de la grilla — mismo lugar que las dos
+            # de arriba (Horarios rígidos/flexibles), se suma debajo de
+            # ambas. Como esta función es compartida (Disponibilidad
+            # standalone y la sección "Disponibilidad" embebida en
+            # Liquidación), aplica a los dos PDF de una sola vez.
+            Paragraph(
+                "Grilla de carácter orientativo: la ocupación es dinámica y puede variar constantemente. "
+                "Por lo tanto, ante cualquier duda o interés particular, se recomienda consultar con el "
+                "administrador para obtener información actualizada y una respuesta más precisa.",
+                style_nota,
+            ),
             Spacer(1, 8),
         ])
         story.append(KeepTogether(bloque))

@@ -349,7 +349,7 @@ def test_centro_mensajeria_boton_grupal_llena_texto(qtbot, conn):
     pantalla = _PanelCentroMensajeria(conn)
     qtbot.addWidget(pantalla)
     pantalla._mostrar_mensaje_grupal()
-    assert "AVISOS VARIOS" in pantalla.texto_mensaje.toPlainText()
+    assert "RECORDATORIOS VARIOS" in pantalla.texto_mensaje.toPlainText()
 
 
 def test_centro_mensajeria_usa_periodo_actual_por_defecto(qtbot, conn):

@@ -3314,11 +3314,19 @@ class _PanelReservasAisladas(QWidget):
         # (fecha/hora/código) — un click en un encabezado de columna
         # cambia el criterio de orden, así que "hoy" ya no tiene una
         # posición fija dentro de la tabla.
+        #
+        # Pedido explícito de la clienta, ronda nueva: esa fila ("la
+        # primer reserva del día de la fecha si es que la hubiera, o
+        # bien la primer reserva posterior si ese día no hubiera
+        # ninguna" — exactamente lo que ya resuelve `indice_hoy` de
+        # arriba) además de quedar a la vista tiene que quedar
+        # SELECCIONADA.
         if self.check_mostrar_todas.isChecked() and self._orden.columna is None:
             hoy_iso = fecha_actual(self.conn).isoformat()
             indice_hoy = next((i for i, (r, _, _) in enumerate(filas) if r["Fecha"] >= hoy_iso), None)
             if indice_hoy is not None:
                 self.tabla.scrollToItem(self.tabla.item(indice_hoy, 0), QAbstractItemView.ScrollHint.PositionAtTop)
+                self.tabla.selectRow(indice_hoy)
         self._sincronizar_grilla()
         self.grilla.actualizar()
 

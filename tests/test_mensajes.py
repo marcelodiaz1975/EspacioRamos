@@ -359,14 +359,15 @@ def test_lista_con_y_gramatica():
 
 def test_mensaje_grupal_sin_feriados(conn):
     texto = mensaje_grupal(conn, PERIODO)
-    assert "LIQUIDACIONES DE SEPTIEMBRE" in texto
+    assert "*_RECORDATORIOS VARIOS_*" in texto
+    assert "se enviarán las liquidaciones de *septiembre*" in texto
     assert "FERIADOS" not in texto
 
 
 def test_mensaje_grupal_con_un_feriado_concuerda_en_singular(conn):
     obtener_repositorio(conn, "FechasEspeciales").crear(Fecha="2026-09-07", Tipo="Feriado nacional")
     texto = mensaje_grupal(conn, PERIODO)
-    assert "al lunes 7/9 por ser feriado nacional" in texto
+    assert "El *lunes 7/9* se descontará de la liquidación por ser feriado nacional" in texto
 
 
 def test_mensaje_grupal_con_varios_feriados_concuerda_en_plural(conn):

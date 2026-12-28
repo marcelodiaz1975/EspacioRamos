@@ -261,7 +261,14 @@ def test_tabla_registrar_pagos_encabezados_partidos_en_dos_lineas(qtbot, conn):
     assert panel.tabla.horizontalHeader().height() > alto_una_linea
 
 
-def test_registrar_pago_positivo_suma_saldo_actual(qtbot, conn):
+def test_registrar_pago_con_monto_tipeado_en_positivo_tambien_descuenta_saldo_actual(qtbot, conn):
+    """Pedido explícito de la clienta: en esta solapa ("Registrar
+    pagos"), no importa el signo con el que se cargue "Monto" — el
+    cuadro lo toma siempre como valor absoluto (`_SpinMontoAbsoluto`) y
+    el movimiento siempre resta de la cuenta del profesional, nunca
+    suma. Reemplaza al viejo "...positivo_suma_saldo_actual": antes un
+    monto tipeado en positivo sumaba, ahora resta igual que uno
+    tipeado en negativo."""
     id_profesional = _crear_profesional(conn, saldo=1000)
     pantalla = PantallaPagos(conn)
     qtbot.addWidget(pantalla)
@@ -273,7 +280,27 @@ def test_registrar_pago_positivo_suma_saldo_actual(qtbot, conn):
     saldo = conn.execute(
         "SELECT SaldoCuentaActual FROM Profesional WHERE IdProfesional = ?", (id_profesional,)
     ).fetchone()["SaldoCuentaActual"]
-    assert saldo == 1500
+    assert saldo == 500
+
+
+def test_spin_monto_registrar_pagos_siempre_toma_valor_absoluto(qtbot, conn):
+    """Pedido explícito de la clienta: "no importa como pongo un
+    número, si negativo o positivo, cuando esté cargado toma el valor
+    absoluto, eso es lo que queda" — probado tanto por el camino real
+    (tipear el texto, `valueFromText`) como por `setValue` directo
+    (usado por `reiniciar()`/los tests). Acotado a esta solapa: el
+    "Monto" de "Modificar pago" sigue admitiendo negativo tal cual."""
+    pantalla = PantallaPagos(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_pagos
+
+    assert panel.spin_monto.valueFromText("-3.000,00") == 3000
+    assert panel.spin_monto.valueFromText("3.000,00") == 3000
+
+    panel.spin_monto.setValue(-3000)
+    assert panel.spin_monto.value() == 3000
+    panel.spin_monto.setValue(1500)
+    assert panel.spin_monto.value() == 1500
 
 
 def test_registrar_pago_a_profesional_aislada_actualiza_el_portapapeles(qtbot, conn, monkeypatch):

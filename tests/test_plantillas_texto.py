@@ -102,12 +102,12 @@ def test_mensaje_grupal_bloque_feriados_sigue_armando_el_sistema(conn):
     obtener_repositorio(conn, "FechasEspeciales").crear(Fecha="2026-09-07", Tipo="Feriado nacional")
     texto = mensaje_grupal(conn, "2026-08")
     assert texto.startswith("Resumen de septiembre.")
-    assert "FERIADOS MES DE SEPTIEMBRE" in texto
+    assert "_FERIADOS DE SEPTIEMBRE_" in texto
 
 
 def test_mensaje_grupal_sin_personalizar_sigue_igual_que_antes(conn):
     texto = mensaje_grupal(conn, "2026-08")
-    assert "LIQUIDACIONES DE SEPTIEMBRE - AVISOS VARIOS" in texto
+    assert "*_RECORDATORIOS VARIOS_*" in texto
 
 
 def test_mensaje_agradecimiento_transferencia_usa_plantilla_personalizada(conn):

@@ -523,6 +523,73 @@ def test_pdf_liquidacion_muestra_las_condiciones_de_vacaciones_licencias_por_def
     assert "LICENCIA POR MATRIMONIO" in texto
 
 
+def test_cupo_anual_por_vacaciones_aparece_entre_recordatorios_y_la_grilla(conn, profesional, tmp_path):
+    """Pedido explícito de la clienta: nueva sección "Cupo anual por
+    vacaciones" después de "Recordatorios varios para el profesional" y
+    antes de la grilla de disponibilidad, con el cupo reconocido (en
+    letras, desde Configuracion.SemanasVacacionesMaximasPorAnio) y los
+    dos porcentajes en vivo (0%/100% para un profesional sin vacaciones
+    cargadas este año calendario)."""
+    from app.negocio.dias import fecha_actual
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+
+    pos_recordatorios = texto.find("Recordatorios varios para el profesional")
+    pos_cupo = texto.find("Cupo anual por vacaciones")
+    pos_grilla = texto.find("Disponibilidad de consultorios al")
+    assert pos_recordatorios != -1 and pos_cupo != -1 and pos_grilla != -1
+    assert pos_recordatorios < pos_cupo < pos_grilla
+
+    assert "Cupo actual reconocido en concepto de vacaciones: Dos semanas por año calendario." in texto
+    anio = fecha_actual(conn).year
+    assert f"Porcentaje del cupo utilizado dentro del período {anio}: 0%." in texto
+    assert f"Porcentaje del cupo disponible para el período {anio}: 100%." in texto
+    assert (
+        "Por cualquier duda acerca de este punto leer el punto 3) de las condiciones "
+        "detalladas al final de este archivo."
+    ) in texto
+
+
+def test_cupo_anual_por_vacaciones_refleja_el_consumo_real_del_profesional(conn, profesional, tmp_path):
+    """Los porcentajes no son fijos — reflejan el cupo que ya consumió
+    el profesional (mismo cálculo que `cupo_restante_actual`, ya usado
+    por la pantalla de Vacaciones)."""
+    from app.negocio.dias import fecha_actual
+    from app.negocio.vacaciones import cupo_restante_actual, crear_vacacion
+
+    anio = fecha_actual(conn).year
+    crear_vacacion(conn, id_profesional=profesional, fecha_desde=f"{anio}-01-01", fecha_hasta=f"{anio}-01-07")
+    conn.commit()
+    restante_esperado = cupo_restante_actual(conn, profesional)
+    consumido_esperado = 100 - restante_esperado
+    assert 0 < restante_esperado < 100  # confirma que la vacación cargada sí consumió una parte del cupo
+
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+
+    assert f"Porcentaje del cupo utilizado dentro del período {anio}: {consumido_esperado:g}%." in texto
+    assert f"Porcentaje del cupo disponible para el período {anio}: {restante_esperado:g}%." in texto
+
+
+def test_cupo_anual_por_vacaciones_se_oculta_con_el_check_de_ocultar_condiciones(conn, profesional, tmp_path):
+    obtener_repositorio(conn, "Profesional").actualizar(profesional, OcultarCondicionesVacacionesLicenciasPdf=1)
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+    assert "Cupo anual por vacaciones" not in texto
+
+
+def test_cupo_anual_por_vacaciones_usa_las_semanas_configuradas(conn, profesional, tmp_path):
+    obtener_repositorio(conn, "Configuracion").actualizar(1, SemanasVacacionesMaximasPorAnio=1)
+    liquidacion = calcular_liquidacion(conn, id_profesional=profesional, periodo=PERIODO)
+    ruta = generar_pdf_liquidacion(conn, liquidacion, str(tmp_path))
+    texto = _texto_pdf(ruta)
+    assert "Cupo actual reconocido en concepto de vacaciones: Una semana por año calendario." in texto
+
+
 def test_decimales_configurados_en_0_no_muestra_centavos(conn, profesional, tmp_path):
     from app.negocio.formato import formatear_moneda
 

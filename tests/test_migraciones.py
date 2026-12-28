@@ -1938,6 +1938,53 @@ def test_aplicar_migraciones_sin_tabla_persona_familia_no_rompe_concepto_pacient
 
     aplicar_migraciones(conn)  # no debe lanzar ninguna excepción
 
+
+def test_aplicar_migraciones_actualiza_el_texto_viejo_de_vacaciones_en_condiciones_y_normas(tmp_path):
+    """Pedido explícito de la clienta: nuevo texto para el punto 3)
+    VACACIONES de Condiciones y normas, de la mano de la nueva sección
+    "Cupo anual por vacaciones" del PDF de Liquidación — una base vieja
+    sembrada con el texto de fábrica anterior lo recibe solo al aplicar
+    migraciones (el seed de una base nueva ya nace con el texto nuevo,
+    así que no hay nada para `aplicar_migraciones` corrigir ahí)."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    texto_viejo = (
+        "Se reconocerá al profesional un máximo de dos semanas por año calendario en concepto de vacaciones. "
+        "Dicho período no será abonado y el profesional conservará la reserva del espacio."
+    )
+    obtener_repositorio(conn, "CondicionNorma").actualizar(
+        obtener_repositorio(conn, "CondicionNorma").listar(Numero=3)[0]["IdCondicion"], Texto=texto_viejo,
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    condicion = obtener_repositorio(conn, "CondicionNorma").listar(Numero=3)[0]
+    assert condicion["Texto"] != texto_viejo
+    assert "Se reconocerá a cada profesional un máximo de dos semanas de vacaciones" in condicion["Texto"]
+    assert "a criterio del profesional" in condicion["Texto"]
+    conn.close()
+
+
+def test_aplicar_migraciones_no_pisa_una_personalizacion_del_texto_de_vacaciones(tmp_path):
+    """Mismo criterio que la migración análoga de Pacientes de Celeste:
+    el `WHERE` pisa específicamente el texto VIEJO de fábrica, nunca
+    "cualquier valor actual" — una personalización de la clienta (a
+    mano, en el catálogo) queda intacta."""
+    conn = init_database(tmp_path / "vieja.db")
+    sembrar_valores_por_defecto(conn)
+    id_condicion = obtener_repositorio(conn, "CondicionNorma").listar(Numero=3)[0]["IdCondicion"]
+    obtener_repositorio(conn, "CondicionNorma").actualizar(
+        id_condicion, Texto="Un texto personalizado por la clienta para este punto.",
+    )
+    conn.commit()
+
+    aplicar_migraciones(conn)
+
+    condicion = obtener_repositorio(conn, "CondicionNorma").obtener(id_condicion)
+    assert condicion["Texto"] == "Un texto personalizado por la clienta para este punto."
+    conn.close()
+
     conn.close()
 
 

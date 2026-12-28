@@ -211,11 +211,9 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     # necesita `app.gui.widgets.resumen_saldo.saldo_actual_mostrado`).
     saldo = (profesional["SaldoCuentaAnterior"] or 0.0) + (profesional["SaldoCuentaActual"] or 0.0)
 
-    anio, mes = (int(p) for p in periodo.split("-"))
-    ultimo_dia = ultimo_dia_mes(anio, mes)
     mes_siguiente = sumar_meses(periodo, 1)
     anio_sig, mes_sig = (int(p) for p in mes_siguiente.split("-"))
-    primer_dia_siguiente = date(anio_sig, mes_sig, 1)
+    fecha_cierre, fecha_envio = _fecha_cierre_y_envio(conn, periodo)
 
     if saldo == 0:
         estado_cuenta = "* Saldo en cero, sin deuda."
@@ -249,9 +247,9 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     )
     return sustituir_variables(plantilla, {
         "estado_cuenta": estado_cuenta,
-        "fecha_cierre_reservas": f"{DIAS_SEMANA[ultimo_dia.weekday()]} {fecha_corta(ultimo_dia.isoformat())}",
+        "fecha_cierre_reservas": f"{DIAS_SEMANA[fecha_cierre.weekday()]} {fecha_corta(fecha_cierre.isoformat())}",
         "fecha_envio_liquidaciones": (
-            f"{DIAS_SEMANA[primer_dia_siguiente.weekday()]} {fecha_corta(primer_dia_siguiente.isoformat())}"
+            f"{DIAS_SEMANA[fecha_envio.weekday()]} {fecha_corta(fecha_envio.isoformat())}"
         ),
         "bloque_feriados": bloque_feriados,
     })
@@ -351,66 +349,92 @@ def mensaje_recordatorio_deuda_profesional_x(conn: sqlite3.Connection, id_profes
 
 # ------------------------------------------------------------------- mensaje grupal (Mensaje 3, DC-03)
 
-def _texto_feriados_grupal(feriados: list[sqlite3.Row]) -> str:
-    """"lo correspondiente al {día1} DD/M por ser {tipo1}[, el {día2}...] y
-    el {díaN} DD/M por ser {tipoN}" (DC-03, construcción de la lista de
-    feriados)."""
-    piezas = []
+def _fecha_cierre_y_envio(conn: sqlite3.Connection, periodo_liquidacion: str) -> tuple[date, date]:
+    """Fecha límite del mes que se cierra para informar cambios, y fecha
+    de envío de la liquidación en el mes siguiente — ambas con el día
+    configurable (`DiaLimiteInformarCambios`/`DiaEnvioLiquidaciones`,
+    Configuracion/"Valores y liquidación"), clampeado al último día real
+    del mes que corresponda si el mes tiene menos días que el número
+    configurado (mismo criterio que `DiaPlazoExtendidoAutomatico`, ver
+    `app.negocio.liquidaciones.fecha_limite_plazo_extendido`) — el
+    default de fábrica (31/1) reproduce el comportamiento de siempre
+    (último día del mes que cierra / primer día del mes siguiente).
+    Compartida por `mensaje_grupal` y `mensaje_recordatorio_fin_de_mes`:
+    las dos hablan del mismo cierre/envío real, no puede quedar cada una
+    con su propio cálculo."""
+    anio, mes = (int(p) for p in periodo_liquidacion.split("-"))
+    mes_siguiente = sumar_meses(periodo_liquidacion, 1)
+    anio_sig, mes_sig = (int(p) for p in mes_siguiente.split("-"))
+    cfg = conn.execute(
+        "SELECT DiaLimiteInformarCambios, DiaEnvioLiquidaciones FROM Configuracion WHERE IdConfiguracion = 1"
+    ).fetchone()
+    dia_limite = cfg["DiaLimiteInformarCambios"] if cfg and cfg["DiaLimiteInformarCambios"] else 31
+    dia_envio = cfg["DiaEnvioLiquidaciones"] if cfg and cfg["DiaEnvioLiquidaciones"] else 1
+    fecha_cierre = date(anio, mes, min(int(dia_limite), ultimo_dia_mes(anio, mes).day))
+    fecha_envio = date(anio_sig, mes_sig, min(int(dia_envio), ultimo_dia_mes(anio_sig, mes_sig).day))
+    return fecha_cierre, fecha_envio
+
+
+def _texto_feriados_grupal(feriados: list[sqlite3.Row]) -> tuple[str, str]:
+    """Para el mensaje grupal: lista de fechas en negrita ("El *lunes
+    25/12*"[, "y el *viernes 1/1*"]) y lista de tipos ("feriado
+    nacional"[, "y día no laborable"]), devueltas por separado para que
+    "{fechas} se descontará(n) de la liquidación por ser {tipos}..."
+    quede bien sin importar cuántos feriados haya en el mes (singular/
+    plural)."""
+    fechas, tipos = [], []
     for i, f in enumerate(feriados):
         d = date.fromisoformat(f["Fecha"])
-        prefijo = "al" if i == 0 else "el"
-        piezas.append(f"{prefijo} {DIAS_SEMANA[d.weekday()].lower()} {fecha_corta(f['Fecha'])} por ser {f['Tipo'].lower()}")
-    if len(piezas) == 1:
-        return piezas[0]
-    return f"{', '.join(piezas[:-1])} y {piezas[-1]}"
+        prefijo = "El" if i == 0 else "el"
+        fechas.append(f"{prefijo} *{DIAS_SEMANA[d.weekday()].lower()} {fecha_corta(f['Fecha'])}*")
+        tipos.append(f["Tipo"].lower())
+    texto_fechas = fechas[0] if len(fechas) == 1 else f"{', '.join(fechas[:-1])} y {fechas[-1]}"
+    texto_tipos = tipos[0] if len(tipos) == 1 else f"{', '.join(tipos[:-1])} y {tipos[-1]}"
+    return texto_fechas, texto_tipos
 
 
 def mensaje_grupal(conn: sqlite3.Connection, periodo_liquidacion: str) -> str:
-    """Mensaje 3 (DC-03): "LIQUIDACIONES DE {MesSiguienteMAYUS} - AVISOS
-    VARIOS", para el grupo de WhatsApp. `periodo_liquidacion` es el mes que
-    se está por cerrar (cuya liquidación se arma y envía "el mes
-    siguiente" a él, según el flujo de avance de mes). Editable (clave
-    `mensaje_grupal`) — el bloque de feriados llega como `{bloque_feriados}`
-    ya armado, no es editable por separado en esta primera vuelta."""
-    cfg = conn.execute("SELECT MensajesPlural FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
-    plural = bool(cfg["MensajesPlural"]) if cfg is None or cfg["MensajesPlural"] is None else bool(cfg["MensajesPlural"])
-    nos_o_me = "nos" if plural else "me"
-
+    """Mensaje 3 (DC-03): "*_RECORDATORIOS VARIOS_*", para el grupo de
+    WhatsApp. `periodo_liquidacion` es el mes que se está por cerrar
+    (cuya liquidación se arma y envía "el mes siguiente" a él, según el
+    flujo de avance de mes). Editable (clave `mensaje_grupal`) — el
+    bloque de feriados llega como `{bloque_feriados}` ya armado, no es
+    editable por separado en esta primera vuelta."""
     anio, mes = (int(p) for p in periodo_liquidacion.split("-"))
-    ultimo_dia = ultimo_dia_mes(anio, mes)
     mes_siguiente = sumar_meses(periodo_liquidacion, 1)
     mes_siguiente_mas1 = sumar_meses(periodo_liquidacion, 2)
     anio_sig, mes_sig = (int(p) for p in mes_siguiente.split("-"))
-    primer_dia_siguiente = date(anio_sig, mes_sig, 1)
+    fecha_cierre, fecha_envio = _fecha_cierre_y_envio(conn, periodo_liquidacion)
 
     bloque_feriados = ""
     feriados = feriados_relevantes_periodo(conn, anio_sig, mes_sig)
     if feriados:
         esos_ese_dias = "esos días" if len(feriados) > 1 else "ese día"
+        texto_fechas, texto_tipos = _texto_feriados_grupal(feriados)
         bloque_feriados = "\n".join([
             "",
-            "",
-            f"FERIADOS MES DE {mes_texto(mes_sig).upper()} 👇",
-            "",
-            f"* Se descontará del cálculo de la liquidación lo correspondiente {_texto_feriados_grupal(feriados)} "
-            f"dando por descontado en principio que el profesional no asiste al espacio en {esos_ese_dias}.",
-            f"* El profesional que necesite trabajar en alguno de {esos_ese_dias} {nos_o_me} avisará cerca del "
-            "momento los horarios que pudiera llegar a necesitar para ser asignados, los cuales pueden ser "
-            "distintos a los que habitualmente se tienen reservados.",
-            f"* Las que se coordinen para ser utilizadas en {esos_ese_dias} como siempre se incluirán y "
-            f"detallarán en la próxima liquidación, en este caso la de "
+            f"_FERIADOS DE {mes_texto(mes_sig).upper()}_ 👇",
+            f"• {texto_fechas} se descontará{'n' if len(feriados) > 1 else ''} de la liquidación por ser "
+            f"{texto_tipos}, considerando que no habrá actividad.",
+            f"• Quienes necesiten trabajar {esos_ese_dias} podrán solicitar horarios con anticipación o "
+            "cerca de la fecha, incluso diferentes a los habituales.",
+            "• Los horarios coordinados con anticipación se incluirán en la próxima liquidación; los "
+            f"solicitados más cerca de la fecha, en la siguiente, es decir la de "
             f"{mes_texto(int(mes_siguiente_mas1.split('-')[1]))}.",
         ])
 
+    cfg_tol = conn.execute("SELECT ToleranciaDeudaDescuento FROM Configuracion WHERE IdConfiguracion = 1").fetchone()
+    tolerancia = _moneda(cfg_tol["ToleranciaDeudaDescuento"] if cfg_tol else 0.0)
+
     plantilla = resolver_plantilla(conn, "mensaje_grupal", DEFAULT_GRUPAL)
     return sustituir_variables(plantilla, {
-        "mes_mayus": mes_texto(mes_sig).upper(),
-        "dia_cierre": DIAS_SEMANA[ultimo_dia.weekday()].lower(),
-        "fecha_cierre": fecha_corta(ultimo_dia.isoformat()),
+        "dia_cierre": DIAS_SEMANA[fecha_cierre.weekday()].lower(),
+        "fecha_cierre": fecha_corta(fecha_cierre.isoformat()),
         "mes": mes_texto(mes_sig),
-        "dia_envio": DIAS_SEMANA[primer_dia_siguiente.weekday()].lower(),
-        "fecha_envio": fecha_corta(primer_dia_siguiente.isoformat()),
-        "nos_o_me": nos_o_me,
+        "mes_que_cierra": mes_texto(mes),
+        "dia_envio": DIAS_SEMANA[fecha_envio.weekday()].lower(),
+        "fecha_envio": fecha_corta(fecha_envio.isoformat()),
+        "tolerancia": tolerancia,
         "bloque_feriados": bloque_feriados,
     })
 

@@ -133,6 +133,8 @@ _CAMPOS_NUMERICOS = [
         "DiasAntesFinMesRecordatorioGeneral",
         "Cantidad de días antes de fin de mes para activar recordatorios en mensajería",
     ),
+    ("DiaEnvioLiquidaciones", "Día del mes siguiente para enviar las liquidaciones"),
+    ("DiaLimiteInformarCambios", "Último día del mes en curso para informar cambios"),
     (
         "DiasRecordatorioProfesionalXDejoEspacio",
         "Días para recordatorio de pago a profesionales que dejaron el espacio",
@@ -221,6 +223,8 @@ _RANGOS_NUMERICOS: dict[str, tuple[float, float]] = {
     "SemanasVacacionesMaximasPorAnio": (0, 52),
     "DiasEnvioLiquidacionesRemanentes": (0, 60),
     "DiasAntesFinMesRecordatorioGeneral": (0, 31),
+    "DiaEnvioLiquidaciones": (1, 31),
+    "DiaLimiteInformarCambios": (1, 31),
     "DiasRecordatorioProfesionalXDejoEspacio": (0, 3650),
     "RetencionHistorialListaEsperaAnios": (0, 50),
     "TamanoMaximoImagenMB": (0.1, 500),
@@ -281,6 +285,7 @@ _GRUPOS_ESPACIO: list[tuple[str, list[str]]] = [
         "SemanasVacacionesMaximasPorAnio", "DiasEnvioLiquidacionesRemanentes",
         "DiasAntesFinMesRecordatorioGeneral", "RetencionHistorialListaEsperaAnios",
         "DecimalesTotalLiquidacion", "DiasRecordatorioProfesionalXDejoEspacio",
+        "DiaEnvioLiquidaciones", "DiaLimiteInformarCambios",
     ]),
 ]
 

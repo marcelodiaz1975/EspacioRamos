@@ -24,6 +24,7 @@ from app.negocio.facturacion_mensual import (
     CONCEPTO_A_FACTURAR_DEFAULT,
     CONCEPTO_A_FACTURAR_PACIENTES_DE_CELESTE,
 )
+from app.db.seed import CONDICIONES_NORMAS
 from app.negocio.licencias import recalcular_licencias_profesional
 from app.negocio.profesionales import normalizar_cuit
 from app.negocio.reservas import recalcular_valor_aisladas_agendadas
@@ -144,6 +145,8 @@ _COLUMNAS_NUEVAS: list[tuple[str, str, str]] = [
     ("FacturaTerceroITExpert", "Detalle", "TEXT"),
     ("FacturaPropiaITExpert", "Destinatario", "TEXT"),
     ("FacturaPropiaITExpert", "CuentaReceptora", "TEXT"),
+    ("Configuracion", "DiaEnvioLiquidaciones", "INTEGER NOT NULL DEFAULT 1"),
+    ("Configuracion", "DiaLimiteInformarCambios", "INTEGER NOT NULL DEFAULT 31"),
 ]
 
 # (tabla, columna) que existían en versiones anteriores y se dieron de baja
@@ -1370,6 +1373,27 @@ def _recalcular_vacaciones_y_licencias_con_feriado_duplicado(conn: sqlite3.Conne
         recalcular_licencias_profesional(conn, id_profesional)
 
 
+def _actualizar_texto_condicion_vacaciones(conn: sqlite3.Connection) -> None:
+    """Pedido explícito de la clienta: nuevo texto para el punto 3)
+    VACACIONES de "Condiciones y normas" (CondicionNorma), de la mano de
+    la nueva sección "Cupo anual por vacaciones" del PDF de Liquidación,
+    que remite a este punto. Mismo criterio que `_fijar_concepto_
+    pacientes_de_celeste`: el `WHERE` pisa específicamente el texto
+    VIEJO de fábrica, nunca "cualquier valor actual" — si la clienta ya
+    personalizó este punto a mano con otro texto distinto, esta
+    migración no lo encuentra y lo deja intacto."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'CondicionNorma'").fetchone():
+        return
+    texto_viejo = (
+        "Se reconocerá al profesional un máximo de dos semanas por año calendario en concepto de vacaciones. "
+        "Dicho período no será abonado y el profesional conservará la reserva del espacio."
+    )
+    texto_nuevo = next(texto for numero, _titulo, texto in CONDICIONES_NORMAS if numero == 3)
+    conn.execute(
+        "UPDATE CondicionNorma SET Texto = ? WHERE Numero = 3 AND Texto = ?", (texto_nuevo, texto_viejo),
+    )
+
+
 def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     for tabla, columna, definicion in _COLUMNAS_NUEVAS:
         existe_tabla = conn.execute(
@@ -1421,4 +1445,5 @@ def aplicar_migraciones(conn: sqlite3.Connection) -> None:
     _corregir_fk_hacia_registro_facturacion_mensual_vieja(conn)
     _fijar_destinatario_it_expert_para_facturas_existentes(conn)
     _recalcular_vacaciones_y_licencias_con_feriado_duplicado(conn)
+    _actualizar_texto_condicion_vacaciones(conn)
     conn.commit()

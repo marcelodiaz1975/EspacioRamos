@@ -42,6 +42,7 @@ from app.negocio.formato import fecha_corta, fecha_larga, hora_fmt, mes_texto, p
 from app.negocio.liquidaciones import Liquidacion, ids_consolidados
 from app.negocio.formato import decimales_configurados, decimales_total_liquidacion, formatear_moneda
 from app.negocio.pagos import SUBTIPOS_CARGO
+from app.negocio.vacaciones import cupo_restante_actual
 from app.pdf.estilos import (
     COLOR_NIVEL_1,
     COLOR_ROJO,
@@ -55,7 +56,7 @@ from app.pdf.estilos import (
 )
 from app.pdf.fotos_pdf import imagenes_de_consultorios, tabla_fotos
 from app.pdf.grilla_pdf import altura_estimada_grilla, secciones_disponibilidad
-from app.pdf.numeros_en_letras import en_letras_pesos
+from app.pdf.numeros_en_letras import en_letras_pesos, entero_en_letras
 from app.pdf.valores_pdf import (
     bloques_esquema_descuentos,
     condiciones_normas,
@@ -681,12 +682,49 @@ def _recordatorios(
     return story
 
 
+def _cupo_vacaciones(conn: sqlite3.Connection, id_profesional: int) -> list:
+    """Nivel 2 "Cupo anual por vacaciones", pedido explícito de la
+    clienta: cupo reconocido (Configuracion.SemanasVacacionesMaximasPorAnio,
+    en letras) y los dos porcentajes EN VIVO del profesional (mismo
+    cálculo que ya usa la pantalla de Vacaciones, `cupo_restante_actual`)
+    — para el año calendario en el que se genera este PDF (`fecha_actual`,
+    no el período que cubre la liquidación: para cuando el profesional
+    recibe el archivo, el cupo que le importa es el del año en curso, no
+    el del mes ya cerrado que se está liquidando). El llamador se ocupa
+    de no incluir esta sección si el profesional tiene tildado "Ocultar
+    condiciones de Vacaciones/Licencias en el PDF" — se relaciona
+    directamente con el punto 3 (VACACIONES) de Condiciones y normas."""
+    style = estilo_texto(8)
+    cfg = conn.execute(
+        "SELECT SemanasVacacionesMaximasPorAnio FROM Configuracion WHERE IdConfiguracion = 1"
+    ).fetchone()
+    semanas = int(cfg["SemanasVacacionesMaximasPorAnio"]) if cfg else 2
+    cantidad = "una" if semanas == 1 else entero_en_letras(semanas)
+    texto_semanas = f"{cantidad} semana{'' if semanas == 1 else 's'} por año calendario"
+    texto_semanas = texto_semanas[0].upper() + texto_semanas[1:]
+
+    anio = fecha_actual(conn).year
+    restante_pct = cupo_restante_actual(conn, id_profesional, date(anio, 1, 1).isoformat())
+    consumido_pct = 100 - restante_pct
+
+    return [
+        Paragraph(f"* Cupo actual reconocido en concepto de vacaciones: {texto_semanas}.", style),
+        Paragraph(f"* Porcentaje del cupo utilizado dentro del período {anio}: {consumido_pct:g}%.", style),
+        Paragraph(f"* Porcentaje del cupo disponible para el período {anio}: {restante_pct:g}%.", style),
+        Paragraph(
+            "* Por cualquier duda acerca de este punto leer el punto 3) de las condiciones "
+            "detalladas al final de este archivo.", style,
+        ),
+    ]
+
+
 # --------------------------------------------------------------------------- altura
 
 def _altura_estimada(
     n_bloques: int, n_items: int, n_consultorios: int, n_edificios_valores: int,
     n_tramos_descuento: int, n_recordatorios: int, altura_disponibilidad: float,
     n_condiciones: int, n_notas_direccion: int = 0, n_fotos: int = 0,
+    incluye_cupo_vacaciones: bool = False,
 ) -> float:
     altura = 4 * cm  # logo/nombre + línea
     altura += 1.5 * cm + max(n_bloques, 1) * 0.55 * cm + n_notas_direccion * 0.4 * cm  # bloques horarios + notas
@@ -695,6 +733,8 @@ def _altura_estimada(
     altura += 1.5 * cm + n_edificios_valores * 3 * cm  # valores vigentes
     altura += 1.5 * cm + ceil(n_tramos_descuento / 9) * 1.4 * cm  # esquema descuentos
     altura += 1.5 * cm + max(n_recordatorios, 1) * 0.45 * cm  # recordatorios
+    if incluye_cupo_vacaciones:
+        altura += 1.5 * cm + 4 * 0.45 * cm  # cupo anual por vacaciones (4 ítems fijos)
     altura += altura_disponibilidad  # disponibilidad (grilla, o girada si supera el umbral)
     altura += 1.5 * cm + ceil(max(n_fotos, 1) / 2) * 6.8 * cm  # fotos
     altura += 1.5 * cm + n_condiciones * 1.3 * cm  # condiciones
@@ -781,6 +821,7 @@ def generar_pdf_liquidacion(conn: sqlite3.Connection, liquidacion: Liquidacion, 
         n_edificios_valores=len(edificios_valores), n_tramos_descuento=n_tramos_descuento,
         n_recordatorios=3, altura_disponibilidad=altura_disponibilidad,
         n_condiciones=n_condiciones, n_notas_direccion=n_notas_direccion, n_fotos=len(imagenes),
+        incluye_cupo_vacaciones=not profesional["OcultarCondicionesVacacionesLicenciasPdf"],
     )
 
     fecha_titulo = fecha_larga(fecha_actual(conn).isoformat()).replace("/", "-")
@@ -871,6 +912,13 @@ def generar_pdf_liquidacion(conn: sqlite3.Connection, liquidacion: Liquidacion, 
             cfg["ToleranciaDeudaDescuento"] if cfg else 0, decimales, primer_dia, ultimo_dia,
         ))
         story.append(Spacer(1, 10))
+
+        if not profesional["OcultarCondicionesVacacionesLicenciasPdf"]:
+            story.append(Spacer(1, 6))
+            story.append(encabezado(2, "Cupo anual por vacaciones", ancho))
+            story.append(Spacer(1, 6))
+            story.extend(_cupo_vacaciones(conn, profesional["IdProfesional"]))
+            story.append(Spacer(1, 10))
 
         story.append(Spacer(1, 6))
         story.extend(secciones_disponibilidad(

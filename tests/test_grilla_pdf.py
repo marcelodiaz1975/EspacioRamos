@@ -208,6 +208,22 @@ def test_secciones_disponibilidad_ordena_unidades_por_piso_y_letra(conn):
     assert piso_letra == [("EP", "K"), ("7", "L"), ("9", "C"), ("15", "H")]
 
 
+def test_secciones_disponibilidad_incluye_aclaracion_de_caracter_orientativo(conn):
+    """Pedido de la clienta: suma una tercera aclaración, debajo de
+    'Horarios rígidos'/'Horarios flexibles', sobre el carácter orientativo
+    de la grilla. Como `secciones_disponibilidad` es compartida, esto
+    aplica tanto al PDF de Disponibilidad standalone como a la sección
+    embebida en Liquidación."""
+    obtener_repositorio(conn, "Unidad").crear(
+        IdEdificio=obtener_repositorio(conn, "Edificio").crear(Nombre="Ramos 1"),
+        Departamento='1ro "A"',
+    )
+    story = secciones_disponibilidad(conn, 2026, 8, ancho=550, fecha_titulo="12-08-2026")
+    textos = [f.getPlainText() for f in story[2]._content if isinstance(f, Paragraph)]
+    assert any("carácter orientativo" in t for t in textos)
+    assert any("Horarios flexibles" in t for t in textos)
+
+
 def test_clave_orden_unidad_pb_antes_que_ep_antes_que_numericos():
     """Confirmado por la clienta: si existen ambos, PB va primero, después
     EP, y recién después los pisos numéricos ascendentes."""
