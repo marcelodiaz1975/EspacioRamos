@@ -220,7 +220,17 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     Editable (clave `mensaje_recordatorio_fin_de_mes`) — "ESTADO DE CUENTA
     ACTUAL" y el bloque de feriados llegan a la plantilla ya armados como
     variables (`{estado_cuenta}`/`{bloque_feriados}`), el sistema sigue
-    decidiendo cuándo y qué contienen (pedido explícito de la clienta)."""
+    decidiendo cuándo y qué contienen (pedido explícito de la clienta).
+
+    Pedido explícito de la clienta, con un mensaje modelo completo: se
+    suma el tratamiento + nombre completo del profesional en negrita
+    (`{nombre_profesional}`, mismo criterio "Tratamiento NombrePila
+    Apellido" que `mensaje_envio_liquidacion`) entre el aviso de "no es
+    necesario responder" y "ESTADO DE CUENTA ACTUAL"; y, si el saldo
+    pendiente está DENTRO del monto de tolerancia (mismo criterio exacto
+    que ya usa `pagos.registrar_pago` para `cruza_tolerancia`: `saldo <=
+    ToleranciaDeudaDescuento`), se agrega una línea aclarando que se
+    traslada al mes siguiente sin perder el descuento habitual."""
     profesional = _profesional_r(conn, id_profesional)
     # "Saldo actual" es siempre el combinado (Saldo anterior + lo propio
     # del período en curso) — pedido explícito de la clienta (ver
@@ -229,6 +239,8 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
     # los dos campos reales (sin el caso especial de categoría A que sí
     # necesita `app.gui.widgets.resumen_saldo.saldo_actual_mostrado`).
     saldo = (profesional["SaldoCuentaAnterior"] or 0.0) + (profesional["SaldoCuentaActual"] or 0.0)
+    partes_nombre = [p for p in (profesional["Tratamiento"], profesional["NombrePila"], profesional["Apellido"]) if p]
+    nombre_profesional = " ".join(partes_nombre)
 
     mes = int(periodo.split("-")[1])
     mes_siguiente = sumar_meses(periodo, 1)
@@ -241,6 +253,12 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
         estado_cuenta = f"* A favor del profesional {_moneda(abs(saldo))}."
     else:
         estado_cuenta = f"* Pendiente de cancelación {_moneda(saldo)}."
+        cfg_tol = conn.execute(
+            "SELECT ToleranciaDeudaDescuento FROM Configuracion WHERE IdConfiguracion = 1"
+        ).fetchone()
+        tolerancia = cfg_tol["ToleranciaDeudaDescuento"] if cfg_tol else 0.0
+        if saldo <= tolerancia:
+            estado_cuenta += "\n* Saldo dentro del monto de tolerancia, se traslada al mes siguiente."
         cfg = conn.execute(
             "SELECT FechaHoraRecogidaSobres FROM Configuracion WHERE IdConfiguracion = 1"
         ).fetchone()
@@ -272,6 +290,7 @@ def mensaje_recordatorio_fin_de_mes(conn: sqlite3.Connection, id_profesional: in
         conn, "mensaje_recordatorio_fin_de_mes", DEFAULT_RECORDATORIO_FIN_DE_MES,
     )
     return sustituir_variables(plantilla, {
+        "nombre_profesional": nombre_profesional,
         "estado_cuenta": estado_cuenta,
         "fecha_cierre_reservas": f"{DIAS_SEMANA[fecha_cierre.weekday()]} {fecha_corta(fecha_cierre.isoformat())}",
         "fecha_envio_liquidaciones": (

@@ -216,6 +216,8 @@ DEFAULT_RECORDATORIO_FIN_DE_MES = (
     "\n"
     "(Texto recordatorio de carácter informativo, no es necesario responder)\n"
     "\n"
+    "*{nombre_profesional}*\n"
+    "\n"
     "_ESTADO DE CUENTA ACTUAL_ 👇\n"
     "{estado_cuenta}\n"
     "\n"
@@ -302,7 +304,7 @@ MENSAJES_EDITABLES: list[PlantillaMensaje] = [
     ),
     PlantillaMensaje(
         "mensaje_recordatorio_fin_de_mes", "Recordatorio de fin de mes (color Bordó)",
-        DEFAULT_RECORDATORIO_FIN_DE_MES, ("estado_cuenta", "fecha_cierre_reservas",
+        DEFAULT_RECORDATORIO_FIN_DE_MES, ("nombre_profesional", "estado_cuenta", "fecha_cierre_reservas",
                                            "fecha_envio_liquidaciones", "bloque_feriados", "bloque_vacaciones"),
     ),
     PlantillaMensaje(

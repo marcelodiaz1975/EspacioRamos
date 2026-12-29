@@ -1183,6 +1183,47 @@ pyflakes limpio en todo el proyecto. Suite de `test_profesionales.py`:
 102 passed, 1 failed (el fallo es el ya documentado de calibración de
 fuentes del sandbox, confirmado preexistente y no relacionado).
 
+## Ronda 2026-12-29: Mensaje recordatorio de fin de mes — nombre del profesional + línea de tolerancia
+
+Pedido de la clienta con un mensaje modelo completo (texto actual vs.
+texto deseado, lado a lado):
+
+> "Se agrega el tratamiento, nombre y apellido del profesional en
+> negrita y si el saldo está dentro del rango de tolerancia se agrega
+> esa otra linea nueva"
+
+Dos agregados en `mensaje_recordatorio_fin_de_mes`
+(`app/negocio/mensajes.py`):
+
+- `{nombre_profesional}` (nueva variable, sumada a `MENSAJES_EDITABLES`
+  en `plantillas_texto.py`): tratamiento + nombre + apellido, mismo
+  criterio "Tratamiento NombrePila Apellido" que ya usa
+  `mensaje_envio_liquidacion` — en negrita (`*{nombre_profesional}*`),
+  sumado en `DEFAULT_RECORDATORIO_FIN_DE_MES` entre el aviso de "no es
+  necesario responder" y "_ESTADO DE CUENTA ACTUAL_".
+- Línea nueva en `estado_cuenta`, solo cuando el saldo pendiente está
+  DENTRO del monto de tolerancia — mismo criterio exacto que ya usa
+  `pagos.registrar_pago` para `cruza_tolerancia` (`saldo <=
+  ToleranciaDeudaDescuento`), reusado acá en vez de inventar un umbral
+  nuevo. Va entre la línea de "Pendiente de cancelación" y la de los
+  sobres recogidos (si la hay).
+
+Verificado manualmente contra el mensaje modelo exacto de la clienta
+(Lic. Alejandra Coltro, saldo $2.722, tolerancia configurada en
+$5.000) — coincide línea por línea.
+
+Tests nuevos en `tests/test_mensajes.py`:
+`test_recordatorio_fin_de_mes_incluye_nombre_profesional_en_negrita`,
+`test_recordatorio_fin_de_mes_saldo_dentro_de_tolerancia_agrega_linea`,
+`test_recordatorio_fin_de_mes_saldo_fuera_de_tolerancia_no_agrega_linea`.
+
+### Resultado de la ronda
+
+pyflakes limpio en todo el proyecto. Suite de `test_mensajes.py`: 90
+passed. Suite de `test_plantillas_texto.py`/`test_gui_mensajeria.py`:
+sin regresiones nuevas (los 3 fallos son los ya documentados, reloj
+real del sandbox cerca de fin de mes).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

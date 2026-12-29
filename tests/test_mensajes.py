@@ -219,6 +219,36 @@ def test_recordatorio_fin_de_mes_saldo_pendiente_sin_fecha_de_sobres(conn, consu
     assert "sobres" not in texto
 
 
+def test_recordatorio_fin_de_mes_incluye_nombre_profesional_en_negrita(conn, consultorio):
+    """Pedido explícito de la clienta, con un mensaje modelo completo: el
+    tratamiento + nombre + apellido del profesional en negrita, entre el
+    aviso de "no es necesario responder" y "ESTADO DE CUENTA ACTUAL"."""
+    id_prof = _crear_regular(conn, consultorio, Tratamiento="Lic.", NombrePila="Alejandra", SaldoCuentaActual=0)
+    obtener_repositorio(conn, "Profesional").actualizar(id_prof, Apellido="Coltro")
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, PERIODO)
+    assert "*Lic. Alejandra Coltro*" in texto
+    assert texto.index("*Lic. Alejandra Coltro*") < texto.index("ESTADO DE CUENTA ACTUAL")
+
+
+def test_recordatorio_fin_de_mes_saldo_dentro_de_tolerancia_agrega_linea(conn, consultorio):
+    """Mismo criterio que `cruza_tolerancia` de `pagos.registrar_pago`
+    (`saldo <= ToleranciaDeudaDescuento`): si el saldo pendiente queda
+    dentro del monto de tolerancia, se agrega una línea aclarando que se
+    traslada al mes siguiente sin perder el descuento habitual."""
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=2722)
+    obtener_repositorio(conn, "Configuracion").actualizar(1, ToleranciaDeudaDescuento=5000)
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, PERIODO)
+    assert "Pendiente de cancelación $2.722." in texto
+    assert "Saldo dentro del monto de tolerancia, se traslada al mes siguiente." in texto
+
+
+def test_recordatorio_fin_de_mes_saldo_fuera_de_tolerancia_no_agrega_linea(conn, consultorio):
+    id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=4586)
+    obtener_repositorio(conn, "Configuracion").actualizar(1, ToleranciaDeudaDescuento=1000)
+    texto = mensaje_recordatorio_fin_de_mes(conn, id_prof, PERIODO)
+    assert "monto de tolerancia" not in texto
+
+
 def test_recordatorio_fin_de_mes_saldo_pendiente_con_fecha_de_sobres(conn, consultorio):
     id_prof = _crear_regular(conn, consultorio, SaldoCuentaActual=4586)
     obtener_repositorio(conn, "Configuracion").actualizar(1, FechaHoraRecogidaSobres="2026-08-25T16:00:00")
