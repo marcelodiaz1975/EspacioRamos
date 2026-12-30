@@ -65,6 +65,22 @@ def test_rango_actualizacion_semestral_configurable(conn):
     assert hasta == "2026-12"
 
 
+def test_rango_actualizacion_aumento_fuera_de_ciclo_no_da_rango_de_ancho_cero(conn):
+    """Bug real reportado por la clienta: un aumento aplicado en un mes
+    que no está en `MesesPeriodoActualizacion` (noviembre, con la
+    frecuencia bimestral sembrada por defecto en meses pares) hacía que
+    "hasta" quedara igual a "desde" — acá el aumento de noviembre
+    liquidando enero no tiene ningún aumento más nuevo que lo reemplace,
+    así que sigue vigente hasta el propio período que se liquida."""
+    conn.execute(
+        "INSERT INTO AumentoAplicado (Periodo, PorcentajeGeneral, FechaAplicacion) VALUES ('2026-11', 4, '2026-12-01')"
+    )
+    conn.commit()
+    desde, hasta = rango_actualizacion(conn, "2027-01")
+    assert desde == "2026-11"
+    assert hasta == "2027-01"
+
+
 def _limpiar_esquema(conn):
     conn.execute("DELETE FROM EsquemaDescuentos")
     conn.commit()

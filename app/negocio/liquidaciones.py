@@ -796,39 +796,75 @@ def _prorratear_valor_bonificado(
     return valor_bonificado * (bruto_interseccion / bruto_total)
 
 
+def _descuento_vacacion_mes(
+    conn: sqlite3.Connection, id_profesional: int, vacacion: sqlite3.Row, primer_dia: str, ultimo_dia: str,
+) -> tuple[str, str, float] | None:
+    """Recorta el `ValorBonificado` ya congelado de una Vacacion al mes de
+    liquidación que corresponde, consumiendo el cupo CRONOLÓGICAMENTE
+    desde el primer día del período (no prorrateado por partes iguales,
+    ni todo en el primer mes): cada mes muestra solo sus propios días
+    (la intersección real con el período de vacaciones) y el monto que
+    ya "entró" en el cupo hasta ahí. Pedido explícito de la clienta, con
+    dos casos testigo reales:
+
+    - Una vacación que entra entera en el cupo (R9 Luz, 25/1 al 7/2)
+      reparte el ValorBonificado entre los dos meses según los días
+      reales de cada uno (enero: 25/1 al 31/1 con su monto; febrero:
+      1/2 al 7/2 con el resto).
+    - Una que excede el cupo (R32 Andrea Calle, 13/1 al 22/2) agota el
+      cupo íntegro dentro de enero — ese mes muestra 13/1 al 31/1 con
+      el ValorBonificado completo, y febrero queda sin ninguna línea
+      (nada le queda de cupo). Si quedara un remanente de cupo para
+      febrero, esa línea mostraría igual TODOS los días de ausencia de
+      ese mes, con el monto limitado a lo que queda de cupo (no se
+      recorta la fecha, solo el importe).
+
+    Se recalcula el % de descuento por volumen EN VIVO a partir de la
+    reserva regular vigente en la FechaDesde de la vacación — misma
+    referencia que usa `vacaciones.recalcular_vacacion` — porque el
+    ValorBonificado total guardado ya refleja ese mismo % (y el recorte
+    por cupo agotado, si lo hubo); la única pieza que falta para
+    reconstruir el acumulado cronológico día a día es ese %."""
+    interseccion = _interseccion(vacacion["FechaDesde"], vacacion["FechaHasta"], primer_dia, ultimo_dia)
+    if interseccion is None:
+        return None
+    desde_mes, hasta_mes = interseccion
+    total = vacacion["ValorBonificado"] or 0.0
+    if not total:
+        return None
+
+    horas_semanales = horas_semanales_vigentes(conn, [id_profesional], vacacion["FechaDesde"])
+    descuento_pct = obtener_porcentaje_descuento(conn, horas_semanales)
+
+    def _acumulado_hasta(fecha_fin: str) -> float:
+        bruto = valor_regular_por_rango_dias(conn, id_profesional, vacacion["FechaDesde"], fecha_fin)
+        return min(total, bruto * (1 - descuento_pct / 100))
+
+    dia_antes_mes = (date.fromisoformat(desde_mes) - timedelta(days=1)).isoformat()
+    monto = _acumulado_hasta(hasta_mes) - _acumulado_hasta(dia_antes_mes)
+    if monto <= 1e-9:
+        return None
+    return desde_mes, hasta_mes, monto
+
+
 def _calcular_descuento_vacaciones(
     conn: sqlite3.Connection, ids: list[int], primer_dia: str, ultimo_dia: str,
 ) -> list[ItemVacacion]:
-    """El ValorBonificado ya congelado de cada Vacacion (de R y de sus E)
-    se descuenta completo en el PRIMER mes del período — nunca
-    prorrateado entre los meses que cruza — y los meses siguientes
-    quedan sin ningún impacto económico (DC-01 §1.7, DC-05 §1.6: evita
-    descontar dos veces, y además respeta el recorte por cupo agotado,
-    que `vacaciones.crear_vacacion` aplica como un escalado de todo el
-    período, no como un corte de fecha). Pedido explícito de la clienta
-    con el caso de ejemplo 1/1 al 14/2: "por defecto quiero que el
-    descuento se haga dentro del primer mes, es decir al principio y no
-    al final... el período queda registrado para tener en cuenta la
-    disponibilidad del consultorio pero ya sin impacto económico en la
-    reserva [del mes siguiente]" — si quisiera el descuento en el mes
-    siguiente en vez del primero, lo carga como dos registros separados
-    (Ausencia para el primer mes, sin impacto económico, y Vacación
-    recién para el segundo). Se compara el mes calendario de FechaDesde
-    contra el mes de la liquidación que se está calculando (`primer_dia`,
-    siempre el primer día de ese mes) en vez de prorratear por
-    intersección de rango. Un ítem por Vacacion (no un total): el PDF de
-    liquidación detalla cada una con su rango de fechas."""
+    """Un ítem por Vacacion (de R y de sus E) que todavía tenga cupo sin
+    consumir en este mes de liquidación — ver `_descuento_vacacion_mes`
+    para el criterio completo de recorte de fechas y monto. Nunca
+    duplica el descuento total: la suma de todos los meses en que
+    aparece una misma Vacacion da exactamente su `ValorBonificado`."""
     items = []
     for id_prof in ids:
         for v in obtener_repositorio(conn, "Vacacion").listar(IdProfesional=id_prof):
-            if v["FechaDesde"][:7] != primer_dia[:7]:
+            resultado = _descuento_vacacion_mes(conn, id_prof, v, primer_dia, ultimo_dia)
+            if resultado is None:
                 continue
-            monto = v["ValorBonificado"] or 0.0
-            if monto:
-                items.append(ItemVacacion(
-                    id_vacacion=v["IdVacacion"], fecha_desde=v["FechaDesde"], fecha_hasta=v["FechaHasta"],
-                    monto=monto,
-                ))
+            desde_mes, hasta_mes, monto = resultado
+            items.append(ItemVacacion(
+                id_vacacion=v["IdVacacion"], fecha_desde=desde_mes, fecha_hasta=hasta_mes, monto=monto,
+            ))
     return items
 
 

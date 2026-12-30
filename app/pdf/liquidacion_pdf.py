@@ -428,7 +428,7 @@ def _items_cuenta(
         d1, f1 = _dia_y_fecha(v.fecha_desde)
         d2, f2 = _dia_y_fecha(v.fecha_hasta)
         items.append((
-            f"Descuento por vacaciones desde el {d1.lower()} {f1} hasta el {d2.lower()} {f2} inclusive",
+            f"Descuento del cupo disponible por vacaciones desde el {d1.lower()} {f1} hasta el {d2.lower()} {f2} inclusive",
             -v.monto, False,
         ))
     for lic in liquidacion.descuento_licencias:
@@ -710,7 +710,7 @@ def _cupo_vacaciones(conn: sqlite3.Connection, id_profesional: int) -> list:
     return [
         Paragraph(f"* Cupo actual reconocido en concepto de vacaciones: {texto_semanas}.", style),
         Paragraph(f"* Porcentaje del cupo utilizado dentro del período {anio}: {consumido_pct:g}%.", style),
-        Paragraph(f"* Porcentaje del cupo disponible para el período {anio}: {restante_pct:g}%.", style),
+        Paragraph(f"* Porcentaje del cupo disponible para el resto del período {anio}: {restante_pct:g}%.", style),
         Paragraph(
             "* Por cualquier duda acerca de este punto leer el punto 3) de las condiciones "
             "detalladas al final de este archivo.", style,

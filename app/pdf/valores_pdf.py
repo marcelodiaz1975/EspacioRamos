@@ -38,7 +38,20 @@ def rango_actualizacion(conn: sqlite3.Connection, periodo: str) -> tuple[str, st
     último mes en que ese valor sigue vigente según
     `Configuracion.MesesPeriodoActualizacion` como `hasta`. Si no hay
     frecuencia configurada, `hasta` queda igual a `desde` — mostrar un
-    rango inventado sería peor que no mostrar rango."""
+    rango inventado sería peor que no mostrar rango.
+
+    Bug real reportado por la clienta: un aumento aplicado FUERA de los
+    meses configurados (ej. uno de noviembre con
+    `MesesPeriodoActualizacion=[2,4,6,8,10,12]`) hace que
+    `_hasta_por_frecuencia` encuentre "el mes siguiente configurado" a
+    solo un mes de distancia (diciembre), devolviendo `hasta == desde`
+    — un rango de ancho cero, aunque ese valor siga vigente varios
+    meses después (nunca hubo un aumento nuevo que lo reemplace). Como
+    piso: `hasta` nunca puede quedar antes del propio `periodo` que se
+    está armando — si no hubo un aumento más nuevo entre `desde` y
+    `periodo`, el valor de `desde` sigue siendo el vigente hasta
+    `periodo` inclusive, se haya o no alineado con el ciclo
+    configurado."""
     fila = conn.execute(
         "SELECT MAX(Periodo) AS p FROM AumentoAplicado WHERE Periodo <= ?", (periodo,)
     ).fetchone()
@@ -49,6 +62,7 @@ def rango_actualizacion(conn: sqlite3.Connection, periodo: str) -> tuple[str, st
     ).fetchone()
     meses = json.loads(cfg["MesesPeriodoActualizacion"]) if cfg and cfg["MesesPeriodoActualizacion"] else []
     hasta = _hasta_por_frecuencia(desde, meses) if meses else desde
+    hasta = max(hasta, periodo)
     return desde, hasta
 
 

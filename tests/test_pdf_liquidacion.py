@@ -545,7 +545,7 @@ def test_cupo_anual_por_vacaciones_aparece_entre_recordatorios_y_la_grilla(conn,
     assert "Cupo actual reconocido en concepto de vacaciones: Dos semanas por año calendario." in texto
     anio = fecha_actual(conn).year
     assert f"Porcentaje del cupo utilizado dentro del período {anio}: 0%." in texto
-    assert f"Porcentaje del cupo disponible para el período {anio}: 100%." in texto
+    assert f"Porcentaje del cupo disponible para el resto del período {anio}: 100%." in texto
     assert (
         "Por cualquier duda acerca de este punto leer el punto 3) de las condiciones "
         "detalladas al final de este archivo."
@@ -571,7 +571,7 @@ def test_cupo_anual_por_vacaciones_refleja_el_consumo_real_del_profesional(conn,
     texto = _texto_pdf(ruta)
 
     assert f"Porcentaje del cupo utilizado dentro del período {anio}: {consumido_esperado:g}%." in texto
-    assert f"Porcentaje del cupo disponible para el período {anio}: {restante_esperado:g}%." in texto
+    assert f"Porcentaje del cupo disponible para el resto del período {anio}: {restante_esperado:g}%." in texto
 
 
 def test_cupo_anual_por_vacaciones_se_oculta_con_el_check_de_ocultar_condiciones(conn, profesional, tmp_path):

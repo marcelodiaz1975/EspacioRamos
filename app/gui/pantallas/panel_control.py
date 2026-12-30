@@ -228,7 +228,7 @@ class _PanelBackupYAvanceMes(QWidget):
             )
             eliminar_vencidos = respuesta_vencidos == QMessageBox.StandardButton.Yes
 
-        with Procesando(self, "Avanzando de mes..."):
+        with Procesando(self, "Procesando avance de mes..."):
             resumen = avanzar_mes(
                 self.conn, periodo_cerrado=periodo, eliminar_activos_vencidos_lista_espera=eliminar_vencidos,
             )

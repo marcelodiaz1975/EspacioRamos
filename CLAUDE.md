@@ -1224,6 +1224,157 @@ passed. Suite de `test_plantillas_texto.py`/`test_gui_mensajeria.py`:
 sin regresiones nuevas (los 3 fallos son los ya documentados, reloj
 real del sandbox cerca de fin de mes).
 
+## Ronda 2026-12-30: avance de mes, versión, y rediseño del volcado de vacaciones al PDF
+
+Pedido de la clienta, parada en enero 2027 (fecha ficticia), en un solo
+mensaje con dos PDFs reales y una copia de su base de datos real
+(`sistemadf.db`) para verificar los casos testigo con datos reales.
+
+### Avance de mes: leyenda "Procesando avance de mes..."
+
+> "Agrega el reloj de arena y la leyenda 'Procesando avance de mes...'
+> mientras realiza el pase de mes."
+
+El mecanismo `Procesando` (reloj de arena + texto) ya estaba instalado
+alrededor de `avanzar_mes` en `_PanelBackupYAvanceMes._avanzar_mes`
+(`app/gui/pantallas/panel_control.py`) — solo hacía falta el texto
+exacto pedido: `"Avanzando de mes..."` → `"Procesando avance de mes..."`.
+
+### Nombre de versión: "SistemaDF v.2027.01"
+
+`app/version.py::VERSION` pasa de `"v.2026.12"` a `"v.2027.01"` —
+fuente única ya usada por el título de ventana y los mensajes de
+arranque, sin nada más que tocar.
+
+### PDF Liquidaciones: bug en el rango de "Valores de los consultorios"
+
+> "Error en título de sección de liquidaciones, el título valores de
+> consultorios para el período 11/2026 al 11/2026 tendría que ser de
+> 11/2026 a 01/2027"
+
+Investigado contra la base real: `rango_actualizacion`
+(`app/pdf/valores_pdf.py`, compartida por los PDF de Liquidación,
+Disponibilidad y Propuesta) calcula `hasta` buscando "el mes
+configurado en `MesesPeriodoActualizacion` siguiente al de `desde`" —
+un aumento aplicado FUERA de ciclo (de noviembre, con frecuencia
+bimestral en meses pares) hace que el "siguiente mes configurado" esté
+a un solo mes de distancia (diciembre), devolviendo un rango de ancho
+CERO (`hasta == desde`) aunque ese valor siga vigente mucho después, al
+no haber un aumento más nuevo que lo reemplace. Arreglado con un piso:
+`hasta` nunca puede quedar antes del propio período que se está
+armando (`hasta = max(hasta, periodo)`) — si no hubo un aumento más
+nuevo entre `desde` y `periodo`, el valor de `desde` sigue vigente
+hasta `periodo` inclusive, se haya alineado o no con el ciclo
+configurado. Test nuevo en `tests/test_valores_pdf.py`:
+`test_rango_actualizacion_aumento_fuera_de_ciclo_no_da_rango_de_ancho_cero`.
+
+### PDF Liquidaciones: dos renombres de texto
+
+> "Donde dice... 'Descuento por vacaciones desde...' que diga en su
+> lugar 'Descuento del cupo disponible por vacaciones desde...'" /
+> "Donde dice... 'Porcentaje del cupo disponible para el período 2027:
+> 0%', que diga en su lugar 'Porcentaje del cupo disponible para el
+> resto del período 2027: 0%'"
+
+Dos cambios de texto puntuales en `app/pdf/liquidacion_pdf.py`
+(`_tabla_items` y `_cupo_vacaciones`), sin tocar ningún cálculo.
+
+### Vacaciones: rediseño completo del volcado mes a mes al PDF
+
+Pedido con dos casos testigo reales, verificados contra la base real
+adjuntada antes de escribir código:
+
+> "Caso testigo, R9 Luz, tenía vacaciones agendadas del 25-01-2027 al
+> 07-02-2027. Quiero que en PDF de enero en la linea aparezca
+> 'Descuento del cupo disponible por vacaciones desde el lunes 25/1
+> hasta el domingo 31/1 inclusive', es decir que figuren solos las
+> fechas de enero. El monto a descontar también sería lo
+> correspondiente a esos días nada mas. Luego en la liquidación de
+> febrero tendría que figurar 'Descuento del cupo disponible por
+> vacaciones desde el lunes 1/2 hasta el domingo 7/2 inclusive' con el
+> monto que corresponda a esos días. [...] Si tengo un caso de que se
+> toman un mes y medio o algo asi que exceda el cupo, por ejemplo, R32
+> Andrea Calle, que se toma del miércoles 13/01/2027 al lunes
+> 22/02/2027, quiero que detalle al comienzo del período el descuento,
+> es decir dentro de enero, ya si para febrero no tiene mas cupo esa
+> linea en la liquidación de ese mes de febrero directamente no se la
+> pone. En el caso de que para febrero si le quede un porcentaje de
+> cupo disponible, aunque sea menor, asi si la linea se detalla con los
+> días en el que el profesional va a estar ausente en el mes y el monto
+> del cupo a descontar."
+
+Esto reemplaza por completo el criterio de la ronda anterior ("todo el
+descuento en el primer mes, nada en los siguientes") — investigado el
+ejemplo "1/1 al 14/2" de esa ronda: la clienta se refería a un período
+que EXCEDE el cupo (por eso todo caía en el primer mes, por agotarse
+ahí), no a la regla general. El criterio correcto, confirmado con los
+dos casos reales: el cupo se consume CRONOLÓGICAMENTE desde el primer
+día del período (no prorrateado por partes iguales, ni volcado entero
+al primer mes) y cada mes de liquidación muestra SOLO sus propios días
+(la intersección real con el período de vacaciones), con el monto que
+ya "entró" en el cupo hasta ese punto.
+
+Nueva función `_descuento_vacacion_mes` (`app/negocio/liquidaciones.py`,
+reemplaza a la lógica embebida en `_calcular_descuento_vacaciones`):
+recalcula el % de descuento por volumen EN VIVO a partir de la reserva
+regular vigente en la FechaDesde de la vacación (misma referencia que
+usa `vacaciones.recalcular_vacacion`) para poder reconstruir, día por
+día, el bruto acumulado desde el inicio del período; el monto de cada
+mes es `min(ValorBonificado_total, acumulado_hasta_fin_de_mes) -
+min(ValorBonificado_total, acumulado_hasta_el_día_anterior_al_mes)` —
+la resta telescópica entre meses nunca duplica ni pierde nada (la suma
+de todos los meses en que aparece una vacación da siempre exactamente
+su `ValorBonificado`), y el `min()` contra el total ya frena en seco
+apenas se agota el cupo, sin importar en qué mes caiga ese punto. Un
+período que entra entero en el cupo (caso Luz) reparte el monto
+proporcional a los días reales de cada mes; uno que lo excede (caso
+Andrea) muestra el mes siguiente SOLO si queda cupo residual — con
+TODOS los días de ausencia de ese mes (no se recorta la fecha por el
+remanente, solo el importe).
+
+Verificado de punta a punta contra la base real adjuntada (generando
+los PDF reales de enero Y febrero 2027 para los dos profesionales):
+Luz reparte $47.606,40 y $47.606,40 entre enero y febrero (mitad y
+mitad, su período entra justo en las 2 semanas de cupo); Andrea Calle
+descuenta los $30.733,56 completos en enero (13/1 al 31/1) y febrero
+queda sin ninguna línea de vacaciones (el cupo se agotó en enero,
+confirmado con el PDF real de febrero sin la línea). Título y textos
+de las secciones #180/#181/#182 también verificados en los mismos PDF
+reales.
+
+Tests reescritos en `tests/test_liquidaciones.py` (las dos pruebas de
+"todo en el primer mes" de la ronda anterior correspondían en realidad
+a casos SIN exceso de cupo, así que pasan a verificar el reparto
+proporcional real):
+`test_descuento_vacaciones_al_cruzar_fin_de_mes_reparte_segun_los_dias_reales_de_cada_mes`
+(ex `..._se_carga_entero_en_el_primer_mes`),
+`test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_reparte_segun_los_dias`
+(ex `..._se_carga_en_el_primer_mes`). El test con el ejemplo "1/1 al
+14/2" (`test_descuento_vacaciones_periodo_de_mas_de_un_mes_no_tiene_
+impacto_economico_en_el_segundo_mes`) no necesitó cambiar sus
+aserciones — ese período sí excede ampliamente el cupo por defecto (2
+semanas), así que el cupo se sigue agotando dentro de enero, solo que
+ahora por la razón correcta (consumo cronológico) y no por una regla
+arbitraria de "primer mes". Tests nuevos, calcando los dos casos
+testigo reales con fixtures sintéticos (una sola reserva semanal para
+que el reparto sea exacto y fácil de verificar):
+`test_descuento_vacaciones_dentro_del_cupo_muestra_fechas_recortadas_por_mes`
+(equivalente a Luz) y
+`test_descuento_vacaciones_que_excede_el_cupo_deja_remanente_para_el_segundo_mes`
+(variante de Andrea con remanente parcial para febrero, en vez de
+agotarse del todo en el primer mes — caso no cubierto por los dos PDF
+reales pero sí por el pedido explícito de la clienta).
+
+### Resultado de la ronda
+
+pyflakes limpio en todo el proyecto. Suite completa corriendo al cierre
+de esta ronda; suites dirigidas ya verificadas sin regresiones
+(`test_liquidaciones.py`: 76 passed; `test_vacaciones.py` +
+`test_pdf_liquidacion.py` + `test_migraciones.py`: 169 passed;
+`test_valores_pdf.py` + `test_pdf_disponibilidad.py` +
+`test_pdf_propuesta.py`: 94 passed; `test_gui_panel_control.py` +
+`test_panel_control.py`: 67 passed).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

@@ -7,7 +7,7 @@ from app.db.init_db import init_database
 from app.db.seed import sembrar_valores_por_defecto
 from app.negocio.dias import fecha_a_dia_semana
 from app.negocio.feriados import guardar_porcentaje_tipo_fecha_especial
-from app.negocio.liquidaciones import calcular_liquidacion, emitir_liquidacion, marcar_estado_envio
+from app.negocio.liquidaciones import ItemVacacion, calcular_liquidacion, emitir_liquidacion, marcar_estado_envio
 from app.negocio.pagos import crear_cargo_especial, crear_plan_pago_historico, marcar_cuota_pagada, registrar_pago
 from app.negocio.valores import obtener_porcentaje_descuento
 from app.repositorio.registro import obtener_repositorio
@@ -594,12 +594,14 @@ def test_reserva_extraordinaria_de_un_r_usa_el_monto_manual_no_hora_por_tarifa(c
     assert liquidacion.aisladas_mes_en_curso[0].item_extraordinario == "Ajuste puntual"
 
 
-def test_descuento_vacaciones_al_cruzar_fin_de_mes_se_carga_entero_en_el_primer_mes(conn, consultorio):
-    """Pedido explícito de la clienta: un período de vacaciones que cruza
-    de un mes a otro descuenta el ValorBonificado completo dentro del
-    PRIMER mes (al principio, no prorrateado ni al final) — el mes
-    siguiente queda sin impacto económico, aunque el período sigue
-    registrado para la disponibilidad del consultorio."""
+def test_descuento_vacaciones_al_cruzar_fin_de_mes_reparte_segun_los_dias_reales_de_cada_mes(conn, consultorio):
+    """Pedido explícito de la clienta, con casos testigo reales (R9 Luz,
+    R32 Andrea Calle): un período de vacaciones que cruza de un mes a
+    otro SIN exceder el cupo reparte el ValorBonificado entre los dos
+    meses según los días reales de cada uno (consumo cronológico del
+    cupo desde el primer día del período) — acá, reservas todos los
+    días por igual: 4 de los 7 días del período (28/8 al 3/9) caen en
+    agosto y 3 en septiembre, así que la proporción es 4/7 y 3/7."""
     dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
     id_prof = _crear_profesional(conn)
     for dia in dias:
@@ -613,11 +615,13 @@ def test_descuento_vacaciones_al_cruzar_fin_de_mes_se_carga_entero_en_el_primer_
     liq_agosto = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-08")
     liq_septiembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-09")
 
-    assert liq_agosto.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"])
-    assert liq_septiembre.total_descuento_vacaciones == 0
+    assert liq_agosto.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"] * 4 / 7)
+    assert liq_septiembre.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"] * 3 / 7)
+    suma = liq_agosto.total_descuento_vacaciones + liq_septiembre.total_descuento_vacaciones
+    assert suma == pytest.approx(vacacion["ValorBonificado"])
 
 
-def test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_se_carga_en_el_primer_mes(
+def test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_reparte_segun_los_dias(
     conn, consultorio, monkeypatch,
 ):
     # Una vacación no puede cargarse cruzando de año calendario (el cupo es
@@ -639,16 +643,21 @@ def test_descuento_vacaciones_al_cruzar_fin_de_anio_en_registro_viejo_se_carga_e
     liq_diciembre = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2026-12")
     liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
 
-    assert liq_diciembre.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"])
-    assert liq_enero.total_descuento_vacaciones == 0
+    assert liq_diciembre.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"] * 4 / 7)
+    assert liq_enero.total_descuento_vacaciones == pytest.approx(vacacion["ValorBonificado"] * 3 / 7)
 
 
 def test_descuento_vacaciones_periodo_de_mas_de_un_mes_no_tiene_impacto_economico_en_el_segundo_mes(
     conn, consultorio,
 ):
-    """Caso de ejemplo de la clienta: un período de vacaciones que toma
-    más de un mes entero (1/1 al 14/2) — el descuento se hace íntegro
-    dentro de enero (el primer mes), febrero queda en cero."""
+    """Un período de vacaciones que toma más de un mes entero (1/1 al
+    14/2, con reservas todos los días) excede ampliamente el cupo anual
+    por defecto (2 semanas) — el cupo se agota cronológicamente DENTRO
+    de enero (a los 14 días), así que el descuento queda íntegro en
+    enero y febrero en cero (caso real análogo: R32 Andrea Calle, ver
+    `test_descuento_vacaciones_excede_el_cupo_agotandolo_dentro_del_
+    primer_mes_no_deja_nada_para_el_segundo` más abajo, con una
+    reserva semanal de un solo día)."""
     dias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
     id_prof = _crear_profesional(conn)
     for dia in dias:
@@ -702,6 +711,77 @@ def test_descuento_licencias_puede_cruzar_de_anio_a_otro(conn, consultorio):
     liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
     suma = liq_diciembre.total_descuento_licencias + liq_enero.total_descuento_licencias
     assert suma == pytest.approx(licencia["ValorBonificado"])
+
+
+def test_descuento_vacaciones_dentro_del_cupo_muestra_fechas_recortadas_por_mes(conn, consultorio):
+    """Caso testigo real (R9 Luz Riváldez Sánchez, 25/1 al 7/2): una
+    vacación que entra ENTERA dentro del cupo anual (sin excederlo) se
+    reparte entre los meses que cruza mostrando, en cada uno, SOLO las
+    fechas de ese mes (no el rango completo) y el monto que corresponde
+    a esos días reales — acá, con una sola reserva semanal los martes,
+    el período cae exactamente mitad en enero (un martes) y mitad en
+    febrero (otro martes)."""
+    id_prof = _crear_profesional(conn)
+    _crear_reserva(conn, id_prof, consultorio, "Martes", horas=2)
+    from app.negocio.vacaciones import crear_vacacion
+    id_vacacion, advertencias = crear_vacacion(
+        conn, id_profesional=id_prof, fecha_desde="2027-01-25", fecha_hasta="2027-02-07",
+    )
+    assert advertencias == []  # entra justo en el cupo, sin exceder
+    vacacion = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
+    liq_febrero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-02")
+
+    assert liq_enero.descuento_vacaciones == [
+        ItemVacacion(
+            id_vacacion=id_vacacion, fecha_desde="2027-01-25", fecha_hasta="2027-01-31",
+            monto=pytest.approx(vacacion["ValorBonificado"] / 2),
+        ),
+    ]
+    assert liq_febrero.descuento_vacaciones == [
+        ItemVacacion(
+            id_vacacion=id_vacacion, fecha_desde="2027-02-01", fecha_hasta="2027-02-07",
+            monto=pytest.approx(vacacion["ValorBonificado"] / 2),
+        ),
+    ]
+
+
+def test_descuento_vacaciones_que_excede_el_cupo_deja_remanente_para_el_segundo_mes(conn, consultorio):
+    """Si el cupo no se agota del todo dentro del primer mes, el mes
+    siguiente SÍ muestra una línea — con TODOS los días de ausencia de
+    ese mes (no se recorta la fecha por el remanente), pero el monto
+    limitado a lo que quedaba de cupo. Acá, con una reserva semanal los
+    martes y un pedido de 5 semanas (26/1, 2/2, 9/2, 16/2 y 23/2) contra
+    un cupo de 2: el cupo se agota recién en la segunda semana de
+    febrero (2/2), así que enero se lleva 1 semana de cupo y febrero la
+    semana restante, aunque el profesional esté ausente los martes de
+    febrero hasta el 23/2 inclusive."""
+    id_prof = _crear_profesional(conn)
+    _crear_reserva(conn, id_prof, consultorio, "Martes", horas=2)
+    from app.negocio.vacaciones import crear_vacacion
+    id_vacacion, advertencias = crear_vacacion(
+        conn, id_profesional=id_prof, fecha_desde="2027-01-26", fecha_hasta="2027-02-23",
+    )
+    assert len(advertencias) == 1  # excede el cupo de 2 semanas (pide 5)
+    vacacion = obtener_repositorio(conn, "Vacacion").obtener(id_vacacion)
+
+    liq_enero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-01")
+    liq_febrero = calcular_liquidacion(conn, id_profesional=id_prof, periodo="2027-02")
+
+    mitad = vacacion["ValorBonificado"] / 2  # 2 semanas de cupo repartidas en 1 + 1
+    assert liq_enero.descuento_vacaciones == [
+        ItemVacacion(
+            id_vacacion=id_vacacion, fecha_desde="2027-01-26", fecha_hasta="2027-01-31",
+            monto=pytest.approx(mitad),
+        ),
+    ]
+    assert liq_febrero.descuento_vacaciones == [
+        ItemVacacion(
+            id_vacacion=id_vacacion, fecha_desde="2027-02-01", fecha_hasta="2027-02-23",
+            monto=pytest.approx(mitad),
+        ),
+    ]
 
 
 def test_descuento_vacaciones_respeta_tope_de_cupo_sin_duplicar(conn, consultorio):
