@@ -1375,6 +1375,64 @@ de esta ronda; suites dirigidas ya verificadas sin regresiones
 `test_pdf_propuesta.py`: 94 passed; `test_gui_panel_control.py` +
 `test_panel_control.py`: 67 passed).
 
+## Ronda 2026-12-31: Transferencias recibidas (foco en Fecha) y Facturas para emitir (fuente negra)
+
+Pedido de la clienta, dos ajustes puntuales e independientes sobre
+Facturación mensual.
+
+### Transferencias recibidas: Fecha primera en la cadena de foco
+
+> "Quiero que el primer campo, donde inicia el foco, sea la fecha, eso
+> lo mandás al principio, luego se respetan el orden de los siguientes
+> elementos, todo igual, solo la fecha al inicio, ahí arranca la cadena
+> de focos."
+
+`campo_fecha` (un `QDateEdit`, ya se armaba siempre, sin nada
+condicional) se saca de su 4ta posición en la lista de
+`instalar_enter_avanza_foco` (`_PanelIngresoDatos._armar_ui`,
+`app/gui/pantallas/facturacion_mensual.py`) y pasa a ser el primero —
+el resto de los elementos conserva exactamente su orden relativo.  Los
+tres puntos que devuelven el foco "al inicio de la cadena"
+(`showEvent`, `_crear()` tras un alta, `reiniciar()` con F5) pasan de
+`self.combo_busqueda.setFocus()` a `self.campo_fecha.setFocus()`, para
+seguir siendo consistentes con el nuevo inicio.
+
+Test existente renombrado y actualizado
+(`test_crear_devuelve_el_foco_al_campo_fecha`, ex
+`..._al_combo_de_busqueda`). Test nuevo:
+`test_campo_fecha_es_el_primero_de_la_cadena_de_foco` (confirma
+`campo_fecha.hasFocus()` tanto tras `showEvent` como tras `reiniciar()`
+F5).
+
+### Facturas para emitir: fuente de los registros en negro
+
+> "Que la fuente de los registros de la tabla sea negra, no blanca."
+
+`_PanelListadoPorPeriodo.actualizar()` pintaba el texto de TODAS las
+filas en blanco (`COLOR_TEXTO_CLARO`), sin distinción de nivel de
+color de fondo (rojo/naranja/amarillo/verde por Condición fiscal, gris
+por Facturado/Archivado/Invalido, o violeta para la fila sintética
+"Total para CF"). Investigado antes de tocar nada: la única excepción
+real es "Total para CF" — no es un registro propio, sino un subtotal
+acumulado (bullet #96) — que se queda en blanco por legibilidad sobre
+su fondo violeta oscuro; el resto de los niveles (incluidos los grises)
+SÍ son registros reales, así que pasan a negro. Nueva constante
+`COLOR_TEXTO_OSCURO = "#000000"` en `app/gui/estilos.py` (al lado de
+`COLOR_TEXTO_CLARO`, mismo criterio de centralizar colores ahí).
+
+Tests nuevos en `tests/test_gui_facturacion_mensual.py`:
+`test_fuente_de_los_registros_es_negra`,
+`test_fuente_de_total_para_cf_sigue_siendo_blanca` (confirma que esa
+única fila no se tocó).
+
+### Resultado de la ronda
+
+pyflakes limpio en todo el proyecto. Verificación visual con Qt
+offscreen: tabla de "Facturas para emitir" con texto negro legible
+sobre fondo rojo y verde, foco confirmado en `campo_fecha` tras
+`showEvent`. Suite de `test_gui_facturacion_mensual.py`: 111 passed
+(incluye los 3 tests nuevos/actualizados de esta ronda).
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

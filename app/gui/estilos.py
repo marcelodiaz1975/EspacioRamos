@@ -106,6 +106,7 @@ COLOR_VIOLETA = "#8E44AD"  # mismo valor que mensajeria._COLOR_FONDO["violeta"],
 COLOR_GRIS = "#9E9E9E"  # mismo valor que mensajeria._COLOR_FONDO["gris"], para fondo de fila
 COLOR_AZUL_OSCURO = "#0B2942"  # grilla operativa — celdas del profesional filtrado
 COLOR_TEXTO_CLARO = "#FFFFFF"
+COLOR_TEXTO_OSCURO = "#000000"
 COLOR_FOCO = "#FFC107"  # ámbar — anillo de foco de teclado (Tab), ver "Indicador de foco" más abajo
 
 # Se probó fijar la fuente de toda la app a "Segoe UI" (para que el

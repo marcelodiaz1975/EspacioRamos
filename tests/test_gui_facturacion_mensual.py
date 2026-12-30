@@ -495,9 +495,12 @@ def test_crear_registro_persiste_y_limpia_formulario(qtbot, conn):
     assert panel.campo_nombre.text() == ""
 
 
-def test_crear_devuelve_el_foco_al_combo_de_busqueda(qtbot, conn):
+def test_crear_devuelve_el_foco_al_campo_fecha(qtbot, conn):
     """Pedido explícito de la clienta: "Cuando creo un registro quiero
-    que luego vuelva el foco al inicio de la cadena"."""
+    que luego vuelva el foco al inicio de la cadena" — la cadena de
+    foco de esta pantalla arranca en el campo Fecha (pedido explícito
+    posterior: "que el primer campo, donde inicia el foco, sea la
+    fecha")."""
     pantalla = PantallaFacturacionMensual(conn)
     qtbot.addWidget(pantalla)
     panel = pantalla.panel_ingreso_datos
@@ -508,7 +511,26 @@ def test_crear_devuelve_el_foco_al_combo_de_busqueda(qtbot, conn):
 
     panel._crear()
 
-    qtbot.waitUntil(lambda: panel.combo_busqueda.hasFocus())
+    qtbot.waitUntil(lambda: panel.campo_fecha.hasFocus())
+
+
+def test_campo_fecha_es_el_primero_de_la_cadena_de_foco(qtbot, conn):
+    """Pedido explícito de la clienta: "que el primer campo, donde
+    inicia el foco, sea la fecha... luego se respetan el orden de los
+    siguientes elementos, todo igual, solo la fecha al inicio" — tanto
+    al entrar a la solapa (`showEvent`) como con F5 (`reiniciar`)."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
+
+    panel.showEvent(None)
+    qtbot.waitUntil(lambda: panel.campo_fecha.hasFocus())
+
+    panel.combo_busqueda.setFocus()
+    panel.reiniciar()
+    qtbot.waitUntil(lambda: panel.campo_fecha.hasFocus())
 
 
 def test_crear_sincroniza_cuit_con_profesional_de_origen(qtbot, conn):
@@ -1498,6 +1520,44 @@ def test_boton_x_invalida_el_registro_y_acumula_total_para_cf(qtbot, conn):
         if panel.tabla.item(fila, panel._COL_NOMBRE).text() == "Total para CF"
     )
     assert panel.tabla.item(fila_total_tabla, panel._COL_NOMBRE).background().color() == QColor(COLOR_VIOLETA)
+
+
+def test_fuente_de_los_registros_es_negra(qtbot, conn):
+    """Pedido explícito de la clienta: "que la fuente de los registros
+    de la tabla sea negra, no blanca"."""
+    from app.gui.estilos import COLOR_TEXTO_OSCURO
+
+    periodo = periodo_anterior(periodo_actual(conn))
+    obtener_repositorio(conn, "RegistroFacturacionMensual").crear(
+        Fecha=f"{periodo}-05", NombreCompleto="Responsable", CondicionFiscal="Responsable Inscripto", Importe=100,
+    )
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    assert panel.tabla.item(0, panel._COL_NOMBRE).foreground().color() == QColor(COLOR_TEXTO_OSCURO)
+
+
+def test_fuente_de_total_para_cf_sigue_siendo_blanca(qtbot, conn):
+    """La fila sintética "Total para CF" (violeta) no es un registro
+    propio sino un subtotal acumulado — se mantiene en blanco para
+    legibilidad sobre ese fondo oscuro, a diferencia del resto de los
+    registros, que pasan a negro."""
+    from app.gui.estilos import COLOR_TEXTO_CLARO
+
+    periodo = periodo_anterior(periodo_actual(conn))
+    repo = obtener_repositorio(conn, "RegistroFacturacionMensual")
+    repo.crear(Fecha=f"{periodo}-10", NombreCompleto="Pago uno", Importe=45000)
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_listado_periodo
+    fila_uno = next(f for f in panel._filas if f.nombre_completo == "Pago uno")
+    panel._invalidar(fila_uno)
+
+    fila_total_tabla = next(
+        fila for fila in range(panel.tabla.rowCount())
+        if panel.tabla.item(fila, panel._COL_NOMBRE).text() == "Total para CF"
+    )
+    assert panel.tabla.item(fila_total_tabla, panel._COL_NOMBRE).foreground().color() == QColor(COLOR_TEXTO_CLARO)
 
 
 def test_boton_x_deshabilitado_para_fila_automatica(qtbot, conn):

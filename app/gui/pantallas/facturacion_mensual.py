@@ -72,6 +72,7 @@ from app.gui.estilos import (
     COLOR_NARANJA,
     COLOR_ROJO,
     COLOR_TEXTO_CLARO,
+    COLOR_TEXTO_OSCURO,
     COLOR_VERDE,
     COLOR_VIOLETA,
 )
@@ -625,7 +626,7 @@ class _PanelIngresoDatos(QWidget):
         `actualizar()`), sin necesidad de llamarla aparte."""
         super().showEvent(event)
         self.actualizar()
-        self.combo_busqueda.setFocus()
+        self.campo_fecha.setFocus()
 
     def _armar_ui(self) -> None:
         # Pedido explícito de la clienta: la tabla pasa a vivir a la
@@ -910,7 +911,7 @@ class _PanelIngresoDatos(QWidget):
 
         self._foco = instalar_enter_avanza_foco(
             [
-                self.combo_busqueda, self.boton_agregar_a_base, self.boton_editar_de_base, self.campo_fecha,
+                self.campo_fecha, self.combo_busqueda, self.boton_agregar_a_base, self.boton_editar_de_base,
                 self.campo_nombre, self.campo_cuit, self.combo_condicion_fiscal, self.combo_relacion,
                 self.combo_titular, self.spin_importe, self.boton_crear, self.boton_guardar_edicion,
                 self.boton_eliminar, self.filtro_nombre, self.filtro_cuit, self.filtro_periodo,
@@ -1112,7 +1113,7 @@ class _PanelIngresoDatos(QWidget):
         QMessageBox.information(self, "Ingreso de datos", "Registro creado con éxito.")
         # Pedido explícito de la clienta: "Cuando creo un registro
         # quiero que luego vuelva el foco al inicio de la cadena."
-        self.combo_busqueda.setFocus()
+        self.campo_fecha.setFocus()
 
     def _guardar_edicion(self) -> None:
         if self._id_seleccionado is None:
@@ -1283,7 +1284,7 @@ class _PanelIngresoDatos(QWidget):
         self._resetear_filtros()
         self.tabla.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self.actualizar()
-        self.combo_busqueda.setFocus()
+        self.campo_fecha.setFocus()
 
 
 class _PanelListadoPorPeriodo(QWidget):
@@ -1567,12 +1568,20 @@ class _PanelListadoPorPeriodo(QWidget):
             self.tabla.setItem(fila_idx, self._COL_ESTADO, item_centrado(fila.estado))
             self._armar_botones_fila(fila_idx, fila)
 
-            fondo = QColor(_COLOR_POR_NIVEL[nivel_color_facturas_para_emitir(fila)])
+            nivel = nivel_color_facturas_para_emitir(fila)
+            fondo = QColor(_COLOR_POR_NIVEL[nivel])
+            # Pedido explícito de la clienta: la fuente de los registros
+            # (las filas reales de facturas, cualquier nivel de color)
+            # pasa a negro — se mantiene en blanco únicamente la fila
+            # sintética "Total para CF" (violeta), que no es un registro
+            # propio sino un subtotal, y se lee mal en negro sobre ese
+            # fondo oscuro.
+            color_texto = COLOR_TEXTO_CLARO if nivel == "violeta" else COLOR_TEXTO_OSCURO
             for columna in range(self._COL_FECHA, self._COL_ESTADO + 1):
                 item = self.tabla.item(fila_idx, columna)
                 if item is not None:
                     item.setBackground(fondo)
-                    item.setForeground(QColor(COLOR_TEXTO_CLARO))
+                    item.setForeground(QColor(color_texto))
                     # Pedido explícito de la clienta: "un cuadro
                     # flotante cuando el cursor pasa arriba de una
                     # celda... que muestre el contenido completo de
