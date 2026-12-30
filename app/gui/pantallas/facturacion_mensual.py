@@ -82,7 +82,7 @@ from app.gui.pantallas.novedades import _titulo_campo
 from app.gui.pantallas.pagos import _SpinMonto
 from app.gui.pantallas.reservas import _opciones_profesional
 from app.gui.widgets.fecha import aplicar_color_sabado_negro, instalar_flechas_cambian_fecha_completa
-from app.gui.widgets.foco import instalar_enter_avanza_foco
+from app.gui.widgets.foco import instalar_enter_avanza_foco, instalar_seleccionar_todo_al_enfocar
 from app.gui.widgets.items_tabla import item_centrado, item_numero
 from app.gui.widgets.resumen_saldo import item_monto
 from app.gui.widgets.selector_profesional import habilitar_busqueda_profesional, repoblar_combo_profesional
@@ -678,6 +678,14 @@ class _PanelIngresoDatos(QWidget):
         self.campo_fecha = _campo_fecha_transferencia(self.conn)
         layout.addWidget(self.campo_fecha)
         layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
+        # Pedido explícito de la clienta: el contenido de Fecha queda
+        # seleccionado por completo al entrar al formulario/reiniciar la
+        # cadena de foco (`showEvent`/`_crear()`/`reiniciar()`, los tres
+        # puntos que le hacen `.setFocus()`) y también al hacer click
+        # directamente en el campo — mismo mecanismo general de CLAUDE.md
+        # ("seleccionar todo al enfocar un campo prefijado"), cubre los
+        # dos casos de una sola vez sin código propio acá.
+        self._foco_seleccion_fecha = instalar_seleccionar_todo_al_enfocar(self.campo_fecha, parent=self)
 
         layout.addWidget(_titulo_campo("Buscar profesional o persona (por CUIT o nombre)"))
         self.combo_busqueda = QComboBox()

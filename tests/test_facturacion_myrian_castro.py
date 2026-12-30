@@ -302,6 +302,55 @@ def test_calcular_datos_redondea_cuadro_informativo_igual_que_las_liquidaciones(
     assert "68617,60" not in datos.texto_cuadro_informativo
 
 
+def test_calcular_datos_sin_aumento_mas_nuevo_usa_el_valor_actual_no_el_anterior_congelado(conn):
+    """Bug real reportado por la clienta: "Yo hice la cuenta por
+    diciembre, cuatro lunes, cuatro horas, del consul 4 del EP 'K' a
+    valores del mes pasado, de $4352 baja a $3568.64... me da la cuenta
+    $57.098.24" — el sistema daba $54.894 (calculado con `Anterior`,
+    congelado en un aumento viejo de varios meses atrás, en vez de
+    `Actual`, el valor realmente vigente desde entonces al no haber
+    corrido ningún aumento más nuevo). Reproducido con un
+    `AumentoAplicado` de un período bien anterior al invocado (ningún
+    aumento más nuevo de por medio) — `Actual` ($4352) es el valor
+    correcto a usar, no `Anterior` ($4184, la foto vieja). Calcado con
+    el `PERIODO`/fixtures ya existentes de este archivo (noviembre
+    2026, 5 lunes) en vez de "diciembre, 4 lunes" del ejemplo textual de
+    la clienta — el bug y el fix son los mismos, solo cambia la
+    cantidad de lunes del mes elegido."""
+    id_consultorio = _armar_consultorio_myrian(conn, valor_hora_regular_anterior=4184.0)
+    obtener_repositorio(conn, "Consultorio").actualizar(id_consultorio, ValorHoraRegularActual=4352.0)
+    obtener_repositorio(conn, "AumentoAplicado").crear(Periodo="2026-06", PorcentajeGeneral=10.0)
+    id_profesional = _armar_profesional_myrian(conn)
+    _reservar_horas_semanales(conn, id_profesional, id_consultorio, horas_semanales=38)  # tramo 18%
+    guardar_configuracion(conn, IdProfesional=id_profesional, IdConsultorioReferencia=id_consultorio)
+
+    datos = calcular_datos(conn, PERIODO)
+
+    # 5 lunes (noviembre 2026) * 4 horas * (4352 * (1 - 0.18)) = 20*3568.64 = 71372.80
+    assert "71372.80" in datos.texto_cuadro_informativo
+
+
+def test_calcular_datos_invoca_un_periodo_anterior_al_ultimo_aumento_usa_el_valor_anterior_congelado(conn):
+    """Caso complementario del anterior: si DESPUÉS del período que se
+    está invocando corrió un aumento más nuevo (ej. se factura
+    noviembre recién en diciembre, cuando ya se aplicó el aumento de
+    diciembre), el valor vigente DURANTE noviembre seguía siendo el de
+    ANTES de ese aumento — acá sí corresponde `Anterior`, no `Actual`
+    (ya subido por un aumento que entró a regir un período después del
+    que se está facturando)."""
+    id_consultorio = _armar_consultorio_myrian(conn, valor_hora_regular_anterior=4184.0)
+    obtener_repositorio(conn, "Consultorio").actualizar(id_consultorio, ValorHoraRegularActual=4352.0)
+    obtener_repositorio(conn, "AumentoAplicado").crear(Periodo=PERIODO_ACTUAL, PorcentajeGeneral=4.0)
+    id_profesional = _armar_profesional_myrian(conn)
+    _reservar_horas_semanales(conn, id_profesional, id_consultorio, horas_semanales=38)  # tramo 18%
+    guardar_configuracion(conn, IdProfesional=id_profesional, IdConsultorioReferencia=id_consultorio)
+
+    datos = calcular_datos(conn, PERIODO)
+
+    # 5 lunes (noviembre 2026) * 4 horas * (4184 * (1 - 0.18)) = 20*3430.88 = 68617.60
+    assert "68617.60" in datos.texto_cuadro_informativo
+
+
 # ------------------------------------------------------------------- generar_facturas
 
 

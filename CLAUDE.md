@@ -1449,6 +1449,118 @@ sobre fondo rojo y verde, foco confirmado en `campo_fecha` tras
 `showEvent`. Suite de `test_gui_facturacion_mensual.py`: 111 passed
 (incluye los 3 tests nuevos/actualizados de esta ronda).
 
+## Ronda 2026-12-31 (2): Fecha arriba de todo + selección total al enfocar, bug de valor stale en Myrian Castro
+
+### Transferencias recibidas: Fecha también arriba de todo en el layout visual
+
+> "Ok lo del cambio de foco arrancando por fecha, pero pone también la
+> fecha arriba de todo, luego lo que está arriba lo bajas un poco y
+> siguen todos los elementos iguales."
+
+Aclaración sobre el punto ya cerrado de la ronda anterior (que solo
+movió el ORDEN DE FOCO, sin tocar el layout visual). `_PanelIngresoDatos.
+_armar_ui` reordena también el panel izquierdo: el bloque "Fecha"
+(título + `QDateEdit`) pasa a ser el primer widget agregado, antes de
+"Buscar profesional...", con su propio `addSpacing` separándolo — el
+resto (búsqueda + los dos botones "a la base") baja completo,
+conservando su orden relativo. Sin tests nuevos (los existentes
+verifican foco/datos, no posición en pantalla); confirmado con una
+captura offscreen.
+
+### Transferencias recibidas: Fecha selecciona todo su contenido al enfocar
+
+> "Que el contenido del campo Fecha esté todo seleccionado cuando se
+> ingresa al formulario o cuando se carga un registro y reinicia la
+> cadena de focos" / "También cuando se pincha con el mouse en ese
+> campo que quede seleccionado con el mismo efecto"
+
+Mismo mecanismo general ya documentado más arriba ("Foco: seleccionar
+todo el contenido al enfocar un campo prefijado"), nunca antes aplicado
+a un `QDateEdit` real de una pantalla (hasta ahora solo `_DialogoAjustar
+Saldo.spin_saldo`, un `QDoubleSpinBox`) — confirmado que sirve igual,
+sin tocar `foco.py`. `instalar_seleccionar_todo_al_enfocar(self.
+campo_fecha, parent=self)` agregado en `_PanelIngresoDatos._armar_ui`,
+justo después de crear `campo_fecha` — cubre los dos casos pedidos de
+una sola vez: el `.setFocus()` que ya hacían `showEvent`/`_crear()`/
+`reiniciar()`, y el click directo del mouse.
+
+Tests nuevos en `tests/test_gui_facturacion_mensual.py`:
+`test_campo_fecha_selecciona_todo_su_contenido_al_enfocar_por_codigo`,
+`test_campo_fecha_selecciona_todo_su_contenido_al_hacer_click`.
+
+### Myrian Castro: bug de valor stale en el cuadro informativo cuando no corrió un aumento reciente
+
+> "El cuadro de texto del Dr me sale un importe de $54894. Yo hice la
+> cuenta por diciembre, cuatro lunes, cuatro horas, del consul 4 del EP
+> 'K' a valores del mes pasado, de $4352 baja a $3568.64, me da la
+> cuenta $57.098.24. Chequealo por favor"
+
+Investigado contra la fórmula real (`_datos_consultorio`/`calcular_
+datos`, `app/negocio/facturacion_myrian_castro.py`) y contra la copia
+más reciente de la base real adjuntada en una ronda anterior (para
+entender el estado de `Consultorio`/`AumentoAplicado`, no para
+reproducir el número exacto — esa copia ya estaba desactualizada
+respecto al `$4352` que menciona la clienta). Reproducido el mecanismo
+exacto con un caso sintético: con un `AumentoAplicado` viejo (varios
+meses antes del período facturado) y sin ninguno más nuevo, la fórmula
+daba el mismo número exacto que reporta la clienta ($54.894, usando el
+`Anterior` congelado de ese aumento viejo) en vez de $57.098,24 (usando
+el `Actual` vigente, sin cambios desde entonces).
+
+Causa raíz: `Consultorio.ValorHoraRegularAnterior` (leído sin más por
+`_datos_consultorio`) NO significa "el valor del mes calendario
+anterior" — significa "el valor de antes del ÚLTIMO aumento corrido",
+sin relación con ningún mes en particular (`confirmar_aumento`,
+`app/negocio/aumentos.py`, lo congela SOLO en la primera corrida de un
+aumento; `avanzar_mes` nunca lo toca, confirmado leyendo las dos
+funciones — ningún paso del avance de mes pisa `Consultorio.ValorHora*`).
+Mientras se siga aplicando un aumento todos los meses, "Anterior"
+coincide con "el mes pasado" de pura casualidad; en cuanto pasan dos o
+más meses sin un aumento nuevo, "Anterior" queda pegado al aumento
+viejo —mientras tanto "Actual" (que sí refleja la tarifa real vigente,
+sin cambios desde ese aumento) es lo que de verdad corresponde a
+cualquier mes posterior a él, incluido "el mes pasado". Mismo tipo de
+problema de fondo que el bug de `rango_actualizacion` corregido en la
+ronda del 2026-12-30 (un aumento fuera de ciclo rompe cualquier cálculo
+que asuma "un aumento por mes, siempre").
+
+Arreglado con una función nueva, `_valor_regular_vigente_en_periodo`
+(`app/negocio/facturacion_myrian_castro.py`): compara el período que se
+está facturando contra el último `AumentoAplicado` registrado (mismo
+criterio que `rango_actualizacion`, `app/pdf/valores_pdf.py`, para el
+mismo tipo de problema) — si no hubo ningún aumento más nuevo que ese
+período (o nunca hubo ninguno), el valor vigente es `Actual` (nada
+cambió desde entonces); si sí lo hubo, corresponde `Anterior` (el valor
+congelado justo antes de ESE aumento — asume que no hubo más de uno
+entre el período facturado y hoy, el único "paso atrás" que guarda el
+esquema). `_datos_consultorio` suma un parámetro `periodo` para poder
+hacer esta comparación.
+
+Un test de `tests/test_gui_myrian_castro.py`
+(`test_calcular_completa_los_campos_de_concepto_e_importe`) rompió por
+un fixture incompleto, no por el fix en sí: `_armar_consultorio_myrian`
+(de ESE archivo) solo seteaba `ValorHoraRegularAnterior`, dejando
+`ValorHoraRegularActual` en su default de esquema (0) — un caso que no
+existe en la base real (las dos columnas siempre tienen un valor real),
+pero que el código viejo nunca necesitaba leer. Corregido seteando
+también `ValorHoraRegularActual` al mismo valor, mismo criterio que el
+fixture equivalente de `tests/test_facturacion_myrian_castro.py`.
+
+Tests nuevos en `tests/test_facturacion_myrian_castro.py`:
+`test_calcular_datos_sin_aumento_mas_nuevo_usa_el_valor_actual_no_el_anterior_congelado`
+(calca el bug exacto reportado por la clienta),
+`test_calcular_datos_invoca_un_periodo_anterior_al_ultimo_aumento_usa_el_valor_anterior_congelado`
+(caso complementario: facturar un período viejo cuando YA corrió un
+aumento más nuevo después — ahí sí corresponde `Anterior`).
+
+### Resultado de la ronda
+
+pyflakes limpio en todo el proyecto. Suite dirigida
+(`test_facturacion_myrian_castro.py`/`test_gui_myrian_castro.py`/
+`test_aumentos.py`/`test_gui_aumentos.py`/`test_facturacion_mensual.py`/
+`test_gui_facturacion_mensual.py`): 328 passed. Suite completa corriendo
+al cierre de esta ronda.
+
 ## Historial archivado
 
 El detalle ronda por ronda de cada pantalla/funcionalidad (pedidos de la

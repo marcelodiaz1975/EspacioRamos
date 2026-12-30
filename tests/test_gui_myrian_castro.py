@@ -28,8 +28,14 @@ def _armar_consultorio_myrian(conn):
         Nombre="Imperio", Domicilio="Av. Siempreviva 123", IdLocalidad=id_localidad,
     )
     id_unidad = obtener_repositorio(conn, "Unidad").crear(IdEdificio=id_edificio, Departamento='EP "K"')
+    # ValorHoraRegularActual igual a Anterior (no hay ningún aumento
+    # registrado en este fixture): mismo criterio que `test_facturacion_
+    # myrian_castro.py::_armar_consultorio_myrian` — sin esto, el
+    # cuadro informativo (que usa el valor VIGENTE, `Actual` cuando no
+    # hay un aumento más nuevo de por medio) leería 0 del default de
+    # esquema en vez del valor real del consultorio.
     return obtener_repositorio(conn, "Consultorio").crear(
-        IdUnidad=id_unidad, NumeroConsultorio=4, ValorHoraRegularAnterior=4184.0,
+        IdUnidad=id_unidad, NumeroConsultorio=4, ValorHoraRegularAnterior=4184.0, ValorHoraRegularActual=4184.0,
     )
 
 

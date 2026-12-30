@@ -533,6 +533,44 @@ def test_campo_fecha_es_el_primero_de_la_cadena_de_foco(qtbot, conn):
     qtbot.waitUntil(lambda: panel.campo_fecha.hasFocus())
 
 
+def test_campo_fecha_selecciona_todo_su_contenido_al_enfocar_por_codigo(qtbot, conn):
+    """Pedido explícito de la clienta: "que el contenido del campo Fecha
+    esté todo seleccionado cuando se ingresa al formulario o cuando se
+    carga un registro y reinicia la cadena de focos" — cubre el
+    `.setFocus()` que ya hacían `showEvent`/`reiniciar()`."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
+
+    panel.campo_fecha.lineEdit().deselect()
+    panel.showEvent(None)
+    qtbot.wait(10)  # el select-all corre en un QTimer.singleShot(0, ...)
+
+    linea = panel.campo_fecha.lineEdit()
+    assert linea.selectedText() == linea.text()
+
+
+def test_campo_fecha_selecciona_todo_su_contenido_al_hacer_click(qtbot, conn):
+    """También con el mouse: "También cuando se pincha con el mouse en
+    ese campo que quede seleccionado con el mismo efecto"."""
+    pantalla = PantallaFacturacionMensual(conn)
+    qtbot.addWidget(pantalla)
+    panel = pantalla.panel_ingreso_datos
+    pantalla.pestanas.setCurrentWidget(panel)
+    pantalla.show()
+
+    panel.combo_busqueda.setFocus()
+    panel.campo_fecha.lineEdit().deselect()
+
+    QTest.mouseClick(panel.campo_fecha, Qt.MouseButton.LeftButton)
+    qtbot.wait(10)
+
+    linea = panel.campo_fecha.lineEdit()
+    assert linea.selectedText() == linea.text()
+
+
 def test_crear_sincroniza_cuit_con_profesional_de_origen(qtbot, conn):
     """Bug real reportado por la clienta: "a un profesional que no
     tenía el CUIT cargado ni la condición fiscal, creo que me memorizó

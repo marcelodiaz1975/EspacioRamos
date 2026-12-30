@@ -180,12 +180,54 @@ def _porcentaje_descuento_vigente(conn: sqlite3.Connection, id_profesional: int 
     return liquidacion.descuento_horas_pct
 
 
-def _datos_consultorio(conn: sqlite3.Connection, id_consultorio: int | None) -> dict:
+def _valor_regular_vigente_en_periodo(conn: sqlite3.Connection, id_consultorio: int, periodo: str) -> float:
+    """El valor hora regular que estuvo VIGENTE durante `periodo`
+    (formato "AAAA-MM") — no necesariamente `Consultorio.
+    ValorHoraRegularAnterior`, que solo representa "el valor de antes
+    del último aumento corrido", sin relación con ningún mes calendario
+    en particular (`confirmar_aumento`, `app/negocio/aumentos.py`: ese
+    campo se congela SOLO cuando corre un aumento, y `avanzar_mes`
+    nunca lo toca — confirmado leyendo las dos funciones).
+
+    Bug real reportado por la clienta (solapa "Myrian Castro", cuadro
+    informativo): "Yo hice la cuenta... del consul 4 del EP 'K' a
+    valores del mes pasado, de $4352 baja a $3568.64... me da la cuenta
+    $57.098.24" — el sistema daba $54.894, calculado con el `Anterior`
+    congelado de un aumento viejo (varios meses atrás), mientras el
+    valor real vigente durante el mes invocado (sin ningún aumento más
+    nuevo de por medio) ya era el `Actual` de hoy ($4352) hacía rato —
+    `Anterior` deja de significar "el mes pasado" apenas pasa un mes sin
+    que se corra un aumento nuevo, queda pegado al aumento anterior por
+    más viejo que sea.
+
+    Corregido comparando `periodo` contra el último `AumentoAplicado`
+    registrado (igual criterio que `rango_actualizacion`, `app/pdf/
+    valores_pdf.py`, para el mismo tipo de problema): si no hubo ningún
+    aumento más nuevo que `periodo` (o directamente nunca hubo ninguno),
+    el valor vigente durante `periodo` es el mismo `Actual` de hoy —
+    nada cambió desde entonces. Si sí lo hubo, `periodo` quedó "antes"
+    del último aumento, así que corresponde `Anterior` (el valor
+    congelado justo antes de ESE aumento, asumiendo que no hubo más de
+    uno entre `periodo` y hoy — la única "foto" que guarda el esquema)."""
+    fila = conn.execute(
+        "SELECT ValorHoraRegularActual, ValorHoraRegularAnterior FROM Consultorio WHERE IdConsultorio = ?",
+        (id_consultorio,),
+    ).fetchone()
+    if fila is None:
+        return 0.0
+    ultimo = conn.execute("SELECT MAX(Periodo) AS p FROM AumentoAplicado").fetchone()
+    ultimo_periodo = ultimo["p"] if ultimo else None
+    if ultimo_periodo is None or periodo >= ultimo_periodo:
+        return fila["ValorHoraRegularActual"]
+    return fila["ValorHoraRegularAnterior"]
+
+
+def _datos_consultorio(conn: sqlite3.Connection, id_consultorio: int | None, periodo: str) -> dict:
     if id_consultorio is None:
         return {"direccion": "", "localidad": "", "valor_hora_regular_anterior": 0.0}
     fila = conn.execute(
         """
-        SELECT c.ValorHoraRegularAnterior, e.Domicilio, l.Localidad
+        SELECT e.Domicilio, l.Localidad
         FROM Consultorio c
         JOIN Unidad u ON u.IdUnidad = c.IdUnidad
         JOIN Edificio e ON e.IdEdificio = u.IdEdificio
@@ -198,7 +240,7 @@ def _datos_consultorio(conn: sqlite3.Connection, id_consultorio: int | None) -> 
         return {"direccion": "", "localidad": "", "valor_hora_regular_anterior": 0.0}
     return {
         "direccion": fila["Domicilio"] or "", "localidad": fila["Localidad"] or "",
-        "valor_hora_regular_anterior": fila["ValorHoraRegularAnterior"],
+        "valor_hora_regular_anterior": _valor_regular_vigente_en_periodo(conn, id_consultorio, periodo),
     }
 
 
@@ -223,7 +265,7 @@ def calcular_datos(conn: sqlite3.Connection, periodo: str) -> DatosMyrianCastro:
     texto_mes_anio = mes_anio(periodo)
 
     importe_concepto1 = cantidad_dias * config["MultiplicadorConcepto1"] * config["ValorHoraFactura"]
-    datos_consultorio = _datos_consultorio(conn, config["IdConsultorioReferencia"])
+    datos_consultorio = _datos_consultorio(conn, config["IdConsultorioReferencia"], periodo)
     plantilla_concepto1 = resolver_plantilla(conn, "myrian_castro_concepto1", CONCEPTO_1_PLANTILLA)
     texto_concepto1 = sustituir_variables(plantilla_concepto1, {
         "direccion": datos_consultorio["direccion"], "localidad": datos_consultorio["localidad"],
