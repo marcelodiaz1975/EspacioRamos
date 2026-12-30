@@ -1404,6 +1404,22 @@ Test existente renombrado y actualizado
 `campo_fecha.hasFocus()` tanto tras `showEvent` como tras `reiniciar()`
 F5).
 
+Aclaración de la clienta sobre el mismo pedido, apenas cerrado el punto
+anterior: "Ok lo del cambio de foco arrancando por fecha, pero pone
+también la fecha arriba de todo, luego lo que está arriba lo bajas un
+poco y siguen todos los elementos iguales" — el cambio de arriba solo
+había movido el ORDEN DE FOCO (Tab/Enter), sin tocar la posición visual
+del campo en el formulario (seguía dibujándose después de "Buscar
+profesional..."/"Agregar a la base"/"Editar de la base"). Se reordena
+también el layout en `_PanelIngresoDatos._armar_ui`: el bloque
+"Fecha" (título + `QDateEdit`) pasa a ser el primer widget agregado al
+panel izquierdo, antes de "Buscar profesional...", con su propio
+`addSpacing` separándolo del resto — que baja completo (búsqueda y los
+dos botones "a la base") sin alterar su orden relativo ni el de nada
+más abajo. No hizo falta tocar ningún test (los existentes verifican
+estado de foco y datos, no posición en pantalla); confirmado con una
+captura offscreen nueva.
+
 ### Facturas para emitir: fuente de los registros en negro
 
 > "Que la fuente de los registros de la tabla sea negra, no blanca."

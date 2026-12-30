@@ -667,6 +667,18 @@ class _PanelIngresoDatos(QWidget):
         layout = QVBoxLayout(panel_izquierda)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        # Pedido explícito de la clienta ("Transferencias recibidas"):
+        # Fecha pasa a ser el primer campo del formulario (antes iba
+        # después de Buscar/Agregar a la base) — coherente con que
+        # también sea el primero de la cadena de foco (ver `showEvent`/
+        # `reiniciar()`). El resto de los elementos que antes iban
+        # arriba (Buscar + los dos botones "a la base") se corren para
+        # abajo, sin cambiar su orden relativo entre ellos.
+        layout.addWidget(_titulo_campo("Fecha"))
+        self.campo_fecha = _campo_fecha_transferencia(self.conn)
+        layout.addWidget(self.campo_fecha)
+        layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
+
         layout.addWidget(_titulo_campo("Buscar profesional o persona (por CUIT o nombre)"))
         self.combo_busqueda = QComboBox()
         self.combo_busqueda.setFixedWidth(_ANCHO_CAMPO)
@@ -704,10 +716,6 @@ class _PanelIngresoDatos(QWidget):
         fila_base.addWidget(self.boton_editar_de_base)
         layout.addLayout(fila_base)
         layout.addSpacing(_ESPACIADO_EXTRA_INGRESO)
-
-        layout.addWidget(_titulo_campo("Fecha"))
-        self.campo_fecha = _campo_fecha_transferencia(self.conn)
-        layout.addWidget(self.campo_fecha)
 
         layout.addWidget(_titulo_campo("Nombre completo"))
         self.campo_nombre = QLineEdit()
